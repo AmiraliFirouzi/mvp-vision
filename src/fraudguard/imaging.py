@@ -72,8 +72,13 @@ def compute_phash(rgb: np.ndarray) -> str:
     return np.packbits(bits).tobytes().hex()
 
 
+def validate_phash(phash_hex: str) -> None:
+    if not _PHASH_RE.match(phash_hex):
+        raise ValueError("pHash values must be 16 lowercase hex chars")
+
+
 def hamming_distance(a: str, b: str) -> int:
     """Number of differing bits between two 16-char hex pHash values."""
-    if not (_PHASH_RE.match(a) and _PHASH_RE.match(b)):
-        raise ValueError("pHash values must be 16 lowercase hex chars")
+    validate_phash(a)
+    validate_phash(b)
     return (int(a, 16) ^ int(b, 16)).bit_count()
