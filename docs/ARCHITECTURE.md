@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| نسخه سند | `0.1` — قدم ۰ (اسکلت) |
+| نسخه سند | `0.2` — همگام با پایان قدم ۱ |
 | آخرین به‌روزرسانی | 2026-12-17 |
 | وضعیت پیاده‌سازی | [`PROGRESS.md`](./PROGRESS.md) |
 | تصمیم‌های معماری | [`DECISIONS.md`](./DECISIONS.md) |
@@ -68,7 +68,7 @@
 | قرارداد | تولیدکننده | مصرف‌کننده | توضیح |
 |---|---|---|---|
 | `AnalysisRequest` | UI / CLI | Pipeline | مسیر یا بایت فایل + ادعاهای بیمه‌شده + شناسه پرونده |
-| `ImageInfo` | Pipeline | L0, L2 | ابعاد، مود، هش بایت، آرایه RGB |
+| `ImageInfo` | Pipeline (`imaging.load_image`) | L0, L2 | ابعاد، مود، هش بایت، تعداد پیکسل (آرایه RGB جدا در tuple برمی‌گردد) |
 | `Layer0Report` | L0 | Pipeline | امتیاز تاری، pHash، فهرست اسناد تکراری |
 | `Layer1Report` | L1 | Pipeline | EXIF/XMP، امضاهای باینری، وضعیت متادیتا، ناهنجاری زمانی |
 | `Layer2Report` | L2 | Pipeline | مسیر heatmap/overlay، `hotspots`، امتیاز پیکسلی |
@@ -78,39 +78,34 @@
 
 ## ۴. ساختار پروژه
 
-ساختار نهایی زیر است. در هر قدم فقط فایل‌های همان قدم ساخته می‌شوند؛ برچسب `[قدم N]` نقطه ساخت را نشان می‌دهد.
+ساختار نهایی زیر است. در هر قدم فقط فایل‌های همان قدم ساخته می‌شوند؛ برچسب `[قدم N]` نقطه ساخت را نشان می‌دهد و ✅ یعنی ساخته و تست‌شده تا پایان قدم ۱.
 
 ```
 insurance-fraud-mvp/
 ├── app.py                          # [قدم ۵] نقطه ورود Streamlit
-├── pyproject.toml                  # [قدم ۱] متادیتا، وابستگی‌ها، تنظیمات pytest/ruff
-├── requirements.txt                # [قدم ۱] وابستگی‌های اجرا (منبع deploy)
+├── pyproject.toml                  # ✅ متادیتا، وابستگی‌ها، تنظیمات pytest/ruff
+├── requirements.txt                # ✅ وابستگی‌های اجرا (منبع deploy)
 ├── README.md                       # [قدم ۵] راهنمای اجرا + اسکرین‌شات
-├── .gitignore                      # [قدم ۱]
+├── .gitignore                      # ✅
 ├── .env.example                    # [قدم ۳] نمونه متغیرهای VLM
 ├── .streamlit/config.toml          # [قدم ۵] تم تیره
-├── docs/
-│   ├── ARCHITECTURE.md             # [قدم ۰]
-│   ├── PROGRESS.md                 # [قدم ۰]
-│   ├── DECISIONS.md                # [قدم ۰]
-│   └── HANDOFF.md                  # [قدم ۰]
-├── data/
-│   └── archive.json                # [قدم ۱] آرشیو pHash (runtime، gitignore)
+├── docs/                           # ✅ ARCHITECTURE, PROGRESS, DECISIONS, HANDOFF
+├── data/archive.json               # ✅ آرشیو pHash (runtime، gitignore)
 ├── artifacts/                      # [قدم ۲] heatmap/overlay هر اجرا (runtime، gitignore)
 ├── samples/                        # [قدم ۵] ۳ نمونه دمو تولیدشده با اسکریپت
 ├── src/fraudguard/
-│   ├── __init__.py
-│   ├── config.py                   # [قدم ۱] تنظیمات و آستانه‌ها (Pydantic Settings)
-│   ├── schemas.py                  # [قدم ۱ و تکمیل تدریجی در قدم‌های بعد]
-│   ├── imaging.py                  # [قدم ۱] بارگذاری/اعتبارسنجی تصویر، pHash
-│   ├── archive.py                  # [قدم ۱] آرشیو JSON با نوشتن اتمیک
+│   ├── __init__.py                 # ✅
+│   ├── config.py                   # ✅ تنظیمات و آستانه‌ها (Pydantic Settings)
+│   ├── schemas.py                  # ✅ قدم ۱؛ تکمیل تدریجی در قدم‌های بعد
+│   ├── imaging.py                  # ✅ بارگذاری امن، pHash، همینگ
+│   ├── archive.py                  # ✅ آرشیو JSON با نوشتن اتمیک
 │   ├── persian.py                  # [قدم ۴] نرمال‌سازی ارقام و حروف فارسی
 │   ├── scoring.py                  # [قدم ۴] وزن تطبیقی + امتیاز نهایی
 │   ├── pipeline.py                 # [قدم ۴] Orchestrator
 │   ├── layers/
-│   │   ├── __init__.py
-│   │   ├── layer0_quality.py       # [قدم ۱]
-│   │   ├── layer1_metadata.py      # [قدم ۱]
+│   │   ├── __init__.py             # ✅
+│   │   ├── layer0_quality.py       # ✅
+│   │   ├── layer1_metadata.py      # ✅
 │   │   ├── layer2_pixel.py         # [قدم ۲] اتصال detectorها + ساخت آرتیفکت
 │   │   ├── layer3_vlm.py           # [قدم ۳]
 │   │   └── layer4_audit.py         # [قدم ۴]
@@ -126,13 +121,17 @@ insurance-fraud-mvp/
 ├── scripts/
 │   └── make_demo_samples.py        # [قدم ۵] تولید ۳ نمونه دمو
 └── tests/
-    ├── conftest.py                 # fixtureهای تصویر ساختگی
-    ├── test_layer0_quality.py
-    ├── test_layer1_metadata.py
-    ├── test_layer2_pixel.py
-    ├── test_layer3_vlm.py
-    ├── test_layer4_audit.py
-    └── test_pipeline_e2e.py
+    ├── test_smoke.py               # ✅
+    ├── test_config.py              # ✅
+    ├── test_schemas.py             # ✅
+    ├── test_imaging.py             # ✅
+    ├── test_archive.py             # ✅
+    ├── test_layer0_quality.py      # ✅
+    ├── test_layer1_metadata.py     # ✅
+    ├── test_layer2_pixel.py        # [قدم ۲]
+    ├── test_layer3_vlm.py          # [قدم ۳]
+    ├── test_layer4_audit.py        # [قدم ۴]
+    └── test_pipeline_e2e.py        # [قدم ۴]
 ```
 
 ## ۵. لایه‌ها
@@ -142,12 +141,15 @@ insurance-fraud-mvp/
 | | |
 |---|---|
 | فایل | `layers/layer0_quality.py` + `imaging.py` + `archive.py` |
-| ورودی | `ImageInfo` |
+| ورودی | `rgb: np.ndarray` (uint8 RGB)، `archive: PhashArchive`، `settings: Settings`، `doc_id`، `filename`، `source="ui"` |
 | خروجی | `Layer0Report` |
+| امضا | `layer0_quality.analyze(rgb, archive, settings, *, doc_id, filename, source="ui")` |
 
-- **تاری:** تبدیل به خاکستری، واریانس لاپلاسین (`cv2.Laplacian(gray, cv2.CV_64F).var()`). آستانه پیش‌فرض `100.0` و قابل تنظیم در `config.py`. مقدار پایین = احتمال تاری/اسکن بی‌کیفیت.
-- **pHash:** کوچک‌سازی به ۳۲×۳۲ خاکستری، DCT، نگه‌داشتن ۸×۸ بالا-چپ (بدون DC)، مقایسه با میانه → عدد ۶۴ بیتی هگز. فاصله همینگ ≤ `8` یعنی کاندید تکراری.
-- **آرشیو:** `data/archive.json` با ساختار `{"version": 1, "entries": [...]}`. نوشتن اتمیک (فایل موقت + `os.replace`) و قفل درون‌فرآیندی. برای MVP فرض تک‌نویسنده است؛ این محدودیت در `DECISIONS.md` ثبت می‌شود.
+- **تاری:** تبدیل به خاکستری، واریانس لاپلاسین (`cv2.Laplacian(gray, cv2.CV_64F).var()`). آستانه پیش‌فرض `100.0` و قابل تنظیم در `config.py`. یافته `L0_BLURRY` (شدت `MEDIUM`) اگر امتیاز کمتر از آستانه باشد.
+- **pHash:** کوچک‌سازی به ۳۲×۳۲ خاکستری، DCT، نگه‌داشتن ۸×۸ بالا-چپ، آستانه میانه روی ۶۳ ضریب AC → عدد ۶۴ بیتی هگز (`imaging.compute_phash`). فاصله همینگ ≤ `8` (یا `settings.phash_duplicate_distance`) یعنی کاندید تکراری.
+- **جست‌وجوی تکراری:** `archive.find_similar` **قبل از** ثبت رکورد جدید صدا زده می‌شود تا سند هرگز با خودش تطبیق پیدا نکند. برای هر کاندید یک یافته `L0_DUPLICATE_CANDIDATE` (شدت `HIGH`، evidence شامل `doc_id`، `filename`، `hamming_distance`).
+- **آرشیو:** `data/archive.json` با ساختار `{"version": 1, "entries": [...]}`. نوشتن اتمیک (فایل موقت + `os.replace` + `fsync`) و قفل در سطح ماژول (درون‌فرآیندی). رکورد جدید: `ArchiveEntry(doc_id, phash_hex, filename, created_at=UTC now, source)`. برای MVP فرض تک‌نویسنده است (ADR-008).
+- **وضعیت:** `WARNING` اگر یافته‌ای وجود داشته باشد، وگرنه `OK`.
 - **خطا:** فایل غیرقابل دیکد → `UnreadableImageError` و توقف کل تحلیل. تاری و تکراری فقط سیگنال‌اند، نه توقف.
 
 ### لایه ۱ — جرم‌شناسی فایل خام
@@ -155,25 +157,38 @@ insurance-fraud-mvp/
 | | |
 |---|---|
 | فایل | `layers/layer1_metadata.py` |
-| ورودی | بایت خام فایل |
+| ورودی | `raw: bytes`، `filename: str | None = None` |
 | خروجی | `Layer1Report` |
+| امضا | `layer1_metadata.analyze(raw, *, filename=None)` |
 
 سه بررسی مستقل:
 
-1. **EXIF/XMP:** با Pillow (`Image.getexif()`, `img.info["xmp"]`, `img.text` برای PNG). تگ‌های کلیدی: `Make`, `Model`, `Software`, `DateTimeOriginal`, `DateTimeDigitized`, `DateTime`, `Artist`, `ImageDescription`, `HostComputer` و وجود GPS. در XMP جست‌وجوی `xmp:CreatorTool`، `xmpMM:History`، `stEvt:softwareAgent`، فضاهای `photoshop:` و `crs:` با `xml.etree` (بدون وابستگی جدید).
-2. **اسکن باینری امضاها:** جست‌وجوی ASCII در بایت خام برای نشانه‌های نرم‌افزار ویرایش (`Photoshop`, `8BIM`, `Adobe_CM`, `GIMP`, `Canva`, `Photopea`, `Pixlr`, `Snapseed`, `PicsArt`, `Lightroom`, `Windows Photo`) و نشانه‌های پیام‌رسان (`WhatsApp`, الگوی نام `IMG-*-WA*`, `photo_*.jpg` تلگرام).
-3. **ناهنجاری زمانی:** اختلاف `DateTimeOriginal` و `DateTime` بیش از ۲۴ ساعت، تاریخ آینده، تاریخ قبل از سال ۲۰۰۰. اختلاف فایل‌سیستم با EXIF فقط سیگنال ضعیف است (کپی فایل mtime را عوض می‌کند).
+1. **EXIF/XMP:** با Pillow (`Image.getexif()` و IFD0 + Exif IFD `0x8769`). تگ‌های استخراج‌شده: `ImageDescription`, `Make`, `Model`, `Software`, `DateTime`, `Artist`, `HostComputer`, `DateTimeOriginal`, `DateTimeDigitized`. XMP از `img.info["xmp"]` یا `img.text` (PNG) خوانده و با `xml.etree.ElementTree` پارس می‌شود؛ نگاشت namespace به prefix: `xmp`, `xmpMM`, `stEvt`, `photoshop`, `crs` (هم attribute و هم متن عنصر). وجود GPS و مقایسه thumbnail داخلی فعلاً پیاده نشده است.
+2. **اسکن باینری امضاها (case-insensitive روی بایت خام):** نشانه‌های ویرایش: `Adobe Photoshop`, `Photoshop 3.0`, `8BIM`, `Adobe_CM`, `GIMP`, `Canva`, `Photopea`, `Pixlr`, `Snapseed`, `PicsArt`, `Lightroom`, `Windows Photo`. نشانه‌های پیام‌رسان: بایت `WhatsApp`، الگوی نام فایل `IMG-*-WA\d*` (واتساپ) و `photo_YYYY-MM-DD*` (تلگرام).
+3. **ناهنجاری زمانی:** ثابت‌های ماژول `MAX_TIMESTAMP_DELTA = 24h` و `MIN_YEAR = 2000`. موارد ثبت‌شده در `timestamp_anomalies`: اختلاف `DateTime` با `DateTimeOriginal` بیش از ۲۴ ساعت، هر زمان در آینده، هر زمان با سال کمتر از ۲۰۰۰. تاریخ‌های غیرقابل پارس نادیده گرفته می‌شوند. اختلاف فایل‌سیستم با EXIF فعلاً بررسی نمی‌شود.
 
 **وضعیت متادیتا (`MetadataState`)** — ورودی اصلی وزن‌دهی تطبیقی:
 
 | مقدار | شرط تقریبی | تفسیر |
 |---|---|---|
 | `intact` | تگ دوربین (Make/Model) دارد و نشانه ویرایش ندارد | متادیتا سالم |
-| `edited` | نشانه نرم‌افزار ویرایش در EXIF/XMP/باینری | شاهد قوی جعل |
+| `edited` | نشانه نرم‌افزار ویرایش در باینری/EXIF/XMP | شاهد قوی جعل |
 | `stripped_messenger` | EXIF دوربین ندارد + نشانه/الگوی پیام‌رسان | حذف متادیتا توجیه‌پذیر |
 | `stripped_unknown` | EXIF ندارد و نشانه پیام‌رسان هم ندارد | حذف متادیتا بی‌توضیح |
 
-این طبقه‌بندی **هیوریستیک** است و ممکن است خطای مثبت/منفی داشته باشد؛ به همین دلیل «حذف EXIF» به‌تنهایی هرگز حکم جعل نیست.
+این طبقه‌بندی **هیوریستیک** است و ممکن است خطای مثبت/منفی داشته باشد؛ به همین دلیل «حذف EXIF» به‌تنهایی هرگز حکم جعل نیست. (نشانه `8BIM` در برخی JPEGهای سالم هم دیده می‌شود و در وزن‌دهی لایه ۱ لحاظ می‌شود.)
+
+**یافته‌ها:**
+
+| کد | شدت | شرط |
+|---|---|---|
+| `L1_EDITOR_MARKERS` | `HIGH` | حداقل یک نشانه نرم‌افزار ویرایش |
+| `L1_METADATA_STRIPPED_MESSENGER` | `LOW` | وضعیت `stripped_messenger` |
+| `L1_METADATA_MISSING` | `MEDIUM` | وضعیت `stripped_unknown` |
+| `L1_TIMESTAMP_ANOMALY` | `MEDIUM` | هر مورد در `timestamp_anomalies` (یک یافته به ازای هر مورد) |
+
+- **وضعیت:** `WARNING` اگر یافته‌ای وجود داشته باشد، وگرنه `OK`.
+- **خطا:** تصویر غیرقابل باز شدن → `UnreadableImageError`.
 
 ### لایه ۲ — جرم‌شناسی پیکسلی (بدون آموزش)
 
@@ -230,16 +245,16 @@ class BasePixelForensicsDetector(ABC):
 
 `pipeline.py` تنها جایی است که لایه‌ها را می‌شناسد: اعتبارسنجی ورودی، اجرای ترتیبی، گرفتن خطای هر لایه به‌صورت جدا، فراخوانی scorer و composer، به‌روزرسانی آرشیو، و بازگشت `AnalysisReport`. ثبت زمان هر لایه (`duration_ms`) برای تب آزمایشگاه.
 
-## ۶. مدل داده (`schemas.py` — لایه ۰ و ۱ پیاده شده؛ بقیه در قدم‌های بعد)
+## ۶. مدل داده (`schemas.py` — لایه ۰ و ۱ پیاده شده؛ لایه ۲ در قدم ۲ اضافه می‌شود؛ بقیه در قدم‌های بعد)
 
 | مدل | فیلدهای کلیدی | نکته |
 |---|---|---|
 | `AnalysisRequest` | `file_path` یا `file_bytes`, `declared_total`, `declared_date`, `claim_id` | دقیقاً یکی از دو مسیر/بایت |
 | `LayerStatus` (enum) | `ok`, `warning`, `error`, `skipped` | برای شکست نرم |
 | `Finding` | `code`, `severity`, `title_fa`, `detail_fa`, `evidence`, `layer` | واحد مشترک همه یافته‌ها |
-| `Layer0Report` | `blur_score`, `is_blurry`, `phash_hex`, `duplicate_candidates` | |
-| `Layer1Report` | `metadata_state`, `exif`, `xmp`, `editor_markers`, `messenger_markers`, `timestamp_anomalies` | `exif` به‌صورت دیکشنری تگ→مقدار |
-| `Layer2Report` | `heatmap_path`, `overlay_path`, `hotspots`, `pixel_risk` | `hotspots: list[Hotspot]` |
+| `Layer0Report` | `status`, `blur_score`, `is_blurry`, `phash_hex`, `duplicate_candidates`, `findings` | ✅ پیاده‌شده |
+| `Layer1Report` | `status`, `metadata_state`, `exif`, `xmp`, `editor_markers`, `messenger_markers`, `timestamp_anomalies`, `findings` | ✅ پیاده‌شده؛ `exif` دیکشنری نام‌تگ→مقدار رشته‌ای |
+| `Layer2Report` | `status`, `heatmap_path`, `overlay_path`, `hotspots`, `pixel_risk`, `findings` | [قدم ۲] `hotspots: list[Hotspot]`؛ `PixelForensicsResult` قرارداد خروجی detectorها |
 | `Layer3Report` | `extraction`, `narrative_fa`, `model`, `mock`, `latency_ms` | |
 | `InvoiceExtraction` | `vendor_name`, `invoice_number`, `issue_date_raw`, `items`, `declared_total`, `stamps`, `handwritten` | ادعا، نه حقیقت |
 | `Layer4Report` | `math_ok`, `total_diff`, `date_valid`, `weights_used`, `risk_score`, `risk_level`, `decision` | |
@@ -308,9 +323,9 @@ risk = clamp( Σ wᵢ · sᵢ + penalties , 0 , 100 )      Σ wᵢ = 1 , sᵢ �
 - تشخیص جعل در سطح «مهر واقعی/جعلی» به‌صورت قطعی.
 - مقایسه thumbnail داخلی EXIF با تصویر اصلی (ایده نسخه بعد).
 
-## ۱۱. محیط و وابستگی‌های پیشنهادی
+## ۱۱. محیط و وابستگی‌ها
 
 - Python `>= 3.11`، ساختار `src layout`، پکیج `fraudguard`.
-- اجرا: `opencv-python-headless`, `numpy`, `Pillow`, `pydantic>=2`, `pydantic-settings`, `jdatetime`, `openai`, `streamlit`.
-- توسعه: `pytest`, `pytest-cov`, `ruff`.
-- جزئیات نصب و اجرا در قدم ۱ و در `README.md` نهایی می‌آید.
+- نصب‌شده تا پایان قدم ۱: `opencv-python-headless 5.1.0.95`, `numpy 2.4.6`, `Pillow 13.0.0`, `pydantic 2.14.4`, `pydantic-settings 2.16.4` + ابزار توسعه `pytest`, `pytest-cov`, `ruff`.
+- در قدم‌های بعد: `jdatetime` (قدم ۴)، `openai` (قدم ۳)، `streamlit` (قدم ۵).
+- شبکه pypi روی این سیستم ناپایدار است؛ دستور نصب کارساز در `HANDOFF.md` §۳ ثبت شده است.

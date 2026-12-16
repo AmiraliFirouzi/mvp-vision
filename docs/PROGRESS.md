@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | آخرین به‌روزرسانی | 2026-12-17 |
-| قدم فعال | قدم ۱ — ویژگی F6 کامل، F7 (جمع‌بندی اسناد) بعدی |
-| وضعیت کلی | ۷۱ تست سبز؛ لایه ۰ و ۱ آماده‌اند |
+| قدم فعال | قدم ۲ — آماده برای شروع (ویژگی G1) |
+| وضعیت کلی | ۷۱ تست سبز؛ قدم ۱ بسته شد؛ لایه ۰ و ۱ آماده‌اند |
 
 راهنما: ✅ Done · 🟡 In Progress · ⬜ Todo · ⛔ Blocked
 
@@ -13,8 +13,8 @@
 | قدم | عنوان | وضعیت | خروجی قابل تحویل |
 |---|---|---|---|
 | ۰ | اسکلت پروژه + ۴ سند زنده | ✅ | `insurance-fraud-mvp/docs/` |
-| ۱ | اسکلت کد + لایه ۰ (کیفیت/تکرار) + لایه ۱ (EXIF/XMP) + تست | 🟡 | `schemas.py`, `layer0`, `layer1`, تست‌های سبز |
-| ۲ | لایه ۲: ELA + SRM + heatmap + hotspot | ⬜ | `pixel/`, `layer2_pixel.py`, overlay قرمز |
+| ۱ | اسکلت کد + لایه ۰ (کیفیت/تکرار) + لایه ۱ (EXIF/XMP) + تست | ✅ | `schemas.py`, `layer0`, `layer1`, ۷۱ تست سبز |
+| ۲ | لایه ۲: ELA + SRM + heatmap + hotspot | ⬜ بعدی | `pixel/`, `layer2_pixel.py`, overlay قرمز |
 | ۳ | لایه ۳: کلاینت VLM + mock + گزارش فارسی | ⬜ | `vlm/`, `layer3_vlm.py` |
 | ۴ | لایه ۴: ممیزی ریاضی/شمسی + امتیاز تطبیقی + Orchestrator | ⬜ | `scoring.py`, `pipeline.py`, تست E2E |
 | ۵ | داشبورد Streamlit + ۳ نمونه دمو | ⬜ | `app.py`, `scripts/make_demo_samples.py`, `README.md` |
@@ -44,7 +44,7 @@
 | F4 | آرشیو JSON اتمیک + فاصله همینگ | `src/fraudguard/archive.py` | `test_archive.py` — ۱۱ تست (مجموع ۵۰ passed) | ✅ |
 | F5 | لایه ۰: تاری + pHash + تکراری | `layers/layer0_quality.py` | `test_layer0_quality.py` — ۷ تست (مجموع ۵۷ passed) | ✅ |
 | F6 | لایه ۱: EXIF/XMP، امضای باینری، پیام‌رسان، زمان | `src/fraudguard/layers/layer1_metadata.py` | `test_layer1_metadata.py` — ۱۴ تست (مجموع ۷۱ passed) | ✅ |
-| F7 | جمع‌بندی اسناد + بازبینی نهایی قدم ۱ | `docs/` | — | ⬜ |
+| F7 | جمع‌بندی اسناد + بازبینی نهایی قدم ۱ | `docs/` | — (بدون کد جدید) | ✅ |
 
 **تعریف انجام‌شده قدم:** `pytest -q` سبز، هیچ تستی شبکه نمی‌زند، `docs/` به‌روز، هیچ `TODO` باقی‌مانده در کد.
 
@@ -54,13 +54,19 @@
 
 ## قدم ۲ — لایه ۲ (پیکسلی)
 
-- [ ] `pixel/base.py`: `BasePixelForensicsDetector` (ABC) + `PixelForensicsResult`
-- [ ] `pixel/ela.py`: ELA با کیفیت ۹۰، تقویت و آستانه صدکی
-- [ ] `pixel/srm.py`: فیلترهای بالاگذر و نقشه باقی‌مانده
-- [ ] `pixel/fusion.py`: ادغام، مؤلفه‌های متصل، NMS، حداکثر ۵ hotspot
-- [ ] `layers/layer2_pixel.py`: ذخیره `heatmap.png` و `overlay.png` زیر `artifacts/{run_id}/`
-- [ ] تست‌ها: قرارداد ABC، ELA روی تصویر دست‌کاری‌شده مصنوعی، پایداری خروجی با seed ثابت
-- [ ] به‌روزرسانی اسناد
+> **WIP limit = 1** (ADR-016). دستورالعمل دقیق هر ویژگی در `HANDOFF.md` §۶ است.
+
+| # | ویژگی | فایل‌ها | تست | وضعیت |
+|---|---|---|---|---|
+| G1 | اسکیمای لایه ۲ (`Hotspot`, `Layer2Report`, `PixelForensicsResult`) | `schemas.py` | `test_schemas.py` | ⬜ **بعدی** |
+| G2 | قرارداد detector: `BasePixelForensicsDetector` (ABC) | `pixel/__init__.py`, `pixel/base.py` | `test_pixel.py` | ⬜ |
+| G3 | detector ELA | `pixel/ela.py` | `test_pixel.py` | ⬜ |
+| G4 | detector SRM | `pixel/srm.py` | `test_pixel.py` | ⬜ |
+| G5 | ادغام نقشه‌ها + استخراج hotspot (NMS) | `pixel/fusion.py` | `test_pixel.py` | ⬜ |
+| G6 | لایه ۲: آرتیفکت‌ها + `Layer2Report` + یافته‌های `L2_*` | `layers/layer2_pixel.py`, `config.py` (`artifacts_dir`) | `test_layer2_pixel.py` | ⬜ |
+| G7 | جمع‌بندی اسناد و بستن قدم ۲ | `docs/` | — | ⬜ |
+
+**تعریف انجام‌شده قدم:** `pytest -q` سبز، هیچ تستی شبکه نمی‌زند و آرتیفکتی بیرون از `tmp_path` نوشته نمی‌شود، `docs/` به‌روز، هیچ `TODO` باقی‌مانده در کد.
 
 ## قدم ۳ — لایه ۳ (VLM)
 
@@ -104,5 +110,7 @@
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | F5 |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest` | **71 passed** in 1.98s | F6: +۱۴ تست لایه ۱ (EXIF/XMP، نشانه‌ها، پیام‌رسان، زمان) |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | F6 |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest` | **71 passed** in 1.81s | F7: بازبینی اسناد و بستن قدم ۱ (بدون کد جدید) |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | F7 |
 
 > پس از هر قدم، یک ردیف جدید با خروجی خلاصه pytest اضافه شود (تعداد passed/failed و زمان).
