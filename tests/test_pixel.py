@@ -8,6 +8,7 @@ from PIL import Image, ImageDraw
 
 from fraudguard.pixel.base import BasePixelForensicsDetector
 from fraudguard.pixel.ela import ELADetector
+from fraudguard.pixel.srm import SRMDetector
 from fraudguard.schemas import PixelForensicsResult
 
 PATCH_X, PATCH_Y, PATCH_W, PATCH_H = 70, 40, 48, 32
@@ -146,3 +147,64 @@ def test_ela_flat_image_scores_zero() -> None:
 def test_ela_rejects_invalid_rgb(rgb: np.ndarray) -> None:
     with pytest.raises(ValueError):
         ELADetector().analyze(rgb)
+
+
+def test_srm_returns_valid_heatmap() -> None:
+    rgb = _clean_rgb()
+
+    result = SRMDetector().analyze(rgb)
+
+    assert result.method == "srm"
+    assert 0.0 <= result.score <= 100.0
+    assert result.heatmap.shape == rgb.shape[:2]
+    assert result.heatmap.dtype == np.float32
+    assert float(result.heatmap.min()) >= 0.0
+    assert float(result.heatmap.max()) <= 1.0
+
+
+def test_srm_tampered_patch_scores_higher_than_clean() -> None:
+    clean_result = SRMDetector().analyze(_clean_rgb())
+    tampered_result = SRMDetector().analyze(_tampered_rgb())
+
+    patch = (slice(PATCH_Y, PATCH_Y + PATCH_H), slice(PATCH_X, PATCH_X + PATCH_W))
+    untouched = (slice(0, 96), slice(0, 60))
+    tampered_heat = tampered_result.heatmap
+
+    assert float(tampered_heat[patch].mean()) > float(clean_result.heatmap[patch].mean())
+    assert float(tampered_heat[patch].mean()) > float(tampered_heat[untouched].mean())
+    assert tampered_result.score > clean_result.score
+    assert tampered_result.score > 60.0
+
+
+def test_srm_is_deterministic() -> None:
+    rgb = _tampered_rgb()
+    detector = SRMDetector()
+
+    first = detector.analyze(rgb)
+    second = detector.analyze(rgb)
+
+    assert first.score == second.score
+    assert np.array_equal(first.heatmap, second.heatmap)
+
+
+def test_srm_flat_image_scores_zero() -> None:
+    rgb = np.full((48, 64, 3), 128, dtype=np.uint8)
+
+    result = SRMDetector().analyze(rgb)
+
+    assert result.score == 0.0
+    assert float(result.heatmap.max()) == 0.0
+
+
+@pytest.mark.parametrize(
+    "rgb",
+    [
+        np.zeros((16, 16), dtype=np.uint8),
+        np.zeros((16, 16, 3), dtype=np.float32),
+        np.zeros((16, 16, 4), dtype=np.uint8),
+        np.zeros((0, 16, 3), dtype=np.uint8),
+    ],
+)
+def test_srm_rejects_invalid_rgb(rgb: np.ndarray) -> None:
+    with pytest.raises(ValueError):
+        SRMDetector().analyze(rgb)

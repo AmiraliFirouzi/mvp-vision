@@ -111,9 +111,9 @@ insurance-fraud-mvp/
 │   │   └── layer4_audit.py         # [قدم ۴]
 │   ├── pixel/
 │   │   ├── __init__.py             # ✅
-│   │   ├── base.py                 # ✅ BasePixelForensicsDetector (ABC)
+│   │   ├── base.py                 # ✅ ABC + helperهای مشترک (validate_rgb, block_mean, tail_score)
 │   │   ├── ela.py                  # ✅ ELADetector (کیفیت ۹۰، تقویت ۲۰×، بلوک ۱۶×۱۶)
-│   │   ├── srm.py                  # [قدم ۲]
+│   │   ├── srm.py                  # ✅ SRMDetector (کرنل‌های بالاگذر ۳×۳/۵×۵، نرمال‌سازی صدک ۹۹)
 │   │   └── fusion.py               # [قدم ۲] ادغام نقشه‌ها + استخراج hotspot
 │   └── vlm/
 │       ├── base.py                 # [قدم ۳] VLMClient (ABC)
@@ -209,8 +209,8 @@ class BasePixelForensicsDetector(ABC):
     def analyze(self, image: np.ndarray) -> PixelForensicsResult: ...
 ```
 
-- **ELA:** ذخیره مجدد JPEG با کیفیت ۹۰ در حافظه، اختلاف مطلق با تصویر اصلی، تقویت ۲۰ برابر، میانگین بلوک‌های ۱۶×۱۶. آستانه با صدک بالا (مثلاً ۹۹٫۵) یا `mean + 3σ`.
-- **SRM:** اعمال چند فیلتر بالاگذر ۳×۳/۵×۵ (مرتبه اول و دوم) با `cv2.filter2D` روی خاکستری، میانگین قدرمطلق پاسخ‌ها → نقشه باقی‌مانده و نرمال‌سازی.
+- **ELA:** ✅ ذخیره مجدد JPEG با کیفیت ۹۰ در حافظه، اختلاف مطلق میانگین کانال‌ها ×۲۰ (clip به ۲۵۵ و ÷۲۵۵)، میانگین بلوک‌های ۱۶×۱۶ (padding edge) و `cv2.resize` به ابعاد ورودی. امتیاز: `tail_score` = `100 × clip((p99.5 − p50) / 0.5, 0, 1)` روی نقشه بلوکی.
+- **SRM:** ✅ پنج کرنل بالاگذر ۳×۳ و ۵×۵ مرتبه اول (لاپلاسین، SRM 3×3، جهت‌دار افقی/عمودی، ۵×۵) با `cv2.filter2D` روی خاکستری float32، میانگین قدرمطلق پاسخ‌ها → نقشه باقی‌مانده، نرمال‌سازی با صدک ۹۹ به `[0,1]`، امتیاز با همان `tail_score` روی بلوک‌های ۱۶×۱۶.
 - **ادغام:** `heat = 0.6·norm(ELA) + 0.4·norm(SRM)`؛ استخراج مؤلفه‌های متصل، NMS با IoU 0.3، حداکثر ۵ hotspot. هر hotspot: `bbox`, `score`, `method`.
 - **آرتیفکت‌ها:** `artifacts/{run_id}/heatmap.png` و `overlay.png` (کادر قرمز + برچسب امتیاز). گزارش فقط مسیر نسبی را نگه می‌دارد تا JSON سبک بماند.
 - **تعویض با CNN:** کلاس آینده `CNNBackedDetector` همان `analyze` و همان `PixelForensicsResult` را برمی‌گرداند؛ انتخاب با `PIXEL_DETECTOR` در `config.py`.
