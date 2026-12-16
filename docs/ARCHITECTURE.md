@@ -245,7 +245,7 @@ class BasePixelForensicsDetector(ABC):
 
 `pipeline.py` تنها جایی است که لایه‌ها را می‌شناسد: اعتبارسنجی ورودی، اجرای ترتیبی، گرفتن خطای هر لایه به‌صورت جدا، فراخوانی scorer و composer، به‌روزرسانی آرشیو، و بازگشت `AnalysisReport`. ثبت زمان هر لایه (`duration_ms`) برای تب آزمایشگاه.
 
-## ۶. مدل داده (`schemas.py` — لایه ۰ و ۱ پیاده شده؛ لایه ۲ در قدم ۲ اضافه می‌شود؛ بقیه در قدم‌های بعد)
+## ۶. مدل داده (`schemas.py` — لایه ۰ تا ۲ پیاده شده؛ بقیه در قدم‌های بعد)
 
 | مدل | فیلدهای کلیدی | نکته |
 |---|---|---|
@@ -254,7 +254,8 @@ class BasePixelForensicsDetector(ABC):
 | `Finding` | `code`, `severity`, `title_fa`, `detail_fa`, `evidence`, `layer` | واحد مشترک همه یافته‌ها |
 | `Layer0Report` | `status`, `blur_score`, `is_blurry`, `phash_hex`, `duplicate_candidates`, `findings` | ✅ پیاده‌شده |
 | `Layer1Report` | `status`, `metadata_state`, `exif`, `xmp`, `editor_markers`, `messenger_markers`, `timestamp_anomalies`, `findings` | ✅ پیاده‌شده؛ `exif` دیکشنری نام‌تگ→مقدار رشته‌ای |
-| `Layer2Report` | `status`, `heatmap_path`, `overlay_path`, `hotspots`, `pixel_risk`, `findings` | [قدم ۲] `hotspots: list[Hotspot]`؛ `PixelForensicsResult` قرارداد خروجی detectorها |
+| `Layer2Report` | `status`, `heatmap_path`, `overlay_path`, `hotspots`, `pixel_risk`, `findings` | ✅ G1؛ `hotspots: list[Hotspot]` با `bbox=(x,y,w,h)` |
+| `PixelForensicsResult` | `method`, `score`, `heatmap` | ✅ G1؛ قرارداد خروجی detectorها؛ `heatmap` آرایه `float32` دوبعدی در `[0,1]` است و در JSON نمی‌آید (`exclude`) |
 | `Layer3Report` | `extraction`, `narrative_fa`, `model`, `mock`, `latency_ms` | |
 | `InvoiceExtraction` | `vendor_name`, `invoice_number`, `issue_date_raw`, `items`, `declared_total`, `stamps`, `handwritten` | ادعا، نه حقیقت |
 | `Layer4Report` | `math_ok`, `total_diff`, `date_valid`, `weights_used`, `risk_score`, `risk_level`, `decision` | |

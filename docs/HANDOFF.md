@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | آخرین به‌روزرسانی | 2026-12-17 |
-| وضعیت | پایان قدم ۱ — ویژگی‌های F1 تا F7 کامل، ۷۱ تست سبز |
-| قدم بعدی | قدم ۲ — ویژگی **G1**: اسکیمای لایه ۲ در `schemas.py` |
+| وضعیت | قدم ۲ در جریان — ویژگی G1 کامل، ۹۳ تست سبز |
+| قدم بعدی | ویژگی **G2**: `pixel/base.py` (قرارداد `BasePixelForensicsDetector`) |
 
 این سند طوری نوشته شده که یک سشن جدید بدون خواندن تاریخچه گفتگو بتواند ادامه دهد. قبل از هر کاری، `ARCHITECTURE.md` و `PROGRESS.md` را بخوانید.
 
@@ -19,17 +19,18 @@
   6. کامیت ششم — `feat: add layer 0 quality and duplicate checks` (F5)
   7. کامیت هفتم — `feat: add layer 1 metadata forensics` (F6)
   8. کامیت هشتم — `docs: close step 1 and plan step 2` (F7)
+  9. کامیت نهم — `feat: add layer 2 data contracts` (G1)
 - هویت کامیت موقت است: `OpenCode <opencode@localhost>` (فقط local همین ریپو). برای تغییر: `git config user.name "..."` و `git config user.email "..."` سپس `git commit --amend --reset-author`.
 - پکیج `fraudguard` با `src/` layout ساخته و به‌صورت editable در `.venv` نصب شده است.
 - `FRAUDGUARD_*` env vars تنظیمات را override می‌کنند (`blur_threshold`, `phash_duplicate_distance`, `archive_path`, `max_image_pixels`).
-- تست‌ها: **۷۱ passed** (`test_smoke.py`, `test_config.py`, `test_schemas.py`, `test_imaging.py`, `test_archive.py`, `test_layer0_quality.py`, `test_layer1_metadata.py`). `ruff check .` پاک.
-- قرارداد داده لایه ۰ و ۱ در `schemas.py` آماده است (`extra="forbid"`، Enumها، validatorهای `AnalysisRequest`).
+- تست‌ها: **۹۳ passed** (`test_smoke.py`, `test_config.py`, `test_schemas.py`, `test_imaging.py`, `test_archive.py`, `test_layer0_quality.py`, `test_layer1_metadata.py`). `ruff check .` پاک.
+- قرارداد داده لایه ۰ تا ۲ در `schemas.py` آماده است (`extra="forbid"`، Enumها، validatorهای `AnalysisRequest`، `Hotspot`، `PixelForensicsResult` با `heatmap` خارج از JSON، `Layer2Report`).
 - `imaging.py` آماده است: `load_image(source, settings) -> tuple[ImageInfo, np.ndarray]` (فقط JPEG/PNG، سقف پیکسل، اعمال EXIF orientation، خطای `UnreadableImageError`)، `compute_phash(rgb) -> str` با `cv2.dct`، `validate_phash(phash_hex)`، `hamming_distance(a, b)`.
 - `archive.py` آماده است: `PhashArchive(path)` با `entries()`، `append(entry)` (نوشتن اتمیک + قفل ماژول)، `find_similar(phash_hex, max_distance)`؛ خطای `ArchiveError` برای فایل خراب.
 - در `.venv` نصب شد: `numpy 2.4.6`, `Pillow 13.0.0`, `opencv-python-headless 5.1.0.95`. `pyproject.toml` و `requirements.txt` به‌روزند.
 - `layers/layer0_quality.py` آماده است: `analyze(rgb, archive, settings, *, doc_id, filename, source="ui") -> Layer0Report` — تاری با واریانس لاپلاسین، pHash، `find_similar` قبل از `append`، یافته‌های `L0_BLURRY` (MEDIUM) و `L0_DUPLICATE_CANDIDATE` (HIGH)، `status=WARNING` در صورت وجود یافته.
 - `layers/layer1_metadata.py` آماده است: `analyze(raw: bytes, *, filename: str | None = None) -> Layer1Report` — EXIF (IFD0 + Exif IFD)، XMP (پارس XML با نگاشت namespace)، اسکن باینری نشانه‌های ویرایش/پیام‌رسان، الگوهای نام فایل WhatsApp/Telegram، تشخیص `MetadataState`، ناهنجاری‌های زمانی (`MAX_TIMESTAMP_DELTA=24h`, `MIN_YEAR=2000` ثابت ماژول)، یافته‌های `L1_EDITOR_MARKERS` (HIGH)، `L1_METADATA_STRIPPED_MESSENGER` (LOW)، `L1_METADATA_MISSING` (MEDIUM)، `L1_TIMESTAMP_ANOMALY` (MEDIUM). خطای تصویر نامعتبر → `UnreadableImageError`.
-- هنوز کدی برای لایه‌های ۲ تا ۴، امتیازدهی و pipeline وجود ندارد. `schemas.py` هنوز مدل‌های لایه ۲ (`Hotspot`, `PixelForensicsResult`, `Layer2Report`) را ندارد؛ اولین کار قدم ۲ (G1) همین است.
+- هنوز کدی برای الگوریتم‌های لایه ۲ (`pixel/`، `layers/layer2_pixel.py`) و لایه‌های ۳ و ۴، امتیازدهی و pipeline وجود ندارد. مدل‌های لایه ۲ در `schemas.py` آماده‌اند (G1).
 - تصمیم‌های ضمنی قدم ۱ در ADR-017 ثبت شده‌اند.
 
 ## ۲. فایل‌های ساخته‌شده
@@ -47,7 +48,7 @@ insurance-fraud-mvp/
 ├── src/fraudguard/
 │   ├── __init__.py       # __version__ = "0.1.0"
 │   ├── config.py         # Settings (pydantic-settings)
-│   ├── schemas.py        # قرارداد داده لایه ۰ و ۱ (Pydantic v2)
+│   ├── schemas.py        # قرارداد داده لایه ۰ تا ۲ (Pydantic v2)
 │   ├── imaging.py        # بارگذاری امن JPEG/PNG + pHash + فاصله همینگ
 │   ├── archive.py        # آرشیو JSON اتمیک pHash (PhashArchive)
 │   └── layers/
@@ -105,8 +106,8 @@ python -m venv .venv
 
 | # | ویژگی | وضعیت |
 |---|---|---|
-| G1 | اسکیمای لایه ۲ در `schemas.py` (`Hotspot`, `PixelForensicsResult`, `Layer2Report`) | ⬜ **بعدی** |
-| G2 | `pixel/base.py`: `BasePixelForensicsDetector` (ABC) | ⬜ |
+| G1 | اسکیمای لایه ۲ در `schemas.py` (`Hotspot`, `PixelForensicsResult`, `Layer2Report`) | ✅ Done |
+| G2 | `pixel/base.py`: `BasePixelForensicsDetector` (ABC) | ⬜ **بعدی** |
 | G3 | `pixel/ela.py`: detector ELA | ⬜ |
 | G4 | `pixel/srm.py`: detector SRM | ⬜ |
 | G5 | `pixel/fusion.py`: ادغام + استخراج hotspot (NMS) | ⬜ |
@@ -123,21 +124,7 @@ python -m venv .venv
 - ساختار پوشه: `src/fraudguard/pixel/__init__.py` (docstring کوتاه) + `base.py`, `ela.py`, `srm.py`, `fusion.py`.
 - تست‌های پیکسلی در یک فایل `tests/test_pixel.py` (G2 تا G5) و تست لایه ۲ در `tests/test_layer2_pixel.py` (G6).
 
-### دستورالعمل دقیق G1 (شروع از اینجا)
-
-**هدف:** فقط افزودن مدل‌های لایه ۲ به `src/fraudguard/schemas.py` و تست‌هایشان در `tests/test_schemas.py`. هیچ کد الگوریتمی یا فایل جدیدی در `src/` ساخته نشود.
-
-1. در `schemas.py` (همگی ارث از `StrictModel`؛ `numpy as np` import شود):
-   - `Hotspot`: `bbox: tuple[int, int, int, int]` به ترتیب `(x, y, w, h)` با validator: `x >= 0`, `y >= 0`, `w > 0`, `h > 0`؛ `score: float = Field(ge=0, le=100)`؛ `method: str`.
-   - `PixelForensicsResult`: `method: str`؛ `score: float = Field(ge=0, le=100)`؛ `heatmap: np.ndarray = Field(exclude=True)`؛ `model_config = ConfigDict(extra="forbid", arbitrary_types_allowed=True)`؛ validator برای `heatmap`: دوبعدی (`ndim == 2`), `dtype == np.float32`, `size > 0`, همه مقادیر در `[0, 1]` با تحمل `1e-6`؛ ورودی نامعتبر → `ValidationError`. این مدل بین detector و fusion رد می‌شود؛ `model_dump_json()` باید بدون خطا کار کند و کلید `heatmap` نداشته باشد.
-   - `Layer2Report`: `status: LayerStatus = LayerStatus.OK`؛ `heatmap_path: str | None = None`؛ `overlay_path: str | None = None`؛ `hotspots: list[Hotspot] = Field(default_factory=list)`؛ `pixel_risk: float = Field(default=0.0, ge=0, le=100)`؛ `findings: list[Finding] = Field(default_factory=list)`.
-   - docstring بالای فایل به‌روز شود (مدل‌های لایه ۰ تا ۲).
-2. تست‌ها را به `tests/test_schemas.py` اضافه کن (الگوی موجود، فایل جدید نساز): round-trip `Layer2Report` با hotspot و یافته و سریال JSON؛ رد فیلد اضافه در `Hotspot`/`PixelForensicsResult`/`Layer2Report`؛ `bbox` نامعتبر (`w=0`، `x=-1`)؛ `score` خارج از بازه؛ heatmap با dtype/ndim/مقدار نامعتبر؛ `PixelForensicsResult.model_dump_json()` بدون `heatmap`؛ `heatmap` در `repr` نمایش داده نشود (`repr=False`).
-3. اجرای `pytest` و `ruff`، به‌روزرسانی `PROGRESS.md`/`HANDOFF.md`، کامیت `feat: add layer 2 data contracts`.
-
-**معیار پذیرش G1:** همه تست‌های جدید و ۷۱ تست قبلی سبز؛ `ruff` پاک؛ `Layer2Report.model_dump_json()` کار می‌کند.
-
-### G2 — `pixel/base.py` (قرارداد detector)
+### دستورالعمل دقیق G2 — `pixel/base.py` (شروع از اینجا)
 
 **هدف:** فقط `src/fraudguard/pixel/__init__.py`، `src/fraudguard/pixel/base.py` و `tests/test_pixel.py`.
 

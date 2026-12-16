@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 
+import numpy as np
 import pytest
 from pydantic import ValidationError
 
@@ -12,11 +13,14 @@ from fraudguard.schemas import (
     ArchiveEntry,
     DuplicateCandidate,
     Finding,
+    Hotspot,
     ImageInfo,
     Layer0Report,
     Layer1Report,
+    Layer2Report,
     LayerStatus,
     MetadataState,
+    PixelForensicsResult,
     Severity,
     TimestampAnomaly,
 )
@@ -168,3 +172,101 @@ def test_layer1_report_round_trip() -> None:
 def test_layer1_report_requires_metadata_state() -> None:
     with pytest.raises(ValidationError):
         Layer1Report.model_validate({})
+
+
+def _heatmap() -> np.ndarray:
+    return np.linspace(0.0, 1.0, 16, dtype=np.float32).reshape(4, 4)
+
+
+def _hotspot() -> Hotspot:
+    return Hotspot(bbox=(10, 20, 30, 40), score=72.5, method="ela")
+
+
+def test_layer2_report_defaults() -> None:
+    report = Layer2Report()
+    assert report.status is LayerStatus.OK
+    assert report.heatmap_path is None
+    assert report.overlay_path is None
+    assert report.hotspots == []
+    assert report.pixel_risk == 0.0
+    assert report.findings == []
+
+
+def test_layer2_report_round_trip() -> None:
+    report = Layer2Report(
+        status=LayerStatus.WARNING,
+        heatmap_path="artifacts/run-1/heatmap.png",
+        overlay_path="artifacts/run-1/overlay.png",
+        hotspots=[_hotspot()],
+        pixel_risk=64.0,
+        findings=[_finding()],
+    )
+    assert Layer2Report.model_validate_json(report.model_dump_json()) == report
+
+
+@pytest.mark.parametrize(
+    ("model", "payload"),
+    [
+        (Hotspot, {"bbox": (0, 0, 5, 5), "score": 10.0, "method": "ela", "extra": 1}),
+        (
+            Layer2Report,
+            {"pixel_risk": 10.0, "hotspots": [], "unexpected": True},
+        ),
+        (
+            PixelForensicsResult,
+            {"method": "ela", "score": 10.0, "heatmap": _heatmap(), "extra": 1},
+        ),
+    ],
+)
+def test_layer2_models_reject_extra_fields(model: type, payload: dict[str, object]) -> None:
+    with pytest.raises(ValidationError):
+        model.model_validate(payload)
+
+
+@pytest.mark.parametrize(
+    "bbox",
+    [(-1, 0, 5, 5), (0, -1, 5, 5), (0, 0, 0, 5), (0, 0, 5, 0), (0, 0, 5)],
+)
+def test_hotspot_rejects_invalid_bbox(bbox: tuple[int, ...]) -> None:
+    with pytest.raises(ValidationError):
+        Hotspot.model_validate({"bbox": bbox, "score": 10.0, "method": "ela"})
+
+
+@pytest.mark.parametrize("score", [-0.1, 100.1])
+def test_hotspot_rejects_out_of_range_score(score: float) -> None:
+    with pytest.raises(ValidationError):
+        Hotspot(bbox=(0, 0, 5, 5), score=score, method="ela")
+
+
+def test_pixel_forensics_result_serializes_without_heatmap() -> None:
+    heatmap = _heatmap()
+    result = PixelForensicsResult(method="ela", score=55.0, heatmap=heatmap)
+
+    dumped = result.model_dump_json()
+    assert "heatmap" not in dumped
+    assert "heatmap" not in repr(result)
+    assert result.heatmap is heatmap
+
+
+@pytest.mark.parametrize(
+    "heatmap",
+    [
+        np.zeros((4,), dtype=np.float32),
+        np.zeros((4, 4), dtype=np.float64),
+        np.zeros((4, 4), dtype=np.uint8),
+        np.zeros((0, 0), dtype=np.float32),
+        np.full((2, 2), 1.5, dtype=np.float32),
+        np.full((2, 2), -0.5, dtype=np.float32),
+        np.full((2, 2), np.nan, dtype=np.float32),
+        np.full((2, 2), np.inf, dtype=np.float32),
+    ],
+)
+def test_pixel_forensics_result_rejects_invalid_heatmap(heatmap: np.ndarray) -> None:
+    with pytest.raises(ValidationError):
+        PixelForensicsResult(method="ela", score=10.0, heatmap=heatmap)
+
+
+def test_pixel_forensics_result_accepts_tolerance_at_bounds() -> None:
+    heatmap = np.array([[-1e-7, 1 + 1e-7]], dtype=np.float32)
+    result = PixelForensicsResult(method="srm", score=0.0, heatmap=heatmap)
+    assert result.score == 0.0

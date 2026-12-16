@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | آخرین به‌روزرسانی | 2026-12-17 |
-| قدم فعال | قدم ۲ — آماده برای شروع (ویژگی G1) |
-| وضعیت کلی | ۷۱ تست سبز؛ قدم ۱ بسته شد؛ لایه ۰ و ۱ آماده‌اند |
+| قدم فعال | قدم ۲ — ویژگی G1 کامل، G2 بعدی |
+| وضعیت کلی | ۹۳ تست سبز؛ قراردادهای لایه ۲ آماده‌اند |
 
 راهنما: ✅ Done · 🟡 In Progress · ⬜ Todo · ⛔ Blocked
 
@@ -58,8 +58,8 @@
 
 | # | ویژگی | فایل‌ها | تست | وضعیت |
 |---|---|---|---|---|
-| G1 | اسکیمای لایه ۲ (`Hotspot`, `Layer2Report`, `PixelForensicsResult`) | `schemas.py` | `test_schemas.py` | ⬜ **بعدی** |
-| G2 | قرارداد detector: `BasePixelForensicsDetector` (ABC) | `pixel/__init__.py`, `pixel/base.py` | `test_pixel.py` | ⬜ |
+| G1 | اسکیمای لایه ۲ (`Hotspot`, `Layer2Report`, `PixelForensicsResult`) | `schemas.py` | `test_schemas.py` — ۲۲ تست جدید (مجموع ۹۳ passed) | ✅ |
+| G2 | قرارداد detector: `BasePixelForensicsDetector` (ABC) | `pixel/__init__.py`, `pixel/base.py` | `test_pixel.py` | ⬜ **بعدی** |
 | G3 | detector ELA | `pixel/ela.py` | `test_pixel.py` | ⬜ |
 | G4 | detector SRM | `pixel/srm.py` | `test_pixel.py` | ⬜ |
 | G5 | ادغام نقشه‌ها + استخراج hotspot (NMS) | `pixel/fusion.py` | `test_pixel.py` | ⬜ |
@@ -112,5 +112,7 @@
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | F6 |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest` | **71 passed** in 1.81s | F7: بازبینی اسناد و بستن قدم ۱ (بدون کد جدید) |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | F7 |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest` | **93 passed** in 1.76s | G1: +۲۲ تست قرارداد لایه ۲ (Hotspot، PixelForensicsResult، Layer2Report) |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | G1 |
 
 > پس از هر قدم، یک ردیف جدید با خروجی خلاصه pytest اضافه شود (تعداد passed/failed و زمان).
