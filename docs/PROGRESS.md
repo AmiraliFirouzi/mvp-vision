@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | آخرین به‌روزرسانی | 2026-12-17 |
-| قدم فعال | قدم ۳ — ویژگی H2 کامل، H3 بعدی |
-| وضعیت کلی | ۱۴۸ تست سبز؛ اسکیمای لایه ۳، قرارداد `VLMClient` و تنظیمات `vlm_*` آماده‌اند |
+| قدم فعال | قدم ۳ — ویژگی H3 کامل، H4 بعدی |
+| وضعیت کلی | ۱۵۵ تست سبز؛ `MockVLMClient` قطعی آماده است و لایه ۳ آفلاین قابل تست است |
 
 راهنما: ✅ Done · 🟡 In Progress · ⬜ Todo · ⛔ Blocked
 
@@ -76,8 +76,8 @@
 |---|---|---|---|---|
 | H1 | اسکیمای لایه ۳ (`InvoiceItem`, `InvoiceExtraction`, `Layer3Report`) | `schemas.py` | `test_schemas.py` — ۱۴ تست (مجموع ۱۴۴ passed) | ✅ |
 | H2 | قرارداد `VLMClient` (ABC) + `VLMError` + تنظیمات `vlm_*` | `vlm/__init__.py`, `vlm/base.py`, `config.py` | `test_vlm.py` — ۴ تست، `test_config.py` به‌روز (مجموع ۱۴۸ passed) | ✅ |
-| H3 | کلاینت `MockVLMClient` قطعی با sidecar | `vlm/mock.py` | `test_vlm.py` | ⬜ **بعدی** |
-| H4 | کلاینت `OpenAICompatibleVLMClient` + وابستگی `openai` | `vlm/openai_compatible.py`, `pyproject.toml`, `requirements.txt` | `test_vlm.py` (بدون شبکه) | ⬜ |
+| H3 | کلاینت `MockVLMClient` قطعی با sidecar | `vlm/mock.py` | `test_vlm.py` — ۷ تست (مجموع ۱۵۵ passed) | ✅ |
+| H4 | کلاینت `OpenAICompatibleVLMClient` + وابستگی `openai` | `vlm/openai_compatible.py`, `pyproject.toml`, `requirements.txt` | `test_vlm.py` (بدون شبکه) | ⬜ **بعدی** |
 | H5 | لایه ۳: prompt، ترمیم JSON، شکست نرم | `layers/layer3_vlm.py` | `test_layer3_vlm.py` | ⬜ |
 | H6 | `.env.example` + جمع‌بندی اسناد قدم ۳ و نقشه قدم ۴ | `.env.example`, `docs/` | — | ⬜ |
 
@@ -136,5 +136,7 @@
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | H1 |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest` | **148 passed** in 2.22s | H2: +۴ تست قرارداد VLM (ABC، subclass ناقص، subclass کامل، VLMError) + ۶ فیلد `vlm_*` در تست config |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | H2 |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest` | **155 passed** in 6.30s | H3: +۷ تست `MockVLMClient` (JSON معتبر، قطعیت، تمایز بایت‌ها، metadata، sidecar، خطای خواندن sidecar، سازگاری جمع/ضرب `Decimal`) |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | H3 |
 
 > پس از هر قدم، یک ردیف جدید با خروجی خلاصه pytest اضافه شود (تعداد passed/failed و زمان).

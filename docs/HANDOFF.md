@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | آخرین به‌روزرسانی | 2026-12-17 |
-| وضعیت | قدم ۳ در جریان — ویژگی H2 کامل، ۱۴۸ تست سبز |
-| قدم بعدی | ویژگی **H3**: `vlm/mock.py` (`MockVLMClient` قطعی با sidecar) (شروع از `HANDOFF.md` §۶) |
+| وضعیت | قدم ۳ در جریان — ویژگی H3 کامل، ۱۵۵ تست سبز |
+| قدم بعدی | ویژگی **H4**: `vlm/openai_compatible.py` + وابستگی `openai` (شروع از `HANDOFF.md` §۶) |
 
 این سند طوری نوشته شده که یک سشن جدید بدون خواندن تاریخچه گفتگو بتواند ادامه دهد. قبل از هر کاری، `ARCHITECTURE.md` و `PROGRESS.md` را بخوانید.
 
@@ -28,10 +28,11 @@
   15. کامیت پانزدهم — `docs: close step 2 and plan step 3` (G7)
   16. کامیت شانزدهم — `feat: add layer 3 data contracts` (H1)
   17. کامیت هفدهم — `feat: add VLM client contract and settings` (H2)
+  18. کامیت هجدهم — `feat: add deterministic mock VLM client` (H3)
 - هویت کامیت موقت است: `OpenCode <opencode@localhost>` (فقط local همین ریپو). برای تغییر: `git config user.name "..."` و `git config user.email "..."` سپس `git commit --amend --reset-author`.
 - پکیج `fraudguard` با `src/` layout ساخته و به‌صورت editable در `.venv` نصب شده است.
 - `FRAUDGUARD_*` env vars تنظیمات را override می‌کنند (`blur_threshold`, `phash_duplicate_distance`, `archive_path`, `artifacts_dir`, `max_image_pixels`, `vlm_mock_mode`, `vlm_base_url`, `vlm_api_key`, `vlm_model`, `vlm_timeout_seconds`, `vlm_max_retries`).
-- تست‌ها: **۱۴۸ passed** (`test_smoke.py`, `test_config.py`, `test_schemas.py`, `test_imaging.py`, `test_archive.py`, `test_layer0_quality.py`, `test_layer1_metadata.py`, `test_pixel.py`, `test_layer2_pixel.py`, `test_vlm.py`). `ruff check .` پاک.
+- تست‌ها: **۱۵۵ passed** (`test_smoke.py`, `test_config.py`, `test_schemas.py`, `test_imaging.py`, `test_archive.py`, `test_layer0_quality.py`, `test_layer1_metadata.py`, `test_pixel.py`, `test_layer2_pixel.py`, `test_vlm.py`). `ruff check .` پاک.
 - قرارداد داده لایه ۰ تا ۳ در `schemas.py` آماده است (`extra="forbid"`، Enumها، validatorهای `AnalysisRequest`، `Hotspot`، `PixelForensicsResult` با `heatmap` خارج از JSON، `Layer2Report`، `InvoiceItem`، `InvoiceExtraction`، `Layer3Report` با `latency_ms >= 0`).
 - `imaging.py` آماده است: `load_image(source, settings) -> tuple[ImageInfo, np.ndarray]` (فقط JPEG/PNG، سقف پیکسل، اعمال EXIF orientation، خطای `UnreadableImageError`)، `compute_phash(rgb) -> str` با `cv2.dct`، `validate_phash(phash_hex)`، `hamming_distance(a, b)`.
 - `archive.py` آماده است: `PhashArchive(path)` با `entries()`، `append(entry)` (نوشتن اتمیک + قفل ماژول)، `find_similar(phash_hex, max_distance)`؛ خطای `ArchiveError` برای فایل خراب.
@@ -44,8 +45,9 @@
 - `pixel/fusion.py` آماده است: `fuse(ela, srm) -> tuple[np.ndarray, list[Hotspot], float]` — `heat = clip(0.6·ELA + 0.4·SRM, 0, 1)`، ماسک `heat >= max(p97, 0.25)`، `cv2.connectedComponentsWithStats`، حذف مؤلفه‌های کوچک‌تر از `max(64, 0.0005·H·W)`، `score = 100·min(1, mean(heat[bbox]))`، `method` برابر `"fusion"` اگر میانگین ELA و SRM در bbox هر دو ≥ ۰٫۵ وگرنه `"ela"`/`"srm"` (بیشتر)، NMS با `IoU > 0.3` و حداکثر ۵ hotspot، `pixel_risk = 100·clip(0.5·(top score/100) + 0.5·mean(heat), 0, 1)` (بدون hotspot = ۰؛ عدم تطابق shape → `ValueError`).
 - `config.py`: `artifacts_dir: Path = Path("artifacts")` (override با `FRAUDGUARD_ARTIFACTS_DIR`)؛ تنظیمات VLM: `vlm_mock_mode: bool = True`، `vlm_base_url: str = ""`، `vlm_api_key: str | None = None`، `vlm_model: str = ""`، `vlm_timeout_seconds: float = 30.0`، `vlm_max_retries: int = 1` (همه با `FRAUDGUARD_VLM_*`).
 - `vlm/base.py` آماده است: `VLMError(RuntimeError)`؛ `VLMClient(ABC)` با `model: str`، `is_mock: bool = False` و متد انتزاعی keyword-only `complete(*, image_bytes: bytes, mime_type: str, system_prompt: str, user_prompt: str) -> str` (خروجی رشته خام مدل که قرار است JSON باشد؛ پارس/اعتبارسنجی/ترمیم در لایه ۳ است). `vlm/__init__.py` فقط docstring دارد.
+- `vlm/mock.py` آماده است: `MockVLMClient(model="mock-vlm", sidecar_dir: Path | None = None)` با `is_mock = True` — `digest = sha256(image_bytes)`؛ اگر `sidecar_dir/{digest}.mock.json` وجود داشته باشد متن همان برگردانده می‌شود (خطای خواندن → `VLMError`)؛ وگرنه payload قطعی با `random.Random(int(digest[:16], 16))` شامل `extraction` (فروشنده/شماره/تاریخ `YYYY/MM/DD`/۱ تا ۴ ردیف با `line_total = quantity * unit_price` و `declared_total = sum(line_total)` به `Decimal` و رشته با ۲ رقم اعشار/مهر/دست‌نویس) و `narrative_fa` فارسی بدون رقم تولید و با `json.dumps(ensure_ascii=False)` برگردانده می‌شود.
 - `layers/layer2_pixel.py` آماده است: `analyze(rgb, settings, *, run_id, detectors=None) -> Layer2Report` — اعتبارسنجی `run_id` با `^[A-Za-z0-9_-]+$` و `rgb`، detectorهای پیش‌فرض `[ELADetector(), SRMDetector()]` (یا تزریقی که نتایج `ela` و `srm` بدهند)، `fuse`، نوشتن `artifacts_dir/{run_id}/heatmap.png` (رنگ JET) و `overlay.png` (کادر قرمز + برچسب امتیاز)، مسیرهای نسبی posix در گزارش (`artifacts/{run_id}/...` یا مشتق از نام پوشه وقتی `artifacts_dir` مطلق است)، یافته `L2_SUSPICIOUS_REGION` به ازای هر hotspot (HIGH اگر `score >= 60` وگرنه MEDIUM، `layer=2`، `evidence={"bbox": list(bbox), "score": score, "method": method}`)، `status=WARNING` در صورت وجود یافته وگرنه `OK`.
-- از لایه ۳ قرارداد داده در `schemas.py`، قرارداد `VLMClient`/`VLMError` و تنظیمات `vlm_*` هست؛ کلاینت‌های mock/OpenAI-compatible و `layer3_vlm.py` هنوز نیستند. کدی برای لایه ۴، امتیازدهی و `pipeline.py` هم وجود ندارد؛ نقشه و دستورالعمل گام‌به‌گام قدم ۳ در §۶ آمده است.
+- از لایه ۳ قرارداد داده در `schemas.py`، قرارداد `VLMClient`/`VLMError`، تنظیمات `vlm_*` و `MockVLMClient` هست؛ کلاینت OpenAI-compatible و `layer3_vlm.py` هنوز نیستند. کدی برای لایه ۴، امتیازدهی و `pipeline.py` هم وجود ندارد؛ نقشه و دستورالعمل گام‌به‌گام قدم ۳ در §۶ آمده است.
 - تصمیم‌های ضمنی قدم ۱ و ۲ در ADR-017 و ADR-018 ثبت شده‌اند.
 
 ## ۲. فایل‌های ساخته‌شده
@@ -79,7 +81,8 @@ insurance-fraud-mvp/
 │   │   └── fusion.py           # fuse(): ادغام + hotspot + NMS + pixel_risk
 │   └── vlm/
 │       ├── __init__.py
-│       └── base.py             # VLMClient (ABC) + VLMError
+│       ├── base.py             # VLMClient (ABC) + VLMError
+│       └── mock.py             # MockVLMClient قطعی (sidecar یا seed هش)
 └── tests/
     ├── test_smoke.py     # نسخه پکیج
     ├── test_config.py    # defaults / env override / مقدار نامعتبر
@@ -90,7 +93,7 @@ insurance-fraud-mvp/
     ├── test_layer1_metadata.py # EXIF/XMP، نشانه‌ها، پیام‌رسان، زمان
     ├── test_pixel.py           # قرارداد detector + ELA + SRM + fusion
     ├── test_layer2_pixel.py    # آرتیفکت‌ها، hotspot/یافته، overlay، run_id
-    └── test_vlm.py             # قرارداد VLMClient + VLMError (mock/OpenAI در H3/H4)
+    └── test_vlm.py             # قرارداد VLMClient + VLMError + MockVLMClient (OpenAI در H4)
 ```
 
 ## ۳. اجرا و تست
@@ -136,8 +139,8 @@ python -m venv .venv
 |---|---|---|
 | H1 | اسکیمای لایه ۳ در `schemas.py` (`InvoiceItem`, `InvoiceExtraction`, `Layer3Report`) | ✅ Done |
 | H2 | `vlm/base.py`: `VLMClient` (ABC) + `VLMError` + تنظیمات `vlm_*` در `config.py` | ✅ Done |
-| H3 | `vlm/mock.py`: `MockVLMClient` قطعی با sidecar | ⬜ **بعدی** |
-| H4 | `vlm/openai_compatible.py`: کلاینت OpenAI-compatible + وابستگی `openai` | ⬜ |
+| H3 | `vlm/mock.py`: `MockVLMClient` قطعی با sidecar | ✅ Done |
+| H4 | `vlm/openai_compatible.py`: کلاینت OpenAI-compatible + وابستگی `openai` | ⬜ **بعدی** |
 | H5 | `layers/layer3_vlm.py`: prompt، ترمیم JSON، شکست نرم | ⬜ |
 | H6 | `.env.example` + جمع‌بندی اسناد قدم ۳ و نقشه قدم ۴ | ⬜ |
 
@@ -191,7 +194,7 @@ python -m venv .venv
 - تست‌ها: ABC نمونه‌سازی نمی‌شود؛ subclass بدون `complete` انتزاعی می‌ماند؛ subclass کامل متن برمی‌گرداند؛ `VLMError` از `RuntimeError` ارث می‌برد؛ `test_config.py` پیش‌فرض‌ها و env override هر ۶ فیلد را پوشش دهد.
 - اسناد + کامیت `feat: add VLM client contract and settings`.
 
-### دستورالعمل دقیق H3 — `vlm/mock.py` (شروع از اینجا)
+### دستورالعمل H3 — `vlm/mock.py` (انجام‌شده)
 
 **هدف:** فقط `src/fraudguard/vlm/mock.py` + تست‌ها در `tests/test_vlm.py`.
 
@@ -203,7 +206,7 @@ python -m venv .venv
 - تست‌ها: خروجی JSON معتبر و قابل اعتبارسنجی با `InvoiceItem`/`InvoiceExtraction`؛ اجرای دوباره روی همان بایت‌ها یکسان؛ بایت‌های مختلف خروجی متفاوت؛ `model == "mock-vlm"` و `is_mock is True`؛ sidecar در `tmp_path` متن sidecar را دقیقاً برمی‌گرداند؛ برابری `declared_total` با جمع ردیف‌ها در خروجی پیش‌فرض.
 - اسناد + کامیت `feat: add deterministic mock VLM client`.
 
-### H4 — `vlm/openai_compatible.py` + وابستگی
+### دستورالعمل دقیق H4 — `vlm/openai_compatible.py` + وابستگی (شروع از اینجا)
 
 **هدف:** `src/fraudguard/vlm/openai_compatible.py`، افزودن وابستگی `openai` به `pyproject.toml` و `requirements.txt` (همگام)، نصب در `.venv` با همان الگوی `--no-cache-dir --timeout 60 --retries 5`، تست‌ها در `tests/test_vlm.py`. هیچ تستی شبکه نمی‌زند.
 

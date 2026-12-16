@@ -119,7 +119,7 @@ insurance-fraud-mvp/
 │       ├── __init__.py             # ✅
 │       ├── base.py                 # ✅ VLMClient (ABC) + VLMError
 │       ├── openai_compatible.py    # [قدم ۳ / H4] کلاینت OpenAI-compatible
-│       └── mock.py                 # [قدم ۳ / H3] MockVLMClient قطعی
+│       └── mock.py                 # ✅ MockVLMClient قطعی (sidecar یا seed هش)
 ├── scripts/
 │   └── make_demo_samples.py        # [قدم ۵] تولید ۳ نمونه دمو
 └── tests/
@@ -132,7 +132,7 @@ insurance-fraud-mvp/
     ├── test_layer1_metadata.py     # ✅
     ├── test_pixel.py               # ✅ قرارداد detector + ELA + SRM + fusion
     ├── test_layer2_pixel.py        # ✅ آرتیفکت‌ها، hotspot/یافته، overlay، run_id
-    ├── test_vlm.py                 # ✅ H2 (قرارداد VLMClient + VLMError)؛ H3/H4 در ادامه
+    ├── test_vlm.py                 # ✅ قرارداد VLMClient + VLMError + MockVLMClient؛ H4 در ادامه
     ├── test_layer3_vlm.py          # [قدم ۳ / H5]
     ├── test_layer4_audit.py        # [قدم ۴]
     └── test_pipeline_e2e.py        # [قدم ۴]
@@ -231,7 +231,7 @@ class BasePixelForensicsDetector(ABC):
 - **خروجی ساختاریافته:** درخواست با `response_format={"type": "json_object"}` و طرح JSON در prompt؛ اعتبارسنجی با Pydantic؛ در صورت خرابی، حذف code fence و یک تلاش ترمیم با پیام خطا؛ در نهایت شکست نرم.
 - **قواعد prompt:** VLM صریحاً از محاسبه جمع منع می‌شود و فقط `declared_total` چاپ‌شده روی سند را می‌خواند. هر عدد محاسبه‌شده در گزارش نهایی از لایه ۴ می‌آید.
 - **روایت فارسی:** VLM فقط دربارهٔ مشاهدات بصری/سندی می‌نویسد (مهر نامرتب، بازنویسی تاریخ، تناقض نام فروشنده). گزارش عددی نهایی با قالب قطعی در `ReportComposer` ساخته می‌شود.
-- **Mock:** اگر فایل کنارِ `*.mock.json` وجود داشته باشد همان را برمی‌گرداند، وگرنه مقادیر شبه‌تصادفی با seed از هش فایل می‌سازد؛ همیشه `mock=True` در گزارش ثبت می‌شود. تست‌ها فقط از mock استفاده می‌کنند.
+- **Mock:** ✅ `MockVLMClient` — اگر فایل `{sha256(image_bytes)}.mock.json` در `sidecar_dir` وجود داشته باشد متن همان را برمی‌گرداند (خطای خواندن → `VLMError`)، وگرنه JSON قطعی با seed از هش فایل (`extraction` با `Decimal` سازگار با لایه ۴ + `narrative_fa` فارسی بدون رقم) می‌سازد؛ همیشه `mock=True` در گزارش ثبت می‌شود. تست‌ها فقط از mock استفاده می‌کنند.
 
 ### لایه ۴ — ممیزی ریاضی قطعی و امتیازدهی تطبیقی
 
