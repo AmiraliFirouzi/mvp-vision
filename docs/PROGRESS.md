@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | آخرین به‌روزرسانی | 2026-12-17 |
-| قدم فعال | قدم ۳ — آماده برای شروع (ویژگی H1) |
-| وضعیت کلی | ۱۳۰ تست سبز؛ قدم ۲ بسته شد؛ لایه‌های ۰ تا ۲ آماده‌اند |
+| قدم فعال | قدم ۳ — ویژگی H1 کامل، H2 بعدی |
+| وضعیت کلی | ۱۴۴ تست سبز؛ قدم ۲ بسته شد؛ اسکیمای لایه ۳ آماده است |
 
 راهنما: ✅ Done · 🟡 In Progress · ⬜ Todo · ⛔ Blocked
 
@@ -15,7 +15,7 @@
 | ۰ | اسکلت پروژه + ۴ سند زنده | ✅ | `insurance-fraud-mvp/docs/` |
 | ۱ | اسکلت کد + لایه ۰ (کیفیت/تکرار) + لایه ۱ (EXIF/XMP) + تست | ✅ | `schemas.py`, `layer0`, `layer1`, ۷۱ تست سبز |
 | ۲ | لایه ۲: ELA + SRM + heatmap + hotspot | ✅ | `pixel/`, `layer2_pixel.py`, overlay قرمز؛ ۱۳۰ تست سبز (مجموع) |
-| ۳ | لایه ۳: کلاینت VLM + mock + گزارش فارسی | ⬜ بعدی | `vlm/`, `layer3_vlm.py` |
+| ۳ | لایه ۳: کلاینت VLM + mock + گزارش فارسی | 🟡 در جریان | `vlm/`, `layer3_vlm.py` |
 | ۴ | لایه ۴: ممیزی ریاضی/شمسی + امتیاز تطبیقی + Orchestrator | ⬜ | `scoring.py`, `pipeline.py`, تست E2E |
 | ۵ | داشبورد Streamlit + ۳ نمونه دمو | ⬜ | `app.py`, `scripts/make_demo_samples.py`, `README.md` |
 
@@ -74,8 +74,8 @@
 
 | # | ویژگی | فایل‌ها | تست | وضعیت |
 |---|---|---|---|---|
-| H1 | اسکیمای لایه ۳ (`InvoiceItem`, `InvoiceExtraction`, `Layer3Report`) | `schemas.py` | `test_schemas.py` | ⬜ **بعدی** |
-| H2 | قرارداد `VLMClient` (ABC) + `VLMError` + تنظیمات `vlm_*` | `vlm/__init__.py`, `vlm/base.py`, `config.py` | `test_vlm.py`, `test_config.py` | ⬜ |
+| H1 | اسکیمای لایه ۳ (`InvoiceItem`, `InvoiceExtraction`, `Layer3Report`) | `schemas.py` | `test_schemas.py` — ۱۴ تست (مجموع ۱۴۴ passed) | ✅ |
+| H2 | قرارداد `VLMClient` (ABC) + `VLMError` + تنظیمات `vlm_*` | `vlm/__init__.py`, `vlm/base.py`, `config.py` | `test_vlm.py`, `test_config.py` | ⬜ **بعدی** |
 | H3 | کلاینت `MockVLMClient` قطعی با sidecar | `vlm/mock.py` | `test_vlm.py` | ⬜ |
 | H4 | کلاینت `OpenAICompatibleVLMClient` + وابستگی `openai` | `vlm/openai_compatible.py`, `pyproject.toml`, `requirements.txt` | `test_vlm.py` (بدون شبکه) | ⬜ |
 | H5 | لایه ۳: prompt، ترمیم JSON، شکست نرم | `layers/layer3_vlm.py` | `test_layer3_vlm.py` | ⬜ |
@@ -132,5 +132,7 @@
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | G6 |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest` | **130 passed** in 1.88s | G7: بازبینی اسناد و بستن قدم ۲ (بدون کد جدید) |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | G7 |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest` | **144 passed** in 1.86s | H1: +۱۴ تست قرارداد لایه ۳ (پیش‌فرض‌ها، round-trip با Decimal، strictness، Decimal نامعتبر، latency منفی، extraction=None برای ERROR) |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | H1 |
 
 > پس از هر قدم، یک ردیف جدید با خروجی خلاصه pytest اضافه شود (تعداد passed/failed و زمان).

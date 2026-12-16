@@ -96,7 +96,7 @@ insurance-fraud-mvp/
 ├── src/fraudguard/
 │   ├── __init__.py                 # ✅
 │   ├── config.py                   # ✅ تنظیمات و آستانه‌ها (Pydantic Settings)
-│   ├── schemas.py                  # ✅ لایه‌های ۰ تا ۲ (تکمیل تدریجی در قدم‌های بعد)
+│   ├── schemas.py                  # ✅ لایه‌های ۰ تا ۳ (تکمیل تدریجی در قدم‌های بعد)
 │   ├── imaging.py                  # ✅ بارگذاری امن، pHash، همینگ
 │   ├── archive.py                  # ✅ آرشیو JSON با نوشتن اتمیک
 │   ├── persian.py                  # [قدم ۴] نرمال‌سازی ارقام و حروف فارسی
@@ -249,7 +249,7 @@ class BasePixelForensicsDetector(ABC):
 
 `pipeline.py` تنها جایی است که لایه‌ها را می‌شناسد: اعتبارسنجی ورودی، اجرای ترتیبی، گرفتن خطای هر لایه به‌صورت جدا، فراخوانی scorer و composer، به‌روزرسانی آرشیو، و بازگشت `AnalysisReport`. ثبت زمان هر لایه (`duration_ms`) برای تب آزمایشگاه.
 
-## ۶. مدل داده (`schemas.py` — لایه ۰ تا ۲ پیاده شده؛ بقیه در قدم‌های بعد)
+## ۶. مدل داده (`schemas.py` — لایه ۰ تا ۳ پیاده شده؛ بقیه در قدم‌های بعد)
 
 | مدل | فیلدهای کلیدی | نکته |
 |---|---|---|
@@ -260,9 +260,9 @@ class BasePixelForensicsDetector(ABC):
 | `Layer1Report` | `status`, `metadata_state`, `exif`, `xmp`, `editor_markers`, `messenger_markers`, `timestamp_anomalies`, `findings` | ✅ پیاده‌شده؛ `exif` دیکشنری نام‌تگ→مقدار رشته‌ای |
 | `Layer2Report` | `status`, `heatmap_path`, `overlay_path`, `hotspots`, `pixel_risk`, `findings` | ✅ G1؛ `hotspots: list[Hotspot]` با `bbox=(x,y,w,h)` |
 | `PixelForensicsResult` | `method`, `score`, `heatmap` | ✅ G1؛ قرارداد خروجی detectorها؛ `heatmap` آرایه `float32` دوبعدی در `[0,1]` است و در JSON نمی‌آید (`exclude`) |
-| `Layer3Report` | `status`, `extraction`, `narrative_fa`, `model`, `mock`, `latency_ms`, `findings` | [قدم ۳ / H1] |
-| `InvoiceExtraction` | `vendor_name`, `invoice_number`, `issue_date_raw`, `items`, `declared_total`, `stamps`, `handwritten` | [قدم ۳ / H1] ادعا، نه حقیقت |
-| `InvoiceItem` | `description`, `quantity`, `unit_price`, `line_total` | [قدم ۳ / H1] مقادیر عددی `Decimal \| None` |
+| `Layer3Report` | `status`, `extraction`, `narrative_fa`, `model`, `mock`, `latency_ms`, `findings` | ✅ H1؛ `latency_ms >= 0` |
+| `InvoiceExtraction` | `vendor_name`, `invoice_number`, `issue_date_raw`, `items`, `declared_total`, `stamps`, `handwritten` | ✅ H1؛ ادعا، نه حقیقت |
+| `InvoiceItem` | `description`, `quantity`, `unit_price`, `line_total` | ✅ H1؛ مقادیر عددی `Decimal \| None` |
 | `Layer4Report` | `math_ok`, `total_diff`, `date_valid`, `weights_used`, `risk_score`, `risk_level`, `decision` | |
 | `AnalysisReport` | همه گزارش‌ها + `findings`, `risk_score`, `decision`, `plain_report_fa`, `run_id`, `created_at` | خروجی نهایی |
 

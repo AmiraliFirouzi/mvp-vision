@@ -1,7 +1,7 @@
 """Pydantic v2 data contracts exchanged between fraudguard layers.
 
 All models reject unknown fields (``extra="forbid"``) so contract drift fails fast.
-Layer 0, 1 and 2 models; later layers extend this module in their own step.
+Layer 0 to 3 models; later layers extend this module in their own step.
 """
 
 from __future__ import annotations
@@ -154,4 +154,35 @@ class Layer2Report(StrictModel):
     overlay_path: str | None = None
     hotspots: list[Hotspot] = Field(default_factory=list)
     pixel_risk: float = Field(default=0.0, ge=0, le=100)
+    findings: list[Finding] = Field(default_factory=list)
+
+
+class InvoiceItem(StrictModel):
+    """One line item as claimed by the VLM; zero/negative values are audited in layer 4."""
+
+    description: str
+    quantity: Decimal | None = None
+    unit_price: Decimal | None = None
+    line_total: Decimal | None = None
+
+
+class InvoiceExtraction(StrictModel):
+    """Structured claim extracted by the VLM, not ground truth; layer 4 audits it."""
+
+    vendor_name: str | None = None
+    invoice_number: str | None = None
+    issue_date_raw: str | None = None
+    items: list[InvoiceItem] = Field(default_factory=list)
+    declared_total: Decimal | None = None
+    stamps: list[str] = Field(default_factory=list)
+    handwritten: bool = False
+
+
+class Layer3Report(StrictModel):
+    status: LayerStatus = LayerStatus.OK
+    extraction: InvoiceExtraction | None = None
+    narrative_fa: str | None = None
+    model: str
+    mock: bool
+    latency_ms: int = Field(default=0, ge=0)
     findings: list[Finding] = Field(default_factory=list)

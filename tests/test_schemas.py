@@ -15,9 +15,12 @@ from fraudguard.schemas import (
     Finding,
     Hotspot,
     ImageInfo,
+    InvoiceExtraction,
+    InvoiceItem,
     Layer0Report,
     Layer1Report,
     Layer2Report,
+    Layer3Report,
     LayerStatus,
     MetadataState,
     PixelForensicsResult,
@@ -270,3 +273,133 @@ def test_pixel_forensics_result_accepts_tolerance_at_bounds() -> None:
     heatmap = np.array([[-1e-7, 1 + 1e-7]], dtype=np.float32)
     result = PixelForensicsResult(method="srm", score=0.0, heatmap=heatmap)
     assert result.score == 0.0
+
+
+def _extraction() -> InvoiceExtraction:
+    return InvoiceExtraction(
+        vendor_name="داروخانه نمونه",
+        invoice_number="A-123",
+        issue_date_raw="1405/09/26",
+        items=[
+            InvoiceItem(
+                description="قرص استامینوفن",
+                quantity=Decimal("2"),
+                unit_price=Decimal("125000.50"),
+                line_total=Decimal("250001.00"),
+            )
+        ],
+        declared_total=Decimal("250001.00"),
+        stamps=["مهر داروخانه"],
+        handwritten=True,
+    )
+
+
+def test_layer3_report_defaults() -> None:
+    report = Layer3Report(model="mock-vlm", mock=True)
+    assert report.status is LayerStatus.OK
+    assert report.extraction is None
+    assert report.narrative_fa is None
+    assert report.latency_ms == 0
+    assert report.findings == []
+
+    extraction = InvoiceExtraction()
+    assert extraction.vendor_name is None
+    assert extraction.invoice_number is None
+    assert extraction.issue_date_raw is None
+    assert extraction.items == []
+    assert extraction.declared_total is None
+    assert extraction.stamps == []
+    assert extraction.handwritten is False
+
+    item = InvoiceItem(description="خدمت")
+    assert item.quantity is None
+    assert item.unit_price is None
+    assert item.line_total is None
+
+
+def test_layer3_report_round_trip() -> None:
+    report = Layer3Report(
+        status=LayerStatus.WARNING,
+        extraction=_extraction(),
+        narrative_fa="مهر داروخانه در پایین سند دیده می‌شود.",
+        model="mock-vlm",
+        mock=True,
+        latency_ms=42,
+        findings=[_finding()],
+    )
+    restored = Layer3Report.model_validate_json(report.model_dump_json())
+    assert restored == report
+    assert restored.extraction is not None
+    item = restored.extraction.items[0]
+    assert item.unit_price == Decimal("125000.50")
+    assert restored.extraction.declared_total == Decimal("250001.00")
+
+
+def test_layer3_report_accepts_error_without_extraction() -> None:
+    report = Layer3Report(status=LayerStatus.ERROR, model="gpt-x", mock=False, latency_ms=10)
+    restored = Layer3Report.model_validate_json(report.model_dump_json())
+    assert restored.status is LayerStatus.ERROR
+    assert restored.extraction is None
+    assert restored.narrative_fa is None
+
+
+@pytest.mark.parametrize(
+    ("model", "payload"),
+    [
+        (InvoiceItem, {"description": "x", "extra": 1}),
+        (InvoiceExtraction, {"vendor_name": "v", "unexpected": True}),
+        (Layer3Report, {"model": "m", "mock": False, "extra": "bad"}),
+    ],
+)
+def test_layer3_models_reject_extra_fields(model: type, payload: dict[str, object]) -> None:
+    with pytest.raises(ValidationError):
+        model.model_validate(payload)
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"description": "x", "quantity": "not-a-number"},
+        {"description": "x", "unit_price": "abc"},
+        {"description": "x", "line_total": []},
+    ],
+)
+def test_invoice_item_rejects_non_numeric_decimal(kwargs: dict[str, object]) -> None:
+    with pytest.raises(ValidationError):
+        InvoiceItem.model_validate(kwargs)
+
+
+def test_invoice_extraction_rejects_non_numeric_total() -> None:
+    with pytest.raises(ValidationError):
+        InvoiceExtraction.model_validate({"declared_total": "unknown"})
+
+
+@pytest.mark.parametrize("latency", [-1, -100])
+def test_layer3_report_rejects_negative_latency(latency: int) -> None:
+    with pytest.raises(ValidationError):
+        Layer3Report(model="mock-vlm", mock=True, latency_ms=latency)
+
+
+def test_invoice_item_allows_zero_and_negative_values() -> None:
+    item = InvoiceItem(
+        description="اصلاحیه",
+        quantity=Decimal("-1"),
+        unit_price=Decimal("0"),
+        line_total=Decimal("-1000"),
+    )
+    assert item.quantity == Decimal("-1")
+    assert item.unit_price == Decimal("0")
+
+
+def test_layer3_report_dump_json_contains_expected_keys() -> None:
+    report = Layer3Report(
+        extraction=_extraction(),
+        narrative_fa="روایت",
+        model="mock-vlm",
+        mock=True,
+        latency_ms=5,
+    )
+    dumped = report.model_dump_json()
+    assert '"declared_total":"250001.00"' in dumped
+    assert '"mock":true' in dumped
+    assert '"status":"ok"' in dumped
