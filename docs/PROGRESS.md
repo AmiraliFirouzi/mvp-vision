@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | آخرین به‌روزرسانی | 2026-12-17 |
-| قدم فعال | قدم ۱ — ویژگی F2 کامل، F3 بعدی |
-| وضعیت کلی | ۲۲ تست سبز؛ قرارداد داده لایه ۰ و ۱ آماده است |
+| قدم فعال | قدم ۱ — ویژگی F3 کامل، F4 بعدی |
+| وضعیت کلی | ۳۹ تست سبز؛ قرارداد داده و بارگذاری/هش تصویر آماده است |
 
 راهنما: ✅ Done · 🟡 In Progress · ⬜ Todo · ⛔ Blocked
 
@@ -40,7 +40,7 @@
 |---|---|---|---|---|
 | F1 | اسکلت قابل نصب + `config.py` | `pyproject.toml`, `requirements.txt`, `src/fraudguard/__init__.py`, `config.py` | `test_smoke.py`, `test_config.py` — ۴ passed | ✅ |
 | F2 | `schemas.py` مدل‌های لایه ۰ و ۱ | `src/fraudguard/schemas.py` | `test_schemas.py` — ۱۸ تست (مجموع ۲۲ passed) | ✅ |
-| F3 | بارگذاری امن تصویر + pHash | `src/fraudguard/imaging.py` | `test_imaging.py` | ⬜ |
+| F3 | بارگذاری امن تصویر + pHash | `src/fraudguard/imaging.py` | `test_imaging.py` — ۱۷ تست (مجموع ۳۹ passed) | ✅ |
 | F4 | آرشیو JSON اتمیک + فاصله همینگ | `src/fraudguard/archive.py` | `test_archive.py` | ⬜ |
 | F5 | لایه ۰: تاری + pHash + تکراری | `src/fraudguard/layers/layer0_quality.py` | `test_layer0_quality.py` | ⬜ |
 | F6 | لایه ۱: EXIF/XMP، امضای باینری، پیام‌رسان، زمان | `src/fraudguard/layers/layer1_metadata.py` | `test_layer1_metadata.py` | ⬜ |
@@ -96,5 +96,7 @@
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | F1 |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest` | **22 passed** in 0.41s | F2: +۱۸ تست قرارداد (round-trip، strictness، validator‌ها) |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | F2 |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest` | **39 passed** in 1.82s | F3: +۱۷ تست imaging (بارگذاری، EXIF orientation، pHash، همینگ) |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | F3 |
 
 > پس از هر قدم، یک ردیف جدید با خروجی خلاصه pytest اضافه شود (تعداد passed/failed و زمان).

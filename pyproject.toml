@@ -8,6 +8,9 @@ version = "0.1.0"
 description = "Hybrid insurance invoice fraud detection and audit MVP"
 requires-python = ">=3.11"
 dependencies = [
+    "numpy>=1.26",
+    "opencv-python-headless>=4.9",
+    "Pillow>=10.2",
     "pydantic>=2.6",
     "pydantic-settings>=2.2",
 ]
