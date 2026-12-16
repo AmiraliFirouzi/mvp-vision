@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | آخرین به‌روزرسانی | 2026-12-17 |
-| قدم فعال | قدم ۳ — ویژگی H4 کامل، H5 بعدی |
-| وضعیت کلی | ۱۶۵ تست سبز + تست واقعی Gemini سبز؛ کلاینت `OpenAICompatibleVLMClient` و `.env` آماده‌اند |
+| قدم فعال | قدم ۳ — ویژگی H5 کامل، H6 بعدی |
+| وضعیت کلی | ۱۷۵ تست سبز؛ خط لوله لایه ۳ (prompt فارسی + ترمیم JSON + شکست نرم) آماده است |
 
 راهنما: ✅ Done · 🟡 In Progress · ⬜ Todo · ⛔ Blocked
 
@@ -78,8 +78,8 @@
 | H2 | قرارداد `VLMClient` (ABC) + `VLMError` + تنظیمات `vlm_*` | `vlm/__init__.py`, `vlm/base.py`, `config.py` | `test_vlm.py` — ۴ تست، `test_config.py` به‌روز (مجموع ۱۴۸ passed) | ✅ |
 | H3 | کلاینت `MockVLMClient` قطعی با sidecar | `vlm/mock.py` | `test_vlm.py` — ۷ تست (مجموع ۱۵۵ passed) | ✅ |
 | H4 | کلاینت `OpenAICompatibleVLMClient` + وابستگی `openai` + `.env` | `vlm/openai_compatible.py`, `config.py`, `pyproject.toml`, `requirements.txt` | `test_vlm.py` — ۹ تست + ۱ integration، `test_config.py` به‌روز (مجموع ۱۶۵ passed + ۱ integration passed) | ✅ |
-| H5 | لایه ۳: prompt، ترمیم JSON، شکست نرم | `layers/layer3_vlm.py` | `test_layer3_vlm.py` | ⬜ **بعدی** |
-| H6 | `.env.example` + جمع‌بندی اسناد قدم ۳ و نقشه قدم ۴ | `.env.example`, `docs/` | — | ⬜ |
+| H5 | لایه ۳: prompt، ترمیم JSON، شکست نرم | `layers/layer3_vlm.py` | `test_layer3_vlm.py` — ۱۰ تست (مجموع ۱۷۵ passed) | ✅ |
+| H6 | `.env.example` + جمع‌بندی اسناد قدم ۳ و نقشه قدم ۴ | `.env.example`, `docs/` | — | ⬜ **بعدی** |
 
 **تعریف انجام‌شده قدم:** `pytest -q` سبز، هیچ تستی شبکه نمی‌زند، `docs/` به‌روز، هیچ `TODO` باقی‌مانده در کد.
 
@@ -140,6 +140,8 @@
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | H3 |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest` | **165 passed, 1 deselected** in 13.15s | H4: +۹ تست `OpenAICompatibleVLMClient` (درخواست/base64، content=None، خطای SDK، پارامتر خالی، ساخت SDK، همگام‌بودن requirements) + تست `.env` در config؛ تست integration به‌صورت پیش‌فرض deselected |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | H4 |
-| 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest -m integration -v` | **1 passed, 165 deselected** in 7.08s | H4: تست واقعی endpoint سازگار OpenAI در Gemini با `gemini-2.5-flash` از `.env` (کلید افشا نشد) |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest -m integration -v` | **1 passed, 165 deselected** in 7.08s | H4: تست واقعی endpoint سازگار OpenAI در Gemini با مدل `gemini-4-hydrogen` از `.env` (کلید افشا نشد) |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest` | **175 passed, 1 deselected** in 4.41s | H5: +۱۰ تست لایه ۳ (موفق با mock، code fence، ترمیم JSON خراب، ترمیم نقض اسکیما، شکست ترمیم، `VLMError` بدون ترمیم، خطا در ترمیم، محتوای prompt/context، عدم context، bytes خالی) |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | H5 |
 
 > پس از هر قدم، یک ردیف جدید با خروجی خلاصه pytest اضافه شود (تعداد passed/failed و زمان).

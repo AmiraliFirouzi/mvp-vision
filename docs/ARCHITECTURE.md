@@ -107,7 +107,7 @@ insurance-fraud-mvp/
 │   │   ├── layer0_quality.py       # ✅
 │   │   ├── layer1_metadata.py      # ✅
 │   │   ├── layer2_pixel.py         # ✅ analyze(): ELA+SRM+fusion، آرتیفکت‌ها، یافته L2_SUSPICIOUS_REGION
-│   │   ├── layer3_vlm.py           # [قدم ۳]
+│   │   ├── layer3_vlm.py           # ✅ analyze(): prompt فارسی، حذف code fence، ترمیم یک‌باره JSON، شکست نرم
 │   │   └── layer4_audit.py         # [قدم ۴]
 │   ├── pixel/
 │   │   ├── __init__.py             # ✅
@@ -133,7 +133,7 @@ insurance-fraud-mvp/
     ├── test_pixel.py               # ✅ قرارداد detector + ELA + SRM + fusion
     ├── test_layer2_pixel.py        # ✅ آرتیفکت‌ها، hotspot/یافته، overlay، run_id
     ├── test_vlm.py                 # ✅ قرارداد VLM + MockVLMClient + OpenAICompatibleVLMClient (+ تست integration)
-    ├── test_layer3_vlm.py          # [قدم ۳ / H5]
+    ├── test_layer3_vlm.py          # ✅ H5: prompt/context، code fence، ترمیم JSON، شکست نرم
     ├── test_layer4_audit.py        # [قدم ۴]
     └── test_pipeline_e2e.py        # [قدم ۴]
 ```
@@ -224,12 +224,13 @@ class BasePixelForensicsDetector(ABC):
 | | |
 |---|---|
 | فایل | `layers/layer3_vlm.py` + `vlm/` |
-| ورودی | بایت تصویر + خلاصه شواهد لایه‌های ۰ و ۲ (برای زمینه) |
-| خروجی | `Layer3Report` |
+| ورودی | `image_bytes: bytes`، `client: VLMClient`، `context: str \| None` (خلاصه شواهد لایه‌های ۰ و ۲)، `mime_type: str = "image/jpeg"` |
+| امضا | `layer3_vlm.analyze(image_bytes, *, client, context=None, mime_type="image/jpeg")` |
+| خروجی | `Layer3Report` (`extraction=None` و `narrative_fa=None` در `status=ERROR`) |
 
 - **کلاینت:** قرارداد `VLMClient(ABC)` با `complete()` و `VLMError` ✅؛ `OpenAICompatibleVLMClient` ✅ با `base_url`, `api_key`, `model`, `timeout`, `max_retries` (SDK `openai`، `response_format={"type":"json_object"}`، `temperature=0`) برای OpenAI، Gemini (endpoint سازگار OpenAI: `https://generativelanguage.googleapis.com/v1beta/openai/`)، OpenRouter و vLLM/Ollama محلی؛ خطای SDK/محتوای خالی → `VLMError`. حالت پیش‌فرض `vlm_mock_mode=True` (کلیدهای `FRAUDGUARD_VLM_*` در `config.py` یا فایل محلی `.env` که gitignore است).
-- **خروجی ساختاریافته:** درخواست با `response_format={"type": "json_object"}` و طرح JSON در prompt؛ اعتبارسنجی با Pydantic؛ در صورت خرابی، حذف code fence و یک تلاش ترمیم با پیام خطا؛ در نهایت شکست نرم.
-- **قواعد prompt:** VLM صریحاً از محاسبه جمع منع می‌شود و فقط `declared_total` چاپ‌شده روی سند را می‌خواند. هر عدد محاسبه‌شده در گزارش نهایی از لایه ۴ می‌آید.
+- **خروجی ساختاریافته:** ✅ درخواست با `response_format={"type": "json_object"}` و طرح JSON در prompt؛ حذف code fence اختیاری، `json.loads` و اعتبارسنجی با مدل خصوصی `_VLMResponse(StrictModel)` (`extraction`, `narrative_fa`)؛ در صورت خرابی (`ValueError` شامل JSON/اعتبارسنجی) حداکثر یک تلاش ترمیم با prompt + خلاصه خطا + پاسخ قبلی؛ `VLMError` بدون ترمیم؛ در نهایت شکست نرم (`status=ERROR`، `extraction=None`، `narrative_fa=None`)؛ `latency_ms >= 0` با `time.monotonic()`.
+- **قواعد prompt:** ✅ `SYSTEM_PROMPT` فارسی، VLM را صریحاً از جمع/ضرب/تفریق/تقسیم و هر محاسبه‌ای منع می‌کند و فقط `declared_total` چاپ‌شده روی سند را می‌خواند. هر عدد محاسبه‌شده در گزارش نهایی از لایه ۴ می‌آید.
 - **روایت فارسی:** VLM فقط دربارهٔ مشاهدات بصری/سندی می‌نویسد (مهر نامرتب، بازنویسی تاریخ، تناقض نام فروشنده). گزارش عددی نهایی با قالب قطعی در `ReportComposer` ساخته می‌شود.
 - **Mock:** ✅ `MockVLMClient` — اگر فایل `{sha256(image_bytes)}.mock.json` در `sidecar_dir` وجود داشته باشد متن همان را برمی‌گرداند (خطای خواندن → `VLMError`)، وگرنه JSON قطعی با seed از هش فایل (`extraction` با `Decimal` سازگار با لایه ۴ + `narrative_fa` فارسی بدون رقم) می‌سازد؛ همیشه `mock=True` در گزارش ثبت می‌شود. تست‌ها فقط از mock استفاده می‌کنند.
 

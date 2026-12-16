@@ -1,0 +1,146 @@
+"""Layer 3: VLM-assisted structured extraction and Persian narrative (ADR-003/010).
+
+The VLM only claims what it reads on the document; every calculation is left to
+layer 4. JSON/schema failures trigger at most one repair request, and client or
+parsing failures degrade to ``LayerStatus.ERROR`` instead of raising.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+
+from fraudguard.schemas import InvoiceExtraction, Layer3Report, LayerStatus, StrictModel
+from fraudguard.vlm.base import VLMClient, VLMError
+
+SYSTEM_PROMPT = """تو یک بازرس دقیق فاکتورهای بیمه هستی.
+تصویر سند را بررسی کن و فقط یک شیء JSON معتبر برگردان؛ هیچ متن دیگری ننویس.
+
+ساختار JSON خروجی:
+{
+  "extraction": {
+    "vendor_name": "نام فروشنده یا null",
+    "invoice_number": "شماره فاکتور یا null",
+    "issue_date_raw": "تاریخ درج‌شده روی سند همان‌طور که نوشته شده یا null",
+    "items": [
+      {
+        "description": "شرح کالا یا خدمت",
+        "quantity": "تعداد به صورت رشته عددی یا null",
+        "unit_price": "قیمت واحد به صورت رشته عددی یا null",
+        "line_total": "جمع ردیف به صورت رشته عددی یا null"
+      }
+    ],
+    "declared_total": "فقط مبلغ جمع کل چاپ‌شده روی سند به صورت رشته عددی یا null",
+    "stamps": ["مهرها یا امضاهای دیده‌شده روی سند"],
+    "handwritten": false
+  },
+  "narrative_fa": "روایت کوتاه فارسی از مشاهدات بصری سند"
+}
+
+قواعد مهم:
+- انجام هرگونه محاسبه ممنوع است: نه جمع، نه ضرب، نه تفریق و نه تقسیم. هیچ عددی را خودت حساب نکن.
+- declared_total را فقط عیناً از مبلغ جمع کل چاپ‌شده روی سند بخوان؛ اگر چاپ نشده، null بگذار.
+- اعداد را فقط از روی سند بخوان و حدس نزن؛ اگر خوانا نیست، null بگذار.
+- narrative_fa فقط مشاهدات بصری و سندی (مهر، دست‌نویس، تناقض ظاهری، وضعیت تاریخ) را
+  بدون هیچ عدد محاسبه‌شده بنویس.
+- خروجی فقط JSON معتبر با دو کلید extraction و narrative_fa باشد."""
+
+_CODE_FENCE = re.compile(r"^```(?:json)?\s*(.*?)\s*```$", re.DOTALL | re.IGNORECASE)
+_MAX_ERROR_CHARS = 300
+
+
+class _VLMResponse(StrictModel):
+    extraction: InvoiceExtraction
+    narrative_fa: str
+
+
+def analyze(
+    image_bytes: bytes,
+    *,
+    client: VLMClient,
+    context: str | None = None,
+    mime_type: str = "image/jpeg",
+) -> Layer3Report:
+    """Ask the VLM for JSON extraction/narrative; soft-fail to ERROR after one repair."""
+    if not image_bytes:
+        raise ValueError("image_bytes must not be empty")
+
+    started = time.monotonic()
+    user_prompt = _build_user_prompt(context)
+    parsed: _VLMResponse | None = None
+    try:
+        raw = client.complete(
+            image_bytes=image_bytes,
+            mime_type=mime_type,
+            system_prompt=SYSTEM_PROMPT,
+            user_prompt=user_prompt,
+        )
+        try:
+            parsed = _parse_response(raw)
+        except ValueError as exc:
+            repair_prompt = _build_repair_prompt(user_prompt, raw, exc)
+            raw_retry = client.complete(
+                image_bytes=image_bytes,
+                mime_type=mime_type,
+                system_prompt=SYSTEM_PROMPT,
+                user_prompt=repair_prompt,
+            )
+            try:
+                parsed = _parse_response(raw_retry)
+            except ValueError:
+                parsed = None
+    except VLMError:
+        parsed = None
+
+    latency_ms = max(0, int(round((time.monotonic() - started) * 1000.0)))
+    if parsed is None:
+        return Layer3Report(
+            status=LayerStatus.ERROR,
+            extraction=None,
+            narrative_fa=None,
+            model=client.model,
+            mock=client.is_mock,
+            latency_ms=latency_ms,
+            findings=[],
+        )
+    return Layer3Report(
+        status=LayerStatus.OK,
+        extraction=parsed.extraction,
+        narrative_fa=parsed.narrative_fa,
+        model=client.model,
+        mock=client.is_mock,
+        latency_ms=latency_ms,
+        findings=[],
+    )
+
+
+def _build_user_prompt(context: str | None) -> str:
+    prompt = "تصویر فاکتور بیمه را بررسی کن و فقط شیء JSON خواسته‌شده را برگردان."
+    if context:
+        prompt += f"\n\nخلاصه شواهد لایه‌های ۰ و ۲:\n{context}"
+    return prompt
+
+
+def _build_repair_prompt(base_prompt: str, previous: str, error: ValueError) -> str:
+    summary = " ".join(str(error).split())[:_MAX_ERROR_CHARS]
+    return (
+        f"{base_prompt}\n\n"
+        "پاسخ قبلی تو JSON معتبر مطابق ساختار خواسته‌شده نبود.\n"
+        f"خلاصه خطا: {summary}\n"
+        f"پاسخ قبلی:\n{previous}\n\n"
+        "فقط یک شیء JSON معتبر مطابق ساختار خواسته‌شده برگردان؛ هیچ متن اضافه‌ای ننویس."
+    )
+
+
+def _strip_code_fence(text: str) -> str:
+    stripped = text.strip()
+    match = _CODE_FENCE.fullmatch(stripped)
+    if match is not None:
+        return match.group(1).strip()
+    return stripped
+
+
+def _parse_response(text: str) -> _VLMResponse:
+    payload = json.loads(_strip_code_fence(text))
+    return _VLMResponse.model_validate(payload)

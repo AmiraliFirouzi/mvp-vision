@@ -1,0 +1,197 @@
+"""Tests for layer 3 VLM analysis (no network; mock or scripted clients)."""
+
+import json
+
+import pytest
+
+from fraudguard.layers.layer3_vlm import SYSTEM_PROMPT, analyze
+from fraudguard.schemas import InvoiceExtraction, Layer3Report, LayerStatus
+from fraudguard.vlm.base import VLMClient, VLMError
+from fraudguard.vlm.mock import MockVLMClient
+
+
+class _ScriptedClient(VLMClient):
+    model = "scripted-vlm"
+    is_mock = False
+
+    def __init__(self, responses: list[str | Exception]) -> None:
+        self._responses = list(responses)
+        self.calls: list[dict[str, object]] = []
+
+    def complete(
+        self,
+        *,
+        image_bytes: bytes,
+        mime_type: str,
+        system_prompt: str,
+        user_prompt: str,
+    ) -> str:
+        self.calls.append(
+            {
+                "image_bytes": image_bytes,
+                "mime_type": mime_type,
+                "system_prompt": system_prompt,
+                "user_prompt": user_prompt,
+            }
+        )
+        item = self._responses[len(self.calls) - 1]
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+
+def _valid_payload(narrative: str = "مهر فروشنده در پایین سند دیده می‌شود.") -> str:
+    return json.dumps(
+        {
+            "extraction": {
+                "vendor_name": "داروخانه نمونه",
+                "invoice_number": "A-123",
+                "issue_date_raw": "1405/09/26",
+                "items": [
+                    {
+                        "description": "قرص استامینوفن",
+                        "quantity": "2",
+                        "unit_price": "125000.50",
+                        "line_total": "250001.00",
+                    }
+                ],
+                "declared_total": "250001.00",
+                "stamps": ["مهر داروخانه"],
+                "handwritten": False,
+            },
+            "narrative_fa": narrative,
+        },
+        ensure_ascii=False,
+    )
+
+
+def test_analyze_with_mock_client_succeeds() -> None:
+    report = analyze(b"mock-image", client=MockVLMClient())
+
+    assert report.status is LayerStatus.OK
+    assert isinstance(report.extraction, InvoiceExtraction)
+    assert report.extraction.items
+    assert report.narrative_fa
+    assert not any(ch.isdigit() for ch in report.narrative_fa)
+    assert report.mock is True
+    assert report.model == "mock-vlm"
+    assert report.latency_ms >= 0
+    assert report.findings == []
+    assert Layer3Report.model_validate_json(report.model_dump_json()) == report
+
+
+def test_analyze_parses_code_fenced_response() -> None:
+    fenced = f"```json\n{_valid_payload('روایت داخل حصار')}\n```"
+    client = _ScriptedClient([fenced])
+
+    report = analyze(b"img", client=client)
+
+    assert report.status is LayerStatus.OK
+    assert report.narrative_fa == "روایت داخل حصار"
+    assert len(client.calls) == 1
+
+
+def test_analyze_repairs_invalid_json_once() -> None:
+    client = _ScriptedClient(["not valid json", _valid_payload("روایت ترمیم‌شده")])
+
+    report = analyze(b"img", client=client, context="شواهد آزمایشگاهی")
+
+    assert report.status is LayerStatus.OK
+    assert report.narrative_fa == "روایت ترمیم‌شده"
+    assert len(client.calls) == 2
+    repair_prompt = client.calls[1]["user_prompt"]
+    assert isinstance(repair_prompt, str)
+    assert "not valid json" in repair_prompt
+    assert "شواهد آزمایشگاهی" in repair_prompt
+    assert "خطا" in repair_prompt
+
+
+def test_analyze_repairs_schema_violation() -> None:
+    invalid = json.dumps({"extraction": {}, "narrative_fa": "x", "extra": 1})
+    client = _ScriptedClient([invalid, _valid_payload("روایت دوم")])
+
+    report = analyze(b"img", client=client)
+
+    assert report.status is LayerStatus.OK
+    assert report.narrative_fa == "روایت دوم"
+    assert len(client.calls) == 2
+
+
+def test_analyze_fails_when_repair_also_invalid() -> None:
+    client = _ScriptedClient(["bad one", "bad two"])
+
+    report = analyze(b"img", client=client)
+
+    assert report.status is LayerStatus.ERROR
+    assert report.extraction is None
+    assert report.narrative_fa is None
+    assert report.model == "scripted-vlm"
+    assert report.mock is False
+    assert report.latency_ms >= 0
+    assert report.findings == []
+    assert len(client.calls) == 2
+    assert Layer3Report.model_validate_json(report.model_dump_json()) == report
+
+
+def test_analyze_vlm_error_does_not_retry() -> None:
+    client = _ScriptedClient([VLMError("timeout"), _valid_payload()])
+
+    report = analyze(b"img", client=client)
+
+    assert report.status is LayerStatus.ERROR
+    assert report.extraction is None
+    assert report.narrative_fa is None
+    assert len(client.calls) == 1
+
+
+def test_analyze_error_during_repair_is_soft_failure() -> None:
+    client = _ScriptedClient(["bad", VLMError("network down")])
+
+    report = analyze(b"img", client=client)
+
+    assert report.status is LayerStatus.ERROR
+    assert report.extraction is None
+    assert len(client.calls) == 2
+
+
+def test_analyze_prompt_contents() -> None:
+    context = "ناحیه مشکوک در گوشه پایین؛ متادیتا پاک‌شده"
+    client = _ScriptedClient([_valid_payload()])
+
+    analyze(b"img", client=client, context=context, mime_type="image/png")
+
+    call = client.calls[0]
+    assert call["image_bytes"] == b"img"
+    assert call["mime_type"] == "image/png"
+    system_prompt = call["system_prompt"]
+    assert system_prompt == SYSTEM_PROMPT
+    assert isinstance(system_prompt, str)
+    assert "جمع" in system_prompt
+    assert "ضرب" in system_prompt
+    assert "محاسبه" in system_prompt
+    assert "declared_total" in system_prompt
+    assert "extraction" in system_prompt
+    assert "narrative_fa" in system_prompt
+    user_prompt = call["user_prompt"]
+    assert isinstance(user_prompt, str)
+    assert "خلاصه شواهد لایه‌های ۰ و ۲" in user_prompt
+    assert context in user_prompt
+
+
+def test_analyze_without_context_omits_context_section() -> None:
+    client = _ScriptedClient([_valid_payload()])
+
+    analyze(b"img", client=client)
+
+    user_prompt = client.calls[0]["user_prompt"]
+    assert isinstance(user_prompt, str)
+    assert "خلاصه شواهد لایه‌های ۰ و ۲" not in user_prompt
+
+
+def test_analyze_empty_image_bytes_raises() -> None:
+    client = _ScriptedClient([_valid_payload()])
+
+    with pytest.raises(ValueError):
+        analyze(b"", client=client)
+
+    assert client.calls == []
