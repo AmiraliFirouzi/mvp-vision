@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | آخرین به‌روزرسانی | 2026-12-17 |
-| قدم فعال | قدم ۲ — ویژگی G6 کامل، G7 بعدی |
-| وضعیت کلی | ۱۳۰ تست سبز؛ خط لوله لایه ۲ (ELA+SRM+fusion+آرتیفکت+یافته) آماده است |
+| قدم فعال | قدم ۳ — آماده برای شروع (ویژگی H1) |
+| وضعیت کلی | ۱۳۰ تست سبز؛ قدم ۲ بسته شد؛ لایه‌های ۰ تا ۲ آماده‌اند |
 
 راهنما: ✅ Done · 🟡 In Progress · ⬜ Todo · ⛔ Blocked
 
@@ -14,8 +14,8 @@
 |---|---|---|---|
 | ۰ | اسکلت پروژه + ۴ سند زنده | ✅ | `insurance-fraud-mvp/docs/` |
 | ۱ | اسکلت کد + لایه ۰ (کیفیت/تکرار) + لایه ۱ (EXIF/XMP) + تست | ✅ | `schemas.py`, `layer0`, `layer1`, ۷۱ تست سبز |
-| ۲ | لایه ۲: ELA + SRM + heatmap + hotspot | ⬜ بعدی | `pixel/`, `layer2_pixel.py`, overlay قرمز |
-| ۳ | لایه ۳: کلاینت VLM + mock + گزارش فارسی | ⬜ | `vlm/`, `layer3_vlm.py` |
+| ۲ | لایه ۲: ELA + SRM + heatmap + hotspot | ✅ | `pixel/`, `layer2_pixel.py`, overlay قرمز؛ ۱۳۰ تست سبز (مجموع) |
+| ۳ | لایه ۳: کلاینت VLM + mock + گزارش فارسی | ⬜ بعدی | `vlm/`, `layer3_vlm.py` |
 | ۴ | لایه ۴: ممیزی ریاضی/شمسی + امتیاز تطبیقی + Orchestrator | ⬜ | `scoring.py`, `pipeline.py`, تست E2E |
 | ۵ | داشبورد Streamlit + ۳ نمونه دمو | ⬜ | `app.py`, `scripts/make_demo_samples.py`, `README.md` |
 
@@ -64,18 +64,24 @@
 | G4 | detector SRM | `pixel/srm.py`, helperهای مشترک در `pixel/base.py` | `test_pixel.py` — ۸ تست (مجموع ۱۱۲ passed) | ✅ |
 | G5 | ادغام نقشه‌ها + استخراج hotspot (NMS) | `pixel/fusion.py` | `test_pixel.py` — ۷ تست (مجموع ۱۱۹ passed) | ✅ |
 | G6 | لایه ۲: آرتیفکت‌ها + `Layer2Report` + یافته‌های `L2_*` | `layers/layer2_pixel.py`, `config.py` (`artifacts_dir`) | `test_layer2_pixel.py` — ۱۱ تست، `test_config.py` به‌روز (مجموع ۱۳۰ passed) | ✅ |
-| G7 | جمع‌بندی اسناد و بستن قدم ۲ | `docs/` | — | ⬜ **بعدی** |
+| G7 | جمع‌بندی اسناد و بستن قدم ۲ | `docs/` | — (بدون کد جدید) | ✅ |
 
 **تعریف انجام‌شده قدم:** `pytest -q` سبز، هیچ تستی شبکه نمی‌زند و آرتیفکتی بیرون از `tmp_path` نوشته نمی‌شود، `docs/` به‌روز، هیچ `TODO` باقی‌مانده در کد.
 
 ## قدم ۳ — لایه ۳ (VLM)
 
-- [ ] `vlm/base.py`: `VLMClient` (ABC)
-- [ ] `vlm/openai_compatible.py`: `base_url`/`model`/`timeout`/retry، `json_object`، ترمیم JSON
-- [ ] `vlm/mock.py`: خروجی قطعی از sidecar یا seed هش فایل
-- [ ] `layers/layer3_vlm.py`: `InvoiceExtraction` + روایت فارسی + شکست نرم
-- [ ] تست‌ها: mock، ترمیم JSON خراب، timeout → `status=error`
-- [ ] به‌روزرسانی اسناد
+> **WIP limit = 1** (ADR-016). دستورالعمل دقیق هر ویژگی در `HANDOFF.md` §۶ است.
+
+| # | ویژگی | فایل‌ها | تست | وضعیت |
+|---|---|---|---|---|
+| H1 | اسکیمای لایه ۳ (`InvoiceItem`, `InvoiceExtraction`, `Layer3Report`) | `schemas.py` | `test_schemas.py` | ⬜ **بعدی** |
+| H2 | قرارداد `VLMClient` (ABC) + `VLMError` + تنظیمات `vlm_*` | `vlm/__init__.py`, `vlm/base.py`, `config.py` | `test_vlm.py`, `test_config.py` | ⬜ |
+| H3 | کلاینت `MockVLMClient` قطعی با sidecar | `vlm/mock.py` | `test_vlm.py` | ⬜ |
+| H4 | کلاینت `OpenAICompatibleVLMClient` + وابستگی `openai` | `vlm/openai_compatible.py`, `pyproject.toml`, `requirements.txt` | `test_vlm.py` (بدون شبکه) | ⬜ |
+| H5 | لایه ۳: prompt، ترمیم JSON، شکست نرم | `layers/layer3_vlm.py` | `test_layer3_vlm.py` | ⬜ |
+| H6 | `.env.example` + جمع‌بندی اسناد قدم ۳ و نقشه قدم ۴ | `.env.example`, `docs/` | — | ⬜ |
+
+**تعریف انجام‌شده قدم:** `pytest -q` سبز، هیچ تستی شبکه نمی‌زند، `docs/` به‌روز، هیچ `TODO` باقی‌مانده در کد.
 
 ## قدم ۴ — لایه ۴ + Orchestrator
 
@@ -124,5 +130,7 @@
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | G5 |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest` | **130 passed** in 1.98s | G6: +۱۱ تست لایه ۲ (تصویر سالم، وصله دست‌کاری‌شده، overlay قرمز، run_id نامعتبر×۶، detector تزریقی MEDIUM، detector ناقص) + `artifacts_dir` در تست config |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | G6 |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest` | **130 passed** in 1.88s | G7: بازبینی اسناد و بستن قدم ۲ (بدون کد جدید) |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | G7 |
 
 > پس از هر قدم، یک ردیف جدید با خروجی خلاصه pytest اضافه شود (تعداد passed/failed و زمان).

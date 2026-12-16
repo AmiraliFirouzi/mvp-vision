@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| نسخه سند | `0.2` — همگام با پایان قدم ۱ |
+| نسخه سند | `0.3` — همگام با پایان قدم ۲ |
 | آخرین به‌روزرسانی | 2026-12-17 |
 | وضعیت پیاده‌سازی | [`PROGRESS.md`](./PROGRESS.md) |
 | تصمیم‌های معماری | [`DECISIONS.md`](./DECISIONS.md) |
@@ -78,7 +78,7 @@
 
 ## ۴. ساختار پروژه
 
-ساختار نهایی زیر است. در هر قدم فقط فایل‌های همان قدم ساخته می‌شوند؛ برچسب `[قدم N]` نقطه ساخت را نشان می‌دهد و ✅ یعنی ساخته و تست‌شده تا پایان قدم ۱.
+ساختار نهایی زیر است. در هر قدم فقط فایل‌های همان قدم ساخته می‌شوند؛ برچسب `[قدم N]` نقطه ساخت را نشان می‌دهد و ✅ یعنی ساخته و تست‌شده تا پایان قدم ۲.
 
 ```
 insurance-fraud-mvp/
@@ -96,7 +96,7 @@ insurance-fraud-mvp/
 ├── src/fraudguard/
 │   ├── __init__.py                 # ✅
 │   ├── config.py                   # ✅ تنظیمات و آستانه‌ها (Pydantic Settings)
-│   ├── schemas.py                  # ✅ قدم ۱؛ تکمیل تدریجی در قدم‌های بعد
+│   ├── schemas.py                  # ✅ لایه‌های ۰ تا ۲ (تکمیل تدریجی در قدم‌های بعد)
 │   ├── imaging.py                  # ✅ بارگذاری امن، pHash، همینگ
 │   ├── archive.py                  # ✅ آرشیو JSON با نوشتن اتمیک
 │   ├── persian.py                  # [قدم ۴] نرمال‌سازی ارقام و حروف فارسی
@@ -229,7 +229,7 @@ class BasePixelForensicsDetector(ABC):
 - **خروجی ساختاریافته:** درخواست با `response_format={"type": "json_object"}` و طرح JSON در prompt؛ اعتبارسنجی با Pydantic؛ در صورت خرابی، حذف code fence و یک تلاش ترمیم با پیام خطا؛ در نهایت شکست نرم.
 - **قواعد prompt:** VLM صریحاً از محاسبه جمع منع می‌شود و فقط `declared_total` چاپ‌شده روی سند را می‌خواند. هر عدد محاسبه‌شده در گزارش نهایی از لایه ۴ می‌آید.
 - **روایت فارسی:** VLM فقط دربارهٔ مشاهدات بصری/سندی می‌نویسد (مهر نامرتب، بازنویسی تاریخ، تناقض نام فروشنده). گزارش عددی نهایی با قالب قطعی در `ReportComposer` ساخته می‌شود.
-- **Mock:** اگر فایل کنارِ `*.mock.json` وجود داشته باشد همان را برمی‌گرداند، وگرنه مقادیر شبه‌تصادفی با seed از هش فایل می‌سازد؛ همیشه `mock=True` و `confidence` پایین. تست‌ها فقط از mock استفاده می‌کنند.
+- **Mock:** اگر فایل کنارِ `*.mock.json` وجود داشته باشد همان را برمی‌گرداند، وگرنه مقادیر شبه‌تصادفی با seed از هش فایل می‌سازد؛ همیشه `mock=True` در گزارش ثبت می‌شود. تست‌ها فقط از mock استفاده می‌کنند.
 
 ### لایه ۴ — ممیزی ریاضی قطعی و امتیازدهی تطبیقی
 
@@ -260,8 +260,9 @@ class BasePixelForensicsDetector(ABC):
 | `Layer1Report` | `status`, `metadata_state`, `exif`, `xmp`, `editor_markers`, `messenger_markers`, `timestamp_anomalies`, `findings` | ✅ پیاده‌شده؛ `exif` دیکشنری نام‌تگ→مقدار رشته‌ای |
 | `Layer2Report` | `status`, `heatmap_path`, `overlay_path`, `hotspots`, `pixel_risk`, `findings` | ✅ G1؛ `hotspots: list[Hotspot]` با `bbox=(x,y,w,h)` |
 | `PixelForensicsResult` | `method`, `score`, `heatmap` | ✅ G1؛ قرارداد خروجی detectorها؛ `heatmap` آرایه `float32` دوبعدی در `[0,1]` است و در JSON نمی‌آید (`exclude`) |
-| `Layer3Report` | `extraction`, `narrative_fa`, `model`, `mock`, `latency_ms` | |
-| `InvoiceExtraction` | `vendor_name`, `invoice_number`, `issue_date_raw`, `items`, `declared_total`, `stamps`, `handwritten` | ادعا، نه حقیقت |
+| `Layer3Report` | `status`, `extraction`, `narrative_fa`, `model`, `mock`, `latency_ms`, `findings` | [قدم ۳ / H1] |
+| `InvoiceExtraction` | `vendor_name`, `invoice_number`, `issue_date_raw`, `items`, `declared_total`, `stamps`, `handwritten` | [قدم ۳ / H1] ادعا، نه حقیقت |
+| `InvoiceItem` | `description`, `quantity`, `unit_price`, `line_total` | [قدم ۳ / H1] مقادیر عددی `Decimal \| None` |
 | `Layer4Report` | `math_ok`, `total_diff`, `date_valid`, `weights_used`, `risk_score`, `risk_level`, `decision` | |
 | `AnalysisReport` | همه گزارش‌ها + `findings`, `risk_score`, `decision`, `plain_report_fa`, `run_id`, `created_at` | خروجی نهایی |
 
@@ -308,7 +309,7 @@ risk = clamp( Σ wᵢ · sᵢ + penalties , 0 , 100 )      Σ wᵢ = 1 , sᵢ �
 یک اپ Streamlit (`app.py`) با تم تیره، چیدمان راست‌به‌چپ و فونت وزیرمتن (با fallback محلی):
 
 - **تب کارشناس:** آپلود، کارت تصمیم و امتیاز، خلاصه فارسی، ۳ یافته اصلی، تصویر overlay.
-- **تب آزمایشگاه:** JSON خام، جدول EXIF، heatmap جدا ELA و SRM، جدول hotspotها، وزن‌های استفاده‌شده، مدل و زمان هر لایه، سوابق تکراری آرشیو.
+- **تب آزمایشگاه:** JSON خام، جدول EXIF، heatmap تلفیقی، جدول hotspotها، وزن‌های استفاده‌شده، مدل و زمان هر لایه، سوابق تکراری آرشیو.
 - **سایدبار:** `mock_mode`، انتخاب provider/مدل، کلید API (فقط در حافظه سشن)، آستانه‌ها.
 
 ## ۹. استراتژی تست
@@ -331,6 +332,6 @@ risk = clamp( Σ wᵢ · sᵢ + penalties , 0 , 100 )      Σ wᵢ = 1 , sᵢ �
 ## ۱۱. محیط و وابستگی‌ها
 
 - Python `>= 3.11`، ساختار `src layout`، پکیج `fraudguard`.
-- نصب‌شده تا پایان قدم ۱: `opencv-python-headless 5.1.0.95`, `numpy 2.4.6`, `Pillow 13.0.0`, `pydantic 2.14.4`, `pydantic-settings 2.16.4` + ابزار توسعه `pytest`, `pytest-cov`, `ruff`.
+- نصب‌شده تا پایان قدم ۲: `opencv-python-headless 5.1.0.95`, `numpy 2.4.6`, `Pillow 13.0.0`, `pydantic 2.14.4`, `pydantic-settings 2.16.4` + ابزار توسعه `pytest`, `pytest-cov`, `ruff`.
 - در قدم‌های بعد: `jdatetime` (قدم ۴)، `openai` (قدم ۳)، `streamlit` (قدم ۵).
 - شبکه pypi روی این سیستم ناپایدار است؛ دستور نصب کارساز در `HANDOFF.md` §۳ ثبت شده است.
