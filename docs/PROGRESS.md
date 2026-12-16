@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | آخرین به‌روزرسانی | 2026-12-17 |
-| قدم فعال | قدم ۱ — ویژگی F1 کامل، F2 بعدی |
-| وضعیت کلی | ۴ تست سبز؛ لایه ۰ و ۱ هنوز پیاده نشده‌اند |
+| قدم فعال | قدم ۱ — ویژگی F2 کامل، F3 بعدی |
+| وضعیت کلی | ۲۲ تست سبز؛ قرارداد داده لایه ۰ و ۱ آماده است |
 
 راهنما: ✅ Done · 🟡 In Progress · ⬜ Todo · ⛔ Blocked
 
@@ -39,7 +39,7 @@
 | # | ویژگی | فایل‌ها | تست | وضعیت |
 |---|---|---|---|---|
 | F1 | اسکلت قابل نصب + `config.py` | `pyproject.toml`, `requirements.txt`, `src/fraudguard/__init__.py`, `config.py` | `test_smoke.py`, `test_config.py` — ۴ passed | ✅ |
-| F2 | `schemas.py` مدل‌های لایه ۰ و ۱ | `src/fraudguard/schemas.py` | `test_schemas.py` | ⬜ |
+| F2 | `schemas.py` مدل‌های لایه ۰ و ۱ | `src/fraudguard/schemas.py` | `test_schemas.py` — ۱۸ تست (مجموع ۲۲ passed) | ✅ |
 | F3 | بارگذاری امن تصویر + pHash | `src/fraudguard/imaging.py` | `test_imaging.py` | ⬜ |
 | F4 | آرشیو JSON اتمیک + فاصله همینگ | `src/fraudguard/archive.py` | `test_archive.py` | ⬜ |
 | F5 | لایه ۰: تاری + pHash + تکراری | `src/fraudguard/layers/layer0_quality.py` | `test_layer0_quality.py` | ⬜ |
@@ -94,5 +94,7 @@
 |---|---|---|---|
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest` | **4 passed** in 5.75s | F1: smoke + config (defaults, env override, invalid value) |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | F1 |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest` | **22 passed** in 0.41s | F2: +۱۸ تست قرارداد (round-trip، strictness، validator‌ها) |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | F2 |
 
 > پس از هر قدم، یک ردیف جدید با خروجی خلاصه pytest اضافه شود (تعداد passed/failed و زمان).

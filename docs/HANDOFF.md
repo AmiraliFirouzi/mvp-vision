@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | آخرین به‌روزرسانی | 2026-12-17 |
-| وضعیت | قدم ۱ در جریان — ویژگی F1 کامل و تست‌ها سبز |
-| قدم بعدی | ویژگی **F2**: `schemas.py` (مدل‌های لایه ۰ و ۱) |
+| وضعیت | قدم ۱ در جریان — ویژگی F2 کامل و تست‌ها سبز |
+| قدم بعدی | ویژگی **F3**: `imaging.py` (بارگذاری امن تصویر + pHash) |
 
 این سند طوری نوشته شده که یک سشن جدید بدون خواندن تاریخچه گفتگو بتواند ادامه دهد. قبل از هر کاری، `ARCHITECTURE.md` و `PROGRESS.md` را بخوانید.
 
@@ -13,11 +13,13 @@
 - ریپوی git در `insurance-fraud-mvp/` روی شاخه `main`. کامیت‌ها:
   1. `f69bae7` — `docs: bootstrap architecture and project docs`
   2. کامیت دوم — `feat: add installable skeleton and typed settings` (F1)
+  3. کامیت سوم — `feat: add layer 0/1 data contracts` (F2)
 - هویت کامیت موقت است: `OpenCode <opencode@localhost>` (فقط local همین ریپو). برای تغییر: `git config user.name "..."` و `git config user.email "..."` سپس `git commit --amend --reset-author`.
 - پکیج `fraudguard` با `src/` layout ساخته و به‌صورت editable در `.venv` نصب شده است.
 - `FRAUDGUARD_*` env vars تنظیمات را override می‌کنند (`blur_threshold`, `phash_duplicate_distance`, `archive_path`, `max_image_pixels`).
-- تست‌ها: **۴ passed** (`tests/test_smoke.py`, `tests/test_config.py`). `ruff check .` پاک.
-- هنوز هیچ کدی برای مدل داده، تصویر، آرشیو یا لایه‌های ۰/۱ وجود ندارد.
+- تست‌ها: **۲۲ passed** (`test_smoke.py`, `test_config.py`, `test_schemas.py`). `ruff check .` پاک.
+- قرارداد داده لایه ۰ و ۱ در `schemas.py` آماده است (`extra="forbid"`، Enumها، validatorهای `AnalysisRequest`).
+- هنوز هیچ کدی برای تصویر، آرشیو یا لایه‌های ۰/۱ وجود ندارد.
 
 ## ۲. فایل‌های ساخته‌شده
 
@@ -33,10 +35,12 @@ insurance-fraud-mvp/
 │   └── HANDOFF.md
 ├── src/fraudguard/
 │   ├── __init__.py       # __version__ = "0.1.0"
-│   └── config.py         # Settings (pydantic-settings)
+│   ├── config.py         # Settings (pydantic-settings)
+│   └── schemas.py        # قرارداد داده لایه ۰ و ۱ (Pydantic v2)
 └── tests/
     ├── test_smoke.py     # نسخه پکیج
-    └── test_config.py    # defaults / env override / مقدار نامعتبر
+    ├── test_config.py    # defaults / env override / مقدار نامعتبر
+    └── test_schemas.py   # round-trip، رد فیلد اضافه، validatorها
 ```
 
 ## ۳. اجرا و تست
@@ -81,31 +85,35 @@ python -m venv .venv
 | # | ویژگی | وضعیت |
 |---|---|---|
 | F1 | اسکلت قابل نصب + `config.py` | ✅ Done |
-| F2 | `schemas.py` مدل‌های لایه ۰ و ۱ | ⬜ **بعدی** |
-| F3 | `imaging.py`: بارگذاری امن + pHash | ⬜ |
+| F2 | `schemas.py` مدل‌های لایه ۰ و ۱ | ✅ Done |
+| F3 | `imaging.py`: بارگذاری امن + pHash | ⬜ **بعدی** |
 | F4 | `archive.py`: آرشیو اتمیک + همینگ | ⬜ |
 | F5 | `layers/layer0_quality.py` | ⬜ |
 | F6 | `layers/layer1_metadata.py` | ⬜ |
 | F7 | جمع‌بندی اسناد + بازبینی قدم ۱ | ⬜ |
 
-### دستورالعمل دقیق F2 (شروع از اینجا)
+### دستورالعمل دقیق F3 (شروع از اینجا)
 
-**هدف:** فقط `src/fraudguard/schemas.py` و `tests/test_schemas.py`. هیچ منطق تصویری/آرشیو/لایه نوشته نشود.
+**هدف:** فقط `src/fraudguard/imaging.py` و `tests/test_imaging.py` + افزودن `numpy` و `Pillow` به وابستگی‌ها. هیچ آرشیو یا لایه‌ای نوشته نشود.
 
-1. مدل‌ها با Pydantic v2 و `model_config = ConfigDict(extra="forbid")`:
-   - Enumها: `LayerStatus` (`ok`, `warning`, `error`, `skipped`)، `Severity` (`info`, `low`, `medium`, `high`, `critical`)، `MetadataState` (`intact`, `edited`, `stripped_messenger`, `stripped_unknown`)
-   - `Finding`: `code`, `severity`, `title_fa`, `detail_fa`, `evidence: dict`, `layer: int`
-   - `AnalysisRequest`: `file_path: Path | None`, `file_bytes: bytes | None`, `declared_total: Decimal | None`, `declared_date: str | None`, `claim_id: str | None` + validator «دقیقاً یکی از file_path/file_bytes»
-   - `ImageInfo`: `width`, `height`, `mode`, `format`, `sha256`, `pixel_count`
-   - `Layer0Report`: `status`, `blur_score`, `is_blurry`, `phash_hex`, `duplicate_candidates: list[DuplicateCandidate]`, `findings: list[Finding]`
-   - `DuplicateCandidate`: `doc_id`, `filename`, `hamming_distance`, `created_at`
-   - `ArchiveEntry`: `doc_id`, `phash_hex`, `filename`, `created_at`, `source`
-   - `TimestampAnomaly`: `field`, `value`, `reason_fa`
-   - `Layer1Report`: `status`, `metadata_state`, `exif: dict[str, str]`, `xmp: dict[str, str]`, `editor_markers: list[str]`, `messenger_markers: list[str]`, `timestamp_anomalies: list[TimestampAnomaly]`, `findings: list[Finding]`
-2. تست‌ها (`tests/test_schemas.py`): سریال‌سازی/دسریال‌سازی JSON هر مدل، رد فیلد اضافه، رد `AnalysisRequest` بدون فایل یا با هر دو، مقدار پیش‌فرض‌ها.
-3. اجرای `pytest` و `ruff`، به‌روزرسانی `PROGRESS.md`/`HANDOFF.md`، کامیت `feat: add layer 0/1 data contracts`.
+1. نصب وابستگی‌ها در `.venv` (شبکه ناپایدار است؛ `--no-cache-dir` و timeout):
+   `.\.venv\Scripts\python.exe -m pip install --no-cache-dir --timeout 60 numpy Pillow`
+   سپس `numpy>=1.26` و `Pillow>=10.2` را به `pyproject.toml` و `requirements.txt` اضافه کنید.
+2. `imaging.py`:
+   - `class UnreadableImageError(ValueError)` برای فایل غیرقابل دیکد/فرمت غیرمجاز/ابعاد بیش از حد.
+   - `load_image(source: Path | bytes, settings: Settings) -> tuple[ImageInfo, np.ndarray]`: فقط JPEG/PNG؛ `Image.open` + `verify`/`load`؛ تبدیل به `RGB` (`uint8`, shape `(H, W, 3)`)؛ رد تصویر با `width*height > settings.max_image_pixels`؛ `sha256` بایت خام؛ پر کردن `ImageInfo` (`width`, `height`, `mode="RGB"`, `format`, `sha256`, `pixel_count`).
+   - `compute_phash(rgb: np.ndarray) -> str`: خاکستری → resize ۳۲×۳۲ (`INTER_AREA`) → `cv2.dct` → بلوک ۸×۸ بالا-چپ بدون DC → آستانه میانه → ۶۴ بیت → ۱۶ کاراکتر هگز کوچک.
+   - `hamming_distance(a: str, b: str) -> int`: XOR روی ۶۴ بیت.
+   - توجه: `cv2` (opencv-python-headless) هنوز در `.venv` نصب نیست؛ در F3 فقط در صورت نیاز به DCT نصب شود. اگر نصب opencv روی این شبکه غیرممکن بود، DCT را با `numpy`/`scipy` پیاده کنید و در ADR ثبت کنید (تصمیم ADR-007 انتظار OpenCV دارد).
+3. تست‌ها (`tests/test_imaging.py`، بدون هیچ فایل باینری در ریپو؛ ساخت تصویر با PIL در `tmp_path`):
+   - JPEG و PNG معتبر → `ImageInfo` درست، `rgb.dtype == uint8`، shape درست
+   - بایت خراب / فرمت غیرمجاز (مثلاً BMP) → `UnreadableImageError`
+   - `max_image_pixels` کوچک → `UnreadableImageError`
+   - pHash: خروجی ۱۶ هگز؛ فاصله pHash تصویر اصلی با نسخه JPEG فشرده‌شده ≤ ۸؛ فاصله دو تصویر متفاوت > ۸
+   - `hamming_distance` با مقادیر معلوم
+4. اجرای `pytest` و `ruff`، به‌روزرسانی `PROGRESS.md`/`HANDOFF.md`، کامیت `feat: add safe image loading and pHash`.
 
-**معیار پذیرش F2:** همه تست‌ها سبز، `model_dump_json()` برای `Layer0Report` و `Layer1Report` خروجی معتبر می‌دهد، `ruff` پاک، هیچ کد اضافه‌ای خارج از `schemas.py` و تستش نیست.
+**معیار پذیرش F3:** همه تست‌ها سبز، `ImageInfo` قابل سریال‌سازی، pHash دقیقاً ۱۶ هگز، هیچ I/O شبکه‌ای، `ruff` پاک.
 
 ## ۷. قواعد ثابت سشن‌ها
 
