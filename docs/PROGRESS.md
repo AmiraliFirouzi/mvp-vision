@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | آخرین به‌روزرسانی | 2026-12-17 |
-| قدم فعال | قدم ۰ (تکمیل شد) — آماده برای قدم ۱ |
-| وضعیت کلی | اسکلت و مستندات آماده؛ هنوز کد پایتون نوشته نشده |
+| قدم فعال | قدم ۱ — ویژگی F1 کامل، F2 بعدی |
+| وضعیت کلی | ۴ تست سبز؛ لایه ۰ و ۱ هنوز پیاده نشده‌اند |
 
 راهنما: ✅ Done · 🟡 In Progress · ⬜ Todo · ⛔ Blocked
 
@@ -13,7 +13,7 @@
 | قدم | عنوان | وضعیت | خروجی قابل تحویل |
 |---|---|---|---|
 | ۰ | اسکلت پروژه + ۴ سند زنده | ✅ | `insurance-fraud-mvp/docs/` |
-| ۱ | اسکلت کد + لایه ۰ (کیفیت/تکرار) + لایه ۱ (EXIF/XMP) + تست | ⬜ | `schemas.py`, `layer0`, `layer1`, تست‌های سبز |
+| ۱ | اسکلت کد + لایه ۰ (کیفیت/تکرار) + لایه ۱ (EXIF/XMP) + تست | 🟡 | `schemas.py`, `layer0`, `layer1`, تست‌های سبز |
 | ۲ | لایه ۲: ELA + SRM + heatmap + hotspot | ⬜ | `pixel/`, `layer2_pixel.py`, overlay قرمز |
 | ۳ | لایه ۳: کلاینت VLM + mock + گزارش فارسی | ⬜ | `vlm/`, `layer3_vlm.py` |
 | ۴ | لایه ۴: ممیزی ریاضی/شمسی + امتیاز تطبیقی + Orchestrator | ⬜ | `scoring.py`, `pipeline.py`, تست E2E |
@@ -34,17 +34,23 @@
 
 ## قدم ۱ — اسکلت کد + لایه ۰ + لایه ۱
 
-- [ ] `pyproject.toml` (پکیج `fraudguard`، requires-python، تنظیمات pytest/ruff) + `requirements.txt` + `.gitignore`
-- [ ] `src/fraudguard/__init__.py` و `config.py` (آستانه‌ها: تاری، همینگ، مسیر آرشیو)
-- [ ] `schemas.py`: `LayerStatus`, `Severity`, `Finding`, `AnalysisRequest`, `ImageInfo`, `Layer0Report`, `Layer1Report`, `MetadataState`, `ArchiveEntry`
-- [ ] `imaging.py`: بارگذاری امن تصویر، اعتبارسنجی فرمت/ابعاد، محاسبه pHash با DCT
-- [ ] `archive.py`: خواندن/نوشتن اتمیک `data/archive.json` + جست‌وجوی تکراری با فاصله همینگ
-- [ ] `layers/layer0_quality.py`: تاری + pHash + تکراری
-- [ ] `layers/layer1_metadata.py`: EXIF/XMP، اسکن باینری امضاها، هیوریستیک پیام‌رسان، ناهنجاری زمانی
-- [ ] `tests/conftest.py` + `test_layer0_quality.py` + `test_layer1_metadata.py` (حداقل ۱۲ تست، بدون شبکه)
-- [ ] به‌روزرسانی ۴ سند + ثبت نتیجه pytest
+> **WIP limit = 1** (ADR-016): هر ویژگی جدا پیاده، تست و کامیت می‌شود؛ ویژگی بعدی فقط بعد از سبز شدن تست ویژگی فعلی شروع می‌شود.
 
-**تعریف انجام‌شده:** `pytest -q` سبز، هیچ تستی شبکه نمی‌زند، `docs/` به‌روز، هیچ `TODO` باقی‌مانده در کد.
+| # | ویژگی | فایل‌ها | تست | وضعیت |
+|---|---|---|---|---|
+| F1 | اسکلت قابل نصب + `config.py` | `pyproject.toml`, `requirements.txt`, `src/fraudguard/__init__.py`, `config.py` | `test_smoke.py`, `test_config.py` — ۴ passed | ✅ |
+| F2 | `schemas.py` مدل‌های لایه ۰ و ۱ | `src/fraudguard/schemas.py` | `test_schemas.py` | ⬜ |
+| F3 | بارگذاری امن تصویر + pHash | `src/fraudguard/imaging.py` | `test_imaging.py` | ⬜ |
+| F4 | آرشیو JSON اتمیک + فاصله همینگ | `src/fraudguard/archive.py` | `test_archive.py` | ⬜ |
+| F5 | لایه ۰: تاری + pHash + تکراری | `src/fraudguard/layers/layer0_quality.py` | `test_layer0_quality.py` | ⬜ |
+| F6 | لایه ۱: EXIF/XMP، امضای باینری، پیام‌رسان، زمان | `src/fraudguard/layers/layer1_metadata.py` | `test_layer1_metadata.py` | ⬜ |
+| F7 | جمع‌بندی اسناد + بازبینی نهایی قدم ۱ | `docs/` | — | ⬜ |
+
+**تعریف انجام‌شده قدم:** `pytest -q` سبز، هیچ تستی شبکه نمی‌زند، `docs/` به‌روز، هیچ `TODO` باقی‌مانده در کد.
+
+**یادداشت محیط (F1):** نصب از pypi روی این شبکه ناپایدار است؛ راه‌حل کارساز:
+`pip install --no-cache-dir --timeout 60 wheel pydantic-settings pytest pytest-cov ruff` سپس
+`pip install --no-build-isolation --no-deps -e .` (جزئیات در `HANDOFF.md` §۳).
 
 ## قدم ۲ — لایه ۲ (پیکسلی)
 
@@ -86,6 +92,7 @@
 
 | تاریخ | دستور | نتیجه | توضیح |
 |---|---|---|---|
-| 2026-12-17 | — | — | هنوز کدی وجود ندارد؛ اولین اجرای pytest در قدم ۱ ثبت می‌شود |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest` | **4 passed** in 5.75s | F1: smoke + config (defaults, env override, invalid value) |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | F1 |
 
 > پس از هر قدم، یک ردیف جدید با خروجی خلاصه pytest اضافه شود (تعداد passed/failed و زمان).

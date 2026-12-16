@@ -1,0 +1,3 @@
+# Runtime dependencies for deploy (kept in sync with pyproject.toml [project].dependencies)
+pydantic>=2.6
+pydantic-settings>=2.2
