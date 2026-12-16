@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | آخرین به‌روزرسانی | 2026-12-17 |
-| وضعیت | قدم ۲ در جریان — ویژگی G1 کامل، ۹۳ تست سبز |
-| قدم بعدی | ویژگی **G2**: `pixel/base.py` (قرارداد `BasePixelForensicsDetector`) |
+| وضعیت | قدم ۲ در جریان — ویژگی G2 کامل، ۹۶ تست سبز |
+| قدم بعدی | ویژگی **G3**: `pixel/ela.py` (detector ELA) |
 
 این سند طوری نوشته شده که یک سشن جدید بدون خواندن تاریخچه گفتگو بتواند ادامه دهد. قبل از هر کاری، `ARCHITECTURE.md` و `PROGRESS.md` را بخوانید.
 
@@ -20,17 +20,19 @@
   7. کامیت هفتم — `feat: add layer 1 metadata forensics` (F6)
   8. کامیت هشتم — `docs: close step 1 and plan step 2` (F7)
   9. کامیت نهم — `feat: add layer 2 data contracts` (G1)
+  10. کامیت دهم — `feat: add pixel forensics detector contract` (G2)
 - هویت کامیت موقت است: `OpenCode <opencode@localhost>` (فقط local همین ریپو). برای تغییر: `git config user.name "..."` و `git config user.email "..."` سپس `git commit --amend --reset-author`.
 - پکیج `fraudguard` با `src/` layout ساخته و به‌صورت editable در `.venv` نصب شده است.
 - `FRAUDGUARD_*` env vars تنظیمات را override می‌کنند (`blur_threshold`, `phash_duplicate_distance`, `archive_path`, `max_image_pixels`).
-- تست‌ها: **۹۳ passed** (`test_smoke.py`, `test_config.py`, `test_schemas.py`, `test_imaging.py`, `test_archive.py`, `test_layer0_quality.py`, `test_layer1_metadata.py`). `ruff check .` پاک.
+- تست‌ها: **۹۶ passed** (`test_smoke.py`, `test_config.py`, `test_schemas.py`, `test_imaging.py`, `test_archive.py`, `test_layer0_quality.py`, `test_layer1_metadata.py`, `test_pixel.py`). `ruff check .` پاک.
 - قرارداد داده لایه ۰ تا ۲ در `schemas.py` آماده است (`extra="forbid"`، Enumها، validatorهای `AnalysisRequest`، `Hotspot`، `PixelForensicsResult` با `heatmap` خارج از JSON، `Layer2Report`).
 - `imaging.py` آماده است: `load_image(source, settings) -> tuple[ImageInfo, np.ndarray]` (فقط JPEG/PNG، سقف پیکسل، اعمال EXIF orientation، خطای `UnreadableImageError`)، `compute_phash(rgb) -> str` با `cv2.dct`، `validate_phash(phash_hex)`، `hamming_distance(a, b)`.
 - `archive.py` آماده است: `PhashArchive(path)` با `entries()`، `append(entry)` (نوشتن اتمیک + قفل ماژول)، `find_similar(phash_hex, max_distance)`؛ خطای `ArchiveError` برای فایل خراب.
 - در `.venv` نصب شد: `numpy 2.4.6`, `Pillow 13.0.0`, `opencv-python-headless 5.1.0.95`. `pyproject.toml` و `requirements.txt` به‌روزند.
 - `layers/layer0_quality.py` آماده است: `analyze(rgb, archive, settings, *, doc_id, filename, source="ui") -> Layer0Report` — تاری با واریانس لاپلاسین، pHash، `find_similar` قبل از `append`، یافته‌های `L0_BLURRY` (MEDIUM) و `L0_DUPLICATE_CANDIDATE` (HIGH)، `status=WARNING` در صورت وجود یافته.
 - `layers/layer1_metadata.py` آماده است: `analyze(raw: bytes, *, filename: str | None = None) -> Layer1Report` — EXIF (IFD0 + Exif IFD)، XMP (پارس XML با نگاشت namespace)، اسکن باینری نشانه‌های ویرایش/پیام‌رسان، الگوهای نام فایل WhatsApp/Telegram، تشخیص `MetadataState`، ناهنجاری‌های زمانی (`MAX_TIMESTAMP_DELTA=24h`, `MIN_YEAR=2000` ثابت ماژول)، یافته‌های `L1_EDITOR_MARKERS` (HIGH)، `L1_METADATA_STRIPPED_MESSENGER` (LOW)، `L1_METADATA_MISSING` (MEDIUM)، `L1_TIMESTAMP_ANOMALY` (MEDIUM). خطای تصویر نامعتبر → `UnreadableImageError`.
-- هنوز کدی برای الگوریتم‌های لایه ۲ (`pixel/`، `layers/layer2_pixel.py`) و لایه‌های ۳ و ۴، امتیازدهی و pipeline وجود ندارد. مدل‌های لایه ۲ در `schemas.py` آماده‌اند (G1).
+- `pixel/base.py` آماده است: `BasePixelForensicsDetector(ABC)` با `name: str` و `analyze(rgb) -> PixelForensicsResult`. هنوز detector مشخصی (ELA/SRM) و کد لایه ۲ (`layers/layer2_pixel.py`) وجود ندارد؛ مدل‌های لایه ۲ در `schemas.py` آماده‌اند (G1).
+- هنوز کدی برای لایه‌های ۳ و ۴، امتیازدهی و pipeline وجود ندارد.
 - تصمیم‌های ضمنی قدم ۱ در ADR-017 ثبت شده‌اند.
 
 ## ۲. فایل‌های ساخته‌شده
@@ -51,10 +53,13 @@ insurance-fraud-mvp/
 │   ├── schemas.py        # قرارداد داده لایه ۰ تا ۲ (Pydantic v2)
 │   ├── imaging.py        # بارگذاری امن JPEG/PNG + pHash + فاصله همینگ
 │   ├── archive.py        # آرشیو JSON اتمیک pHash (PhashArchive)
-│   └── layers/
+│   ├── layers/
+│   │   ├── __init__.py
+│   │   ├── layer0_quality.py   # تاری + pHash + تکراری
+│   │   └── layer1_metadata.py  # EXIF/XMP، نشانه‌های باینری، پیام‌رسان، زمان
+│   └── pixel/
 │       ├── __init__.py
-│       ├── layer0_quality.py   # تاری + pHash + تکراری
-│       └── layer1_metadata.py  # EXIF/XMP، نشانه‌های باینری، پیام‌رسان، زمان
+│       └── base.py             # BasePixelForensicsDetector (ABC)
 └── tests/
     ├── test_smoke.py     # نسخه پکیج
     ├── test_config.py    # defaults / env override / مقدار نامعتبر
@@ -62,7 +67,8 @@ insurance-fraud-mvp/
     ├── test_imaging.py   # بارگذاری، orientation، pHash، همینگ
     ├── test_archive.py   # آرشیو اتمیک، خرابی، هم‌زمانی
     ├── test_layer0_quality.py  # تاری، تکراری، آستانه، ثبت در آرشیو
-    └── test_layer1_metadata.py # EXIF/XMP، نشانه‌ها، پیام‌رسان، زمان
+    ├── test_layer1_metadata.py # EXIF/XMP، نشانه‌ها، پیام‌رسان، زمان
+    └── test_pixel.py           # قرارداد detector؛ ELA/SRM/fusion در G3–G5
 ```
 
 ## ۳. اجرا و تست
@@ -107,8 +113,8 @@ python -m venv .venv
 | # | ویژگی | وضعیت |
 |---|---|---|
 | G1 | اسکیمای لایه ۲ در `schemas.py` (`Hotspot`, `PixelForensicsResult`, `Layer2Report`) | ✅ Done |
-| G2 | `pixel/base.py`: `BasePixelForensicsDetector` (ABC) | ⬜ **بعدی** |
-| G3 | `pixel/ela.py`: detector ELA | ⬜ |
+| G2 | `pixel/base.py`: `BasePixelForensicsDetector` (ABC) | ✅ Done |
+| G3 | `pixel/ela.py`: detector ELA | ⬜ **بعدی** |
 | G4 | `pixel/srm.py`: detector SRM | ⬜ |
 | G5 | `pixel/fusion.py`: ادغام + استخراج hotspot (NMS) | ⬜ |
 | G6 | `layers/layer2_pixel.py` + `config.py` (`artifacts_dir`) | ⬜ |
@@ -124,21 +130,7 @@ python -m venv .venv
 - ساختار پوشه: `src/fraudguard/pixel/__init__.py` (docstring کوتاه) + `base.py`, `ela.py`, `srm.py`, `fusion.py`.
 - تست‌های پیکسلی در یک فایل `tests/test_pixel.py` (G2 تا G5) و تست لایه ۲ در `tests/test_layer2_pixel.py` (G6).
 
-### دستورالعمل دقیق G2 — `pixel/base.py` (شروع از اینجا)
-
-**هدف:** فقط `src/fraudguard/pixel/__init__.py`، `src/fraudguard/pixel/base.py` و `tests/test_pixel.py`.
-
-1. `pixel/base.py`:
-   ```python
-   class BasePixelForensicsDetector(ABC):
-       name: str
-       @abstractmethod
-       def analyze(self, rgb: np.ndarray) -> PixelForensicsResult: ...
-   ```
-2. تست‌ها (`tests/test_pixel.py`): نمونه‌سازی مستقیم ABC → `TypeError`؛ subclass بدون `analyze` → `TypeError`؛ subclass کامل که heatmap معتبر برمی‌گرداند `isinstance(..., BasePixelForensicsDetector)` و خروجی `PixelForensicsResult` می‌دهد.
-3. اسناد + کامیت `feat: add pixel forensics detector contract`.
-
-### G3 — `pixel/ela.py`
+### دستورالعمل دقیق G3 — `pixel/ela.py` (شروع از اینجا)
 
 **هدف:** فقط `src/fraudguard/pixel/ela.py` + تست‌ها در `tests/test_pixel.py`.
 

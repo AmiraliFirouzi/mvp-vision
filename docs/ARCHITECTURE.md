@@ -110,7 +110,8 @@ insurance-fraud-mvp/
 │   │   ├── layer3_vlm.py           # [قدم ۳]
 │   │   └── layer4_audit.py         # [قدم ۴]
 │   ├── pixel/
-│   │   ├── base.py                 # [قدم ۲] BasePixelForensicsDetector (ABC)
+│   │   ├── __init__.py             # ✅
+│   │   ├── base.py                 # ✅ BasePixelForensicsDetector (ABC)
 │   │   ├── ela.py                  # [قدم ۲]
 │   │   ├── srm.py                  # [قدم ۲]
 │   │   └── fusion.py               # [قدم ۲] ادغام نقشه‌ها + استخراج hotspot
@@ -128,6 +129,7 @@ insurance-fraud-mvp/
     ├── test_archive.py             # ✅
     ├── test_layer0_quality.py      # ✅
     ├── test_layer1_metadata.py     # ✅
+    ├── test_pixel.py               # ✅ G2 (قرارداد detector)؛ ELA/SRM/fusion در ادامه
     ├── test_layer2_pixel.py        # [قدم ۲]
     ├── test_layer3_vlm.py          # [قدم ۳]
     ├── test_layer4_audit.py        # [قدم ۴]
