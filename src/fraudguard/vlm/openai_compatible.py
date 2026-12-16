@@ -1,0 +1,74 @@
+"""OpenAI-compatible VLM client for OpenAI, Gemini-compatible endpoints, OpenRouter and vLLM."""
+
+from __future__ import annotations
+
+import base64
+from typing import Any
+
+from openai import OpenAI
+
+from fraudguard.vlm.base import VLMClient, VLMError
+
+
+class OpenAICompatibleVLMClient(VLMClient):
+    """Send one image + prompts to a chat-completions endpoint expecting JSON text."""
+
+    is_mock = False
+
+    def __init__(
+        self,
+        *,
+        base_url: str,
+        api_key: str,
+        model: str,
+        timeout: float = 30.0,
+        max_retries: int = 1,
+        client: Any | None = None,
+    ) -> None:
+        if not base_url.strip() or not api_key.strip() or not model.strip():
+            raise ValueError("base_url, api_key and model must be non-empty")
+        self.model = model
+        if client is None:
+            client = OpenAI(
+                base_url=base_url,
+                api_key=api_key,
+                timeout=timeout,
+                max_retries=max_retries,
+            )
+        self._client = client
+
+    def complete(
+        self,
+        *,
+        image_bytes: bytes,
+        mime_type: str,
+        system_prompt: str,
+        user_prompt: str,
+    ) -> str:
+        encoded = base64.b64encode(image_bytes).decode("ascii")
+        messages = [
+            {"role": "system", "content": system_prompt},
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": user_prompt},
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": f"data:{mime_type};base64,{encoded}"},
+                    },
+                ],
+            },
+        ]
+        try:
+            response = self._client.chat.completions.create(
+                model=self.model,
+                messages=messages,
+                response_format={"type": "json_object"},
+                temperature=0,
+            )
+            content = response.choices[0].message.content
+        except Exception as exc:
+            raise VLMError(f"VLM request failed: {exc}") from exc
+        if content is None:
+            raise VLMError("VLM returned empty content")
+        return content

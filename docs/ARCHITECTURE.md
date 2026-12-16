@@ -118,7 +118,7 @@ insurance-fraud-mvp/
 │   └── vlm/
 │       ├── __init__.py             # ✅
 │       ├── base.py                 # ✅ VLMClient (ABC) + VLMError
-│       ├── openai_compatible.py    # [قدم ۳ / H4] کلاینت OpenAI-compatible
+│       ├── openai_compatible.py    # ✅ OpenAICompatibleVLMClient (SDK openai، JSON mode، دما صفر)
 │       └── mock.py                 # ✅ MockVLMClient قطعی (sidecar یا seed هش)
 ├── scripts/
 │   └── make_demo_samples.py        # [قدم ۵] تولید ۳ نمونه دمو
@@ -132,7 +132,7 @@ insurance-fraud-mvp/
     ├── test_layer1_metadata.py     # ✅
     ├── test_pixel.py               # ✅ قرارداد detector + ELA + SRM + fusion
     ├── test_layer2_pixel.py        # ✅ آرتیفکت‌ها، hotspot/یافته، overlay، run_id
-    ├── test_vlm.py                 # ✅ قرارداد VLMClient + VLMError + MockVLMClient؛ H4 در ادامه
+    ├── test_vlm.py                 # ✅ قرارداد VLM + MockVLMClient + OpenAICompatibleVLMClient (+ تست integration)
     ├── test_layer3_vlm.py          # [قدم ۳ / H5]
     ├── test_layer4_audit.py        # [قدم ۴]
     └── test_pipeline_e2e.py        # [قدم ۴]
@@ -227,7 +227,7 @@ class BasePixelForensicsDetector(ABC):
 | ورودی | بایت تصویر + خلاصه شواهد لایه‌های ۰ و ۲ (برای زمینه) |
 | خروجی | `Layer3Report` |
 
-- **کلاینت:** قرارداد `VLMClient(ABC)` با `complete()` و `VLMError` ✅؛ پیاده‌سازی `OpenAICompatibleVLMClient` با `base_url`, `api_key`, `model`, `timeout`, `max_retries` برای OpenAI، Gemini (endpoint سازگار)، OpenRouter و vLLM/Ollama محلی. حالت پیش‌فرض `vlm_mock_mode=True` (کلیدهای `FRAUDGUARD_VLM_*` در `config.py`).
+- **کلاینت:** قرارداد `VLMClient(ABC)` با `complete()` و `VLMError` ✅؛ `OpenAICompatibleVLMClient` ✅ با `base_url`, `api_key`, `model`, `timeout`, `max_retries` (SDK `openai`، `response_format={"type":"json_object"}`، `temperature=0`) برای OpenAI، Gemini (endpoint سازگار OpenAI: `https://generativelanguage.googleapis.com/v1beta/openai/`)، OpenRouter و vLLM/Ollama محلی؛ خطای SDK/محتوای خالی → `VLMError`. حالت پیش‌فرض `vlm_mock_mode=True` (کلیدهای `FRAUDGUARD_VLM_*` در `config.py` یا فایل محلی `.env` که gitignore است).
 - **خروجی ساختاریافته:** درخواست با `response_format={"type": "json_object"}` و طرح JSON در prompt؛ اعتبارسنجی با Pydantic؛ در صورت خرابی، حذف code fence و یک تلاش ترمیم با پیام خطا؛ در نهایت شکست نرم.
 - **قواعد prompt:** VLM صریحاً از محاسبه جمع منع می‌شود و فقط `declared_total` چاپ‌شده روی سند را می‌خواند. هر عدد محاسبه‌شده در گزارش نهایی از لایه ۴ می‌آید.
 - **روایت فارسی:** VLM فقط دربارهٔ مشاهدات بصری/سندی می‌نویسد (مهر نامرتب، بازنویسی تاریخ، تناقض نام فروشنده). گزارش عددی نهایی با قالب قطعی در `ReportComposer` ساخته می‌شود.
@@ -334,6 +334,6 @@ risk = clamp( Σ wᵢ · sᵢ + penalties , 0 , 100 )      Σ wᵢ = 1 , sᵢ �
 ## ۱۱. محیط و وابستگی‌ها
 
 - Python `>= 3.11`، ساختار `src layout`، پکیج `fraudguard`.
-- نصب‌شده تا پایان قدم ۲: `opencv-python-headless 5.1.0.95`, `numpy 2.4.6`, `Pillow 13.0.0`, `pydantic 2.14.4`, `pydantic-settings 2.16.4` + ابزار توسعه `pytest`, `pytest-cov`, `ruff`.
-- در قدم‌های بعد: `jdatetime` (قدم ۴)، `openai` (قدم ۳)، `streamlit` (قدم ۵).
+- نصب‌شده تا H4 قدم ۳: `opencv-python-headless 5.1.0.95`, `numpy 2.4.6`, `Pillow 13.0.0`, `pydantic 2.14.4`, `pydantic-settings 2.16.4`, `openai 3.72.0` + ابزار توسعه `pytest`, `pytest-cov`, `ruff`.
+- در قدم‌های بعد: `jdatetime` (قدم ۴)، `streamlit` (قدم ۵).
 - شبکه pypi روی این سیستم ناپایدار است؛ دستور نصب کارساز در `HANDOFF.md` §۳ ثبت شده است.
