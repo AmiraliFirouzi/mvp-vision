@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | آخرین به‌روزرسانی | 2026-12-17 |
-| قدم فعال | قدم ۳ — ویژگی H1 کامل، H2 بعدی |
-| وضعیت کلی | ۱۴۴ تست سبز؛ قدم ۲ بسته شد؛ اسکیمای لایه ۳ آماده است |
+| قدم فعال | قدم ۳ — ویژگی H2 کامل، H3 بعدی |
+| وضعیت کلی | ۱۴۸ تست سبز؛ اسکیمای لایه ۳، قرارداد `VLMClient` و تنظیمات `vlm_*` آماده‌اند |
 
 راهنما: ✅ Done · 🟡 In Progress · ⬜ Todo · ⛔ Blocked
 
@@ -75,8 +75,8 @@
 | # | ویژگی | فایل‌ها | تست | وضعیت |
 |---|---|---|---|---|
 | H1 | اسکیمای لایه ۳ (`InvoiceItem`, `InvoiceExtraction`, `Layer3Report`) | `schemas.py` | `test_schemas.py` — ۱۴ تست (مجموع ۱۴۴ passed) | ✅ |
-| H2 | قرارداد `VLMClient` (ABC) + `VLMError` + تنظیمات `vlm_*` | `vlm/__init__.py`, `vlm/base.py`, `config.py` | `test_vlm.py`, `test_config.py` | ⬜ **بعدی** |
-| H3 | کلاینت `MockVLMClient` قطعی با sidecar | `vlm/mock.py` | `test_vlm.py` | ⬜ |
+| H2 | قرارداد `VLMClient` (ABC) + `VLMError` + تنظیمات `vlm_*` | `vlm/__init__.py`, `vlm/base.py`, `config.py` | `test_vlm.py` — ۴ تست، `test_config.py` به‌روز (مجموع ۱۴۸ passed) | ✅ |
+| H3 | کلاینت `MockVLMClient` قطعی با sidecar | `vlm/mock.py` | `test_vlm.py` | ⬜ **بعدی** |
 | H4 | کلاینت `OpenAICompatibleVLMClient` + وابستگی `openai` | `vlm/openai_compatible.py`, `pyproject.toml`, `requirements.txt` | `test_vlm.py` (بدون شبکه) | ⬜ |
 | H5 | لایه ۳: prompt، ترمیم JSON، شکست نرم | `layers/layer3_vlm.py` | `test_layer3_vlm.py` | ⬜ |
 | H6 | `.env.example` + جمع‌بندی اسناد قدم ۳ و نقشه قدم ۴ | `.env.example`, `docs/` | — | ⬜ |
@@ -134,5 +134,7 @@
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | G7 |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest` | **144 passed** in 1.86s | H1: +۱۴ تست قرارداد لایه ۳ (پیش‌فرض‌ها، round-trip با Decimal، strictness، Decimal نامعتبر، latency منفی، extraction=None برای ERROR) |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | H1 |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest` | **148 passed** in 2.22s | H2: +۴ تست قرارداد VLM (ABC، subclass ناقص، subclass کامل، VLMError) + ۶ فیلد `vlm_*` در تست config |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | H2 |
 
 > پس از هر قدم، یک ردیف جدید با خروجی خلاصه pytest اضافه شود (تعداد passed/failed و زمان).

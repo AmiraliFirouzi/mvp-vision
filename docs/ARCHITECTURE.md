@@ -116,9 +116,10 @@ insurance-fraud-mvp/
 │   │   ├── srm.py                  # ✅ SRMDetector (کرنل‌های بالاگذر ۳×۳/۵×۵، نرمال‌سازی صدک ۹۹)
 │   │   └── fusion.py               # ✅ fuse(): ادغام ۰٫۶/۰٫۴، آستانه p97/0.25، NMS با IoU 0.3، حداکثر ۵ hotspot
 │   └── vlm/
-│       ├── base.py                 # [قدم ۳] VLMClient (ABC)
-│       ├── openai_compatible.py    # [قدم ۳] کلاینت OpenAI-compatible
-│       └── mock.py                 # [قدم ۳] MockVLMClient قطعی
+│       ├── __init__.py             # ✅
+│       ├── base.py                 # ✅ VLMClient (ABC) + VLMError
+│       ├── openai_compatible.py    # [قدم ۳ / H4] کلاینت OpenAI-compatible
+│       └── mock.py                 # [قدم ۳ / H3] MockVLMClient قطعی
 ├── scripts/
 │   └── make_demo_samples.py        # [قدم ۵] تولید ۳ نمونه دمو
 └── tests/
@@ -131,7 +132,8 @@ insurance-fraud-mvp/
     ├── test_layer1_metadata.py     # ✅
     ├── test_pixel.py               # ✅ قرارداد detector + ELA + SRM + fusion
     ├── test_layer2_pixel.py        # ✅ آرتیفکت‌ها، hotspot/یافته، overlay، run_id
-    ├── test_layer3_vlm.py          # [قدم ۳]
+    ├── test_vlm.py                 # ✅ H2 (قرارداد VLMClient + VLMError)؛ H3/H4 در ادامه
+    ├── test_layer3_vlm.py          # [قدم ۳ / H5]
     ├── test_layer4_audit.py        # [قدم ۴]
     └── test_pipeline_e2e.py        # [قدم ۴]
 ```
@@ -225,7 +227,7 @@ class BasePixelForensicsDetector(ABC):
 | ورودی | بایت تصویر + خلاصه شواهد لایه‌های ۰ و ۲ (برای زمینه) |
 | خروجی | `Layer3Report` |
 
-- **کلاینت:** یک پیاده‌سازی `OpenAICompatibleVLMClient` با `base_url`, `api_key`, `model`, `timeout`, `max_retries` برای OpenAI، Gemini (endpoint سازگار)، OpenRouter و vLLM/Ollama محلی. حالت پیش‌فرض `mock_mode=True`.
+- **کلاینت:** قرارداد `VLMClient(ABC)` با `complete()` و `VLMError` ✅؛ پیاده‌سازی `OpenAICompatibleVLMClient` با `base_url`, `api_key`, `model`, `timeout`, `max_retries` برای OpenAI، Gemini (endpoint سازگار)، OpenRouter و vLLM/Ollama محلی. حالت پیش‌فرض `vlm_mock_mode=True` (کلیدهای `FRAUDGUARD_VLM_*` در `config.py`).
 - **خروجی ساختاریافته:** درخواست با `response_format={"type": "json_object"}` و طرح JSON در prompt؛ اعتبارسنجی با Pydantic؛ در صورت خرابی، حذف code fence و یک تلاش ترمیم با پیام خطا؛ در نهایت شکست نرم.
 - **قواعد prompt:** VLM صریحاً از محاسبه جمع منع می‌شود و فقط `declared_total` چاپ‌شده روی سند را می‌خواند. هر عدد محاسبه‌شده در گزارش نهایی از لایه ۴ می‌آید.
 - **روایت فارسی:** VLM فقط دربارهٔ مشاهدات بصری/سندی می‌نویسد (مهر نامرتب، بازنویسی تاریخ، تناقض نام فروشنده). گزارش عددی نهایی با قالب قطعی در `ReportComposer` ساخته می‌شود.
