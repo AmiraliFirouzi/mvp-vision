@@ -8,8 +8,9 @@ from PIL import Image, ImageDraw
 
 from fraudguard.pixel.base import BasePixelForensicsDetector
 from fraudguard.pixel.ela import ELADetector
+from fraudguard.pixel.fusion import fuse
 from fraudguard.pixel.srm import SRMDetector
-from fraudguard.schemas import PixelForensicsResult
+from fraudguard.schemas import Hotspot, PixelForensicsResult
 
 PATCH_X, PATCH_Y, PATCH_W, PATCH_H = 70, 40, 48, 32
 
@@ -208,3 +209,112 @@ def test_srm_flat_image_scores_zero() -> None:
 def test_srm_rejects_invalid_rgb(rgb: np.ndarray) -> None:
     with pytest.raises(ValueError):
         SRMDetector().analyze(rgb)
+
+
+def _blank_map(height: int = 96, width: int = 128) -> np.ndarray:
+    return np.zeros((height, width), dtype=np.float32)
+
+
+def _result(method: str, heatmap: np.ndarray) -> PixelForensicsResult:
+    return PixelForensicsResult(method=method, score=0.0, heatmap=heatmap)
+
+
+def test_fuse_two_peaks_returns_sorted_hotspots() -> None:
+    ela = _blank_map()
+    srm = _blank_map()
+    ela[10:20, 12:24] = 0.9
+    srm[60:72, 90:104] = 0.9
+
+    heat, hotspots, pixel_risk = fuse(_result("ela", ela), _result("srm", srm))
+
+    assert heat.shape == (96, 128)
+    assert heat.dtype == np.float32
+    assert float(heat.min()) >= 0.0
+    assert float(heat.max()) <= 1.0
+    assert [(h.bbox, h.method) for h in hotspots] == [
+        ((12, 10, 12, 10), "ela"),
+        ((90, 60, 14, 12), "srm"),
+    ]
+    assert all(isinstance(h, Hotspot) for h in hotspots)
+    assert hotspots[0].score == pytest.approx(54.0, abs=1e-3)
+    assert hotspots[1].score == pytest.approx(36.0, abs=1e-3)
+    expected_risk = 100.0 * min(1.0, 0.5 * (hotspots[0].score / 100.0) + 0.5 * float(heat.mean()))
+    assert pixel_risk == pytest.approx(expected_risk, rel=1e-6)
+
+
+def test_fuse_marks_fusion_when_detectors_agree() -> None:
+    ela = _blank_map()
+    srm = _blank_map()
+    ela[20:32, 30:44] = 0.9
+    srm[20:32, 30:44] = 0.9
+
+    heat, hotspots, _ = fuse(_result("ela", ela), _result("srm", srm))
+
+    assert heat[20:32, 30:44].min() == pytest.approx(0.9, abs=1e-5)
+    assert len(hotspots) == 1
+    hotspot = hotspots[0]
+    assert hotspot.bbox == (30, 20, 14, 12)
+    assert hotspot.method == "fusion"
+    assert hotspot.score == pytest.approx(90.0, abs=1e-3)
+
+
+def test_fuse_caps_hotspots_at_five() -> None:
+    ela = _blank_map()
+    srm = _blank_map()
+    for index, value in enumerate([0.5, 0.6, 0.7, 0.8, 0.9, 1.0]):
+        x = 16 + index * 16
+        ela[20:28, x : x + 8] = value
+
+    _, hotspots, _ = fuse(_result("ela", ela), _result("srm", srm))
+
+    assert len(hotspots) == 5
+    assert [h.score for h in hotspots] == pytest.approx([60, 54, 48, 42, 36], abs=1e-2)
+    assert [h.bbox for h in hotspots] == [
+        (16 + index * 16, 20, 8, 8) for index in [5, 4, 3, 2, 1]
+    ]
+
+
+def test_fuse_nms_suppresses_overlapping_lower_score() -> None:
+    ela = _blank_map(120, 160)
+    srm = _blank_map(120, 160)
+    # Thin frame (heat 0.3) around a denser inner block (heat 0.54): two
+    # disjoint components whose bounding boxes overlap with IoU = 240/660 > 0.3.
+    ela[20:42, 20:50] = 0.5
+    ela[22:40, 22:48] = 0.0
+    ela[25:37, 25:45] = 0.9
+
+    _, hotspots, _ = fuse(_result("ela", ela), _result("srm", srm))
+
+    assert [h.bbox for h in hotspots] == [(25, 25, 20, 12)]
+    assert hotspots[0].method == "ela"
+    assert hotspots[0].score == pytest.approx(54.0, abs=1e-3)
+
+
+def test_fuse_ignores_tiny_components() -> None:
+    ela = _blank_map(128, 128)
+    srm = _blank_map(128, 128)
+    ela[40:44, 40:44] = 0.9
+
+    heat, hotspots, pixel_risk = fuse(_result("ela", ela), _result("srm", srm))
+
+    assert float(heat.max()) > 0.5
+    assert hotspots == []
+    assert pixel_risk == 0.0
+
+
+def test_fuse_zero_heatmaps_return_no_hotspots() -> None:
+    heat, hotspots, pixel_risk = fuse(
+        _result("ela", _blank_map()), _result("srm", _blank_map())
+    )
+
+    assert float(heat.max()) == 0.0
+    assert hotspots == []
+    assert pixel_risk == 0.0
+
+
+def test_fuse_rejects_shape_mismatch() -> None:
+    ela = _result("ela", _blank_map(8, 8))
+    srm = _result("srm", _blank_map(8, 10))
+
+    with pytest.raises(ValueError):
+        fuse(ela, srm)

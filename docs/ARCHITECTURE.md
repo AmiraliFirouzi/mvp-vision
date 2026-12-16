@@ -114,7 +114,7 @@ insurance-fraud-mvp/
 │   │   ├── base.py                 # ✅ ABC + helperهای مشترک (validate_rgb, block_mean, tail_score)
 │   │   ├── ela.py                  # ✅ ELADetector (کیفیت ۹۰، تقویت ۲۰×، بلوک ۱۶×۱۶)
 │   │   ├── srm.py                  # ✅ SRMDetector (کرنل‌های بالاگذر ۳×۳/۵×۵، نرمال‌سازی صدک ۹۹)
-│   │   └── fusion.py               # [قدم ۲] ادغام نقشه‌ها + استخراج hotspot
+│   │   └── fusion.py               # ✅ fuse(): ادغام ۰٫۶/۰٫۴، آستانه p97/0.25، NMS با IoU 0.3، حداکثر ۵ hotspot
 │   └── vlm/
 │       ├── base.py                 # [قدم ۳] VLMClient (ABC)
 │       ├── openai_compatible.py    # [قدم ۳] کلاینت OpenAI-compatible
@@ -129,7 +129,7 @@ insurance-fraud-mvp/
     ├── test_archive.py             # ✅
     ├── test_layer0_quality.py      # ✅
     ├── test_layer1_metadata.py     # ✅
-    ├── test_pixel.py               # ✅ G2 (قرارداد detector)؛ ELA/SRM/fusion در ادامه
+    ├── test_pixel.py               # ✅ قرارداد detector + ELA + SRM + fusion
     ├── test_layer2_pixel.py        # [قدم ۲]
     ├── test_layer3_vlm.py          # [قدم ۳]
     ├── test_layer4_audit.py        # [قدم ۴]
@@ -211,7 +211,7 @@ class BasePixelForensicsDetector(ABC):
 
 - **ELA:** ✅ ذخیره مجدد JPEG با کیفیت ۹۰ در حافظه، اختلاف مطلق میانگین کانال‌ها ×۲۰ (clip به ۲۵۵ و ÷۲۵۵)، میانگین بلوک‌های ۱۶×۱۶ (padding edge) و `cv2.resize` به ابعاد ورودی. امتیاز: `tail_score` = `100 × clip((p99.5 − p50) / 0.5, 0, 1)` روی نقشه بلوکی.
 - **SRM:** ✅ پنج کرنل بالاگذر ۳×۳ و ۵×۵ مرتبه اول (لاپلاسین، SRM 3×3، جهت‌دار افقی/عمودی، ۵×۵) با `cv2.filter2D` روی خاکستری float32، میانگین قدرمطلق پاسخ‌ها → نقشه باقی‌مانده، نرمال‌سازی با صدک ۹۹ به `[0,1]`، امتیاز با همان `tail_score` روی بلوک‌های ۱۶×۱۶.
-- **ادغام:** `heat = 0.6·norm(ELA) + 0.4·norm(SRM)`؛ استخراج مؤلفه‌های متصل، NMS با IoU 0.3، حداکثر ۵ hotspot. هر hotspot: `bbox`, `score`, `method`.
+- **ادغام:** ✅ `fuse(ela, srm)` — `heat = clip(0.6·ELA + 0.4·SRM, 0, 1)`؛ ماسک `heat >= max(p97, 0.25)`؛ `cv2.connectedComponentsWithStats`؛ حذف مؤلفه‌های کوچک‌تر از `max(64, 0.0005·H·W)`؛ هر hotspot: `bbox=(x,y,w,h)`، `score = 100·min(1, mean(heat[bbox]))`، `method` = `"fusion"` اگر میانگین ELA و SRM در bbox هر دو ≥ ۰٫۵ وگرنه بیشترین (`"ela"`/`"srm"`)؛ NMS با `IoU > 0.3` و حداکثر ۵ hotspot؛ `pixel_risk = 100·clip(0.5·(top score/100) + 0.5·mean(heat), 0, 1)` یا ۰ بدون hotspot.
 - **آرتیفکت‌ها:** `artifacts/{run_id}/heatmap.png` و `overlay.png` (کادر قرمز + برچسب امتیاز). گزارش فقط مسیر نسبی را نگه می‌دارد تا JSON سبک بماند.
 - **تعویض با CNN:** کلاس آینده `CNNBackedDetector` همان `analyze` و همان `PixelForensicsResult` را برمی‌گرداند؛ انتخاب با `PIXEL_DETECTOR` در `config.py`.
 

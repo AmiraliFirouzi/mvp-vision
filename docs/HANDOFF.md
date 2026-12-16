@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | آخرین به‌روزرسانی | 2026-12-17 |
-| وضعیت | قدم ۲ در جریان — ویژگی G4 کامل، ۱۱۲ تست سبز |
-| قدم بعدی | ویژگی **G5**: `pixel/fusion.py` (ادغام نقشه‌ها + استخراج hotspot) |
+| وضعیت | قدم ۲ در جریان — ویژگی G5 کامل، ۱۱۹ تست سبز |
+| قدم بعدی | ویژگی **G6**: `layers/layer2_pixel.py` + `artifacts_dir` در `config.py` |
 
 این سند طوری نوشته شده که یک سشن جدید بدون خواندن تاریخچه گفتگو بتواند ادامه دهد. قبل از هر کاری، `ARCHITECTURE.md` و `PROGRESS.md` را بخوانید.
 
@@ -23,10 +23,11 @@
   10. کامیت دهم — `feat: add pixel forensics detector contract` (G2)
   11. کامیت یازدهم — `feat: add ELA pixel forensics detector` (G3)
   12. کامیت دوازدهم — `feat: add SRM pixel forensics detector` (G4)
+  13. کامیت سیزدهم — `feat: add pixel forensics fusion and hotspot extraction` (G5)
 - هویت کامیت موقت است: `OpenCode <opencode@localhost>` (فقط local همین ریپو). برای تغییر: `git config user.name "..."` و `git config user.email "..."` سپس `git commit --amend --reset-author`.
 - پکیج `fraudguard` با `src/` layout ساخته و به‌صورت editable در `.venv` نصب شده است.
 - `FRAUDGUARD_*` env vars تنظیمات را override می‌کنند (`blur_threshold`, `phash_duplicate_distance`, `archive_path`, `max_image_pixels`).
-- تست‌ها: **۱۱۲ passed** (`test_smoke.py`, `test_config.py`, `test_schemas.py`, `test_imaging.py`, `test_archive.py`, `test_layer0_quality.py`, `test_layer1_metadata.py`, `test_pixel.py`). `ruff check .` پاک.
+- تست‌ها: **۱۱۹ passed** (`test_smoke.py`, `test_config.py`, `test_schemas.py`, `test_imaging.py`, `test_archive.py`, `test_layer0_quality.py`, `test_layer1_metadata.py`, `test_pixel.py`). `ruff check .` پاک.
 - قرارداد داده لایه ۰ تا ۲ در `schemas.py` آماده است (`extra="forbid"`، Enumها، validatorهای `AnalysisRequest`، `Hotspot`، `PixelForensicsResult` با `heatmap` خارج از JSON، `Layer2Report`).
 - `imaging.py` آماده است: `load_image(source, settings) -> tuple[ImageInfo, np.ndarray]` (فقط JPEG/PNG، سقف پیکسل، اعمال EXIF orientation، خطای `UnreadableImageError`)، `compute_phash(rgb) -> str` با `cv2.dct`، `validate_phash(phash_hex)`، `hamming_distance(a, b)`.
 - `archive.py` آماده است: `PhashArchive(path)` با `entries()`، `append(entry)` (نوشتن اتمیک + قفل ماژول)، `find_similar(phash_hex, max_distance)`؛ خطای `ArchiveError` برای فایل خراب.
@@ -36,7 +37,8 @@
 - `pixel/base.py` آماده است: `BasePixelForensicsDetector(ABC)` با `name: str` و `analyze(rgb) -> PixelForensicsResult`؛ به‌علاوه helperهای مشترک `validate_rgb(rgb)`، `block_mean(values, block=BLOCK_SIZE)`، `tail_score(coarse)` و ثابت‌های `BLOCK_SIZE = 16`، `TAIL_SATURATION = 0.5`.
 - `pixel/ela.py` آماده است: `ELADetector` با `name = "ela"` — ذخیره مجدد JPEG کیفیت ۹۰ در حافظه، اختلاف مطلق میانگین کانال‌ها ×۲۰ clip به ۲۵۵ و ÷۲۵۵، میانگین بلوک ۱۶×۱۶ و `cv2.resize` به `(W, H)`، امتیاز `tail_score` روی نقشه درشت.
 - `pixel/srm.py` آماده است: `SRMDetector` با `name = "srm"` — خاکستری float32، پنج کرنل بالاگذر ۳×۳ و ۵×۵ با `cv2.filter2D`، میانگین قدرمطلق پاسخ‌ها، نرمال‌سازی با صدک ۹۹ به `[0, 1]` (p99 صفر → نقشه صفر)، امتیاز `tail_score` روی میانگین بلوک ۱۶×۱۶.
-- هنوز fusion و کد لایه ۲ (`layers/layer2_pixel.py`) وجود ندارد؛ مدل‌های لایه ۲ در `schemas.py` آماده‌اند (G1).
+- `pixel/fusion.py` آماده است: `fuse(ela, srm) -> tuple[np.ndarray, list[Hotspot], float]` — `heat = clip(0.6·ELA + 0.4·SRM, 0, 1)`، ماسک `heat >= max(p97, 0.25)`، `cv2.connectedComponentsWithStats`، حذف مؤلفه‌های کوچک‌تر از `max(64, 0.0005·H·W)`، `score = 100·min(1, mean(heat[bbox]))`، `method` برابر `"fusion"` اگر میانگین ELA و SRM در bbox هر دو ≥ ۰٫۵ وگرنه `"ela"`/`"srm"` (بیشتر)، NMS با `IoU > 0.3` و حداکثر ۵ hotspot، `pixel_risk = 100·clip(0.5·(top score/100) + 0.5·mean(heat), 0, 1)` (بدون hotspot = ۰؛ عدم تطابق shape → `ValueError`).
+- هنوز کد لایه ۲ (`layers/layer2_pixel.py`) وجود ندارد؛ مدل‌های لایه ۲ در `schemas.py` آماده‌اند (G1).
 - هنوز کدی برای لایه‌های ۳ و ۴، امتیازدهی و pipeline وجود ندارد.
 - تصمیم‌های ضمنی قدم ۱ در ADR-017 ثبت شده‌اند.
 
@@ -66,7 +68,8 @@ insurance-fraud-mvp/
 │       ├── __init__.py
 │       ├── base.py             # ABC + validate_rgb / block_mean / tail_score
 │       ├── ela.py              # ELADetector
-│       └── srm.py              # SRMDetector
+│       ├── srm.py              # SRMDetector
+│       └── fusion.py           # fuse(): ادغام + hotspot + NMS + pixel_risk
 └── tests/
     ├── test_smoke.py     # نسخه پکیج
     ├── test_config.py    # defaults / env override / مقدار نامعتبر
@@ -75,7 +78,7 @@ insurance-fraud-mvp/
     ├── test_archive.py   # آرشیو اتمیک، خرابی، هم‌زمانی
     ├── test_layer0_quality.py  # تاری، تکراری، آستانه، ثبت در آرشیو
     ├── test_layer1_metadata.py # EXIF/XMP، نشانه‌ها، پیام‌رسان، زمان
-    └── test_pixel.py           # قرارداد detector + ELA + SRM؛ fusion در G5
+    └── test_pixel.py           # قرارداد detector + ELA + SRM + fusion
 ```
 
 ## ۳. اجرا و تست
@@ -123,8 +126,8 @@ python -m venv .venv
 | G2 | `pixel/base.py`: `BasePixelForensicsDetector` (ABC) | ✅ Done |
 | G3 | `pixel/ela.py`: detector ELA | ✅ Done |
 | G4 | `pixel/srm.py`: detector SRM | ✅ Done |
-| G5 | `pixel/fusion.py`: ادغام + استخراج hotspot (NMS) | ⬜ **بعدی** |
-| G6 | `layers/layer2_pixel.py` + `config.py` (`artifacts_dir`) | ⬜ |
+| G5 | `pixel/fusion.py`: ادغام + استخراج hotspot (NMS) | ✅ Done |
+| G6 | `layers/layer2_pixel.py` + `config.py` (`artifacts_dir`) | ⬜ **بعدی** |
 | G7 | جمع‌بندی اسناد و بستن قدم ۲ | ⬜ |
 
 ### اصول مشترک قدم ۲
@@ -137,21 +140,7 @@ python -m venv .venv
 - ساختار پوشه: `src/fraudguard/pixel/__init__.py` (docstring کوتاه) + `base.py`, `ela.py`, `srm.py`, `fusion.py`.
 - تست‌های پیکسلی در یک فایل `tests/test_pixel.py` (G2 تا G5) و تست لایه ۲ در `tests/test_layer2_pixel.py` (G6).
 
-### دستورالعمل دقیق G5 — `pixel/fusion.py` (شروع از اینجا)
-
-**هدف:** فقط `src/fraudguard/pixel/fusion.py` + تست‌ها در `tests/test_pixel.py`.
-
-- `fuse(ela: PixelForensicsResult, srm: PixelForensicsResult) -> tuple[np.ndarray, list[Hotspot], float]`:
-  - اگر `ela.heatmap.shape != srm.heatmap.shape` → `ValueError`.
-  - `heat = np.clip(0.6 * ela.heatmap + 0.4 * srm.heatmap, 0.0, 1.0)` (float32).
-  - ماسک: `heat >= max(np.percentile(heat, 97), 0.25)`؛ `cv2.connectedComponentsWithStats`؛ کامپوننت‌های کوچک‌تر از `max(64, 0.0005 * H * W)` حذف.
-  - هر کامپوننت: `bbox = (x, y, w, h)`؛ `score = 100 * min(1.0, mean(heat[bbox]))`؛ `method`: `"fusion"` اگر میانگین ELA و SRM در bbox هر دو ≥ 0.5، وگرنه `"ela"` یا `"srm"` هرکدام بیشتر بود (قاعده در docstring ثبت شود).
-  - NMS: مرتب‌سازی نزولی `score`؛ حذف هر کاندیدی که `IoU > 0.3` با کاندید نگه‌داشته‌شده دارد؛ حداکثر ۵ hotspot.
-  - `pixel_risk`: میانگین وزنی `0.5 * (بیشترین score / 100) + 0.5 * mean(heat)` × ۱۰۰، clip به `[0, 100]`؛ بدون hotspot → `0.0`.
-- تست‌ها (نقشه‌های مصنوعی float32 مستقیم): دو قله در نقاط معلوم → دو hotspot با bbox شامل قله و مرتب نزولی؛ بیش از ۵ قله → حداکثر ۵؛ دو کاندید با IoU بالا → NMS یکی را نگه می‌دارد؛ قله ELA-محور امتیاز بالاتر از قله SRM-محور هم‌ارتفاع دارد (تأیید وزن ۰٫۶/۰٫۴)؛ heatmap صفر → hotspots خالی و `pixel_risk == 0.0`؛ عدم تطابق shape → `ValueError`.
-- اسناد + کامیت `feat: add pixel forensics fusion and hotspot extraction`.
-
-### G6 — `layers/layer2_pixel.py`
+### دستورالعمل دقیق G6 — `layers/layer2_pixel.py` (شروع از اینجا)
 
 **هدف:** `src/fraudguard/layers/layer2_pixel.py`، افزودن `artifacts_dir` به `config.py` (و تستش در `test_config.py`) و `tests/test_layer2_pixel.py`.
 
