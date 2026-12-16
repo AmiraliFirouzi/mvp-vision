@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | آخرین به‌روزرسانی | 2026-12-17 |
-| قدم فعال | قدم ۲ — ویژگی G2 کامل، G3 بعدی |
-| وضعیت کلی | ۹۶ تست سبز؛ قرارداد detector آماده است |
+| قدم فعال | قدم ۲ — ویژگی G3 کامل، G4 بعدی |
+| وضعیت کلی | ۱۰۴ تست سبز؛ قرارداد detector و detector ELA آماده‌اند |
 
 راهنما: ✅ Done · 🟡 In Progress · ⬜ Todo · ⛔ Blocked
 
@@ -60,8 +60,8 @@
 |---|---|---|---|---|
 | G1 | اسکیمای لایه ۲ (`Hotspot`, `Layer2Report`, `PixelForensicsResult`) | `schemas.py` | `test_schemas.py` — ۲۲ تست جدید (مجموع ۹۳ passed) | ✅ |
 | G2 | قرارداد detector: `BasePixelForensicsDetector` (ABC) | `pixel/__init__.py`, `pixel/base.py` | `test_pixel.py` — ۳ تست (مجموع ۹۶ passed) | ✅ |
-| G3 | detector ELA | `pixel/ela.py` | `test_pixel.py` | ⬜ **بعدی** |
-| G4 | detector SRM | `pixel/srm.py` | `test_pixel.py` | ⬜ |
+| G3 | detector ELA | `pixel/ela.py` | `test_pixel.py` — ۸ تست (مجموع ۱۰۴ passed) | ✅ |
+| G4 | detector SRM | `pixel/srm.py` | `test_pixel.py` | ⬜ **بعدی** |
 | G5 | ادغام نقشه‌ها + استخراج hotspot (NMS) | `pixel/fusion.py` | `test_pixel.py` | ⬜ |
 | G6 | لایه ۲: آرتیفکت‌ها + `Layer2Report` + یافته‌های `L2_*` | `layers/layer2_pixel.py`, `config.py` (`artifacts_dir`) | `test_layer2_pixel.py` | ⬜ |
 | G7 | جمع‌بندی اسناد و بستن قدم ۲ | `docs/` | — | ⬜ |
@@ -116,5 +116,7 @@
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | G1 |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest` | **96 passed** in 10.46s | G2: +۳ تست قرارداد detector (ABC، subclass ناقص، detector کامل) |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | G2 |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest` | **104 passed** in 1.77s | G3: +۸ تست ELA (heatmap، وصله دست‌کاری‌شده، قطعیت، تصویر یکنواخت، ورودی نامعتبر) |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | G3 |
 
 > پس از هر قدم، یک ردیف جدید با خروجی خلاصه pytest اضافه شود (تعداد passed/failed و زمان).

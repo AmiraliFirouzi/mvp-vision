@@ -112,7 +112,7 @@ insurance-fraud-mvp/
 │   ├── pixel/
 │   │   ├── __init__.py             # ✅
 │   │   ├── base.py                 # ✅ BasePixelForensicsDetector (ABC)
-│   │   ├── ela.py                  # [قدم ۲]
+│   │   ├── ela.py                  # ✅ ELADetector (کیفیت ۹۰، تقویت ۲۰×، بلوک ۱۶×۱۶)
 │   │   ├── srm.py                  # [قدم ۲]
 │   │   └── fusion.py               # [قدم ۲] ادغام نقشه‌ها + استخراج hotspot
 │   └── vlm/

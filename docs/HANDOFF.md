@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | آخرین به‌روزرسانی | 2026-12-17 |
-| وضعیت | قدم ۲ در جریان — ویژگی G2 کامل، ۹۶ تست سبز |
-| قدم بعدی | ویژگی **G3**: `pixel/ela.py` (detector ELA) |
+| وضعیت | قدم ۲ در جریان — ویژگی G3 کامل، ۱۰۴ تست سبز |
+| قدم بعدی | ویژگی **G4**: `pixel/srm.py` (detector SRM) |
 
 این سند طوری نوشته شده که یک سشن جدید بدون خواندن تاریخچه گفتگو بتواند ادامه دهد. قبل از هر کاری، `ARCHITECTURE.md` و `PROGRESS.md` را بخوانید.
 
@@ -21,17 +21,20 @@
   8. کامیت هشتم — `docs: close step 1 and plan step 2` (F7)
   9. کامیت نهم — `feat: add layer 2 data contracts` (G1)
   10. کامیت دهم — `feat: add pixel forensics detector contract` (G2)
+  11. کامیت یازدهم — `feat: add ELA pixel forensics detector` (G3)
 - هویت کامیت موقت است: `OpenCode <opencode@localhost>` (فقط local همین ریپو). برای تغییر: `git config user.name "..."` و `git config user.email "..."` سپس `git commit --amend --reset-author`.
 - پکیج `fraudguard` با `src/` layout ساخته و به‌صورت editable در `.venv` نصب شده است.
 - `FRAUDGUARD_*` env vars تنظیمات را override می‌کنند (`blur_threshold`, `phash_duplicate_distance`, `archive_path`, `max_image_pixels`).
-- تست‌ها: **۹۶ passed** (`test_smoke.py`, `test_config.py`, `test_schemas.py`, `test_imaging.py`, `test_archive.py`, `test_layer0_quality.py`, `test_layer1_metadata.py`, `test_pixel.py`). `ruff check .` پاک.
+- تست‌ها: **۱۰۴ passed** (`test_smoke.py`, `test_config.py`, `test_schemas.py`, `test_imaging.py`, `test_archive.py`, `test_layer0_quality.py`, `test_layer1_metadata.py`, `test_pixel.py`). `ruff check .` پاک.
 - قرارداد داده لایه ۰ تا ۲ در `schemas.py` آماده است (`extra="forbid"`، Enumها، validatorهای `AnalysisRequest`، `Hotspot`، `PixelForensicsResult` با `heatmap` خارج از JSON، `Layer2Report`).
 - `imaging.py` آماده است: `load_image(source, settings) -> tuple[ImageInfo, np.ndarray]` (فقط JPEG/PNG، سقف پیکسل، اعمال EXIF orientation، خطای `UnreadableImageError`)، `compute_phash(rgb) -> str` با `cv2.dct`، `validate_phash(phash_hex)`، `hamming_distance(a, b)`.
 - `archive.py` آماده است: `PhashArchive(path)` با `entries()`، `append(entry)` (نوشتن اتمیک + قفل ماژول)، `find_similar(phash_hex, max_distance)`؛ خطای `ArchiveError` برای فایل خراب.
 - در `.venv` نصب شد: `numpy 2.4.6`, `Pillow 13.0.0`, `opencv-python-headless 5.1.0.95`. `pyproject.toml` و `requirements.txt` به‌روزند.
 - `layers/layer0_quality.py` آماده است: `analyze(rgb, archive, settings, *, doc_id, filename, source="ui") -> Layer0Report` — تاری با واریانس لاپلاسین، pHash، `find_similar` قبل از `append`، یافته‌های `L0_BLURRY` (MEDIUM) و `L0_DUPLICATE_CANDIDATE` (HIGH)، `status=WARNING` در صورت وجود یافته.
 - `layers/layer1_metadata.py` آماده است: `analyze(raw: bytes, *, filename: str | None = None) -> Layer1Report` — EXIF (IFD0 + Exif IFD)، XMP (پارس XML با نگاشت namespace)، اسکن باینری نشانه‌های ویرایش/پیام‌رسان، الگوهای نام فایل WhatsApp/Telegram، تشخیص `MetadataState`، ناهنجاری‌های زمانی (`MAX_TIMESTAMP_DELTA=24h`, `MIN_YEAR=2000` ثابت ماژول)، یافته‌های `L1_EDITOR_MARKERS` (HIGH)، `L1_METADATA_STRIPPED_MESSENGER` (LOW)، `L1_METADATA_MISSING` (MEDIUM)، `L1_TIMESTAMP_ANOMALY` (MEDIUM). خطای تصویر نامعتبر → `UnreadableImageError`.
-- `pixel/base.py` آماده است: `BasePixelForensicsDetector(ABC)` با `name: str` و `analyze(rgb) -> PixelForensicsResult`. هنوز detector مشخصی (ELA/SRM) و کد لایه ۲ (`layers/layer2_pixel.py`) وجود ندارد؛ مدل‌های لایه ۲ در `schemas.py` آماده‌اند (G1).
+- `pixel/base.py` آماده است: `BasePixelForensicsDetector(ABC)` با `name: str` و `analyze(rgb) -> PixelForensicsResult`.
+- `pixel/ela.py` آماده است: `ELADetector` با `name = "ela"` — ذخیره مجدد JPEG کیفیت ۹۰ در حافظه، اختلاف مطلق میانگین کانال‌ها ×۲۰ clip به ۲۵۵ و ÷۲۵۵، میانگین بلوک ۱۶×۱۶ (padding edge) و `cv2.resize` به `(W, H)`، امتیاز `100 * clip((p99.5 - p50) / 0.5, 0, 1)` روی نقشه درشت. helpers داخلی: `_validate_rgb`, `_jpeg_roundtrip`, `_block_mean`.
+- هنوز SRM، fusion و کد لایه ۲ (`layers/layer2_pixel.py`) وجود ندارد؛ مدل‌های لایه ۲ در `schemas.py` آماده‌اند (G1).
 - هنوز کدی برای لایه‌های ۳ و ۴، امتیازدهی و pipeline وجود ندارد.
 - تصمیم‌های ضمنی قدم ۱ در ADR-017 ثبت شده‌اند.
 
@@ -59,7 +62,8 @@ insurance-fraud-mvp/
 │   │   └── layer1_metadata.py  # EXIF/XMP، نشانه‌های باینری، پیام‌رسان، زمان
 │   └── pixel/
 │       ├── __init__.py
-│       └── base.py             # BasePixelForensicsDetector (ABC)
+│       ├── base.py             # BasePixelForensicsDetector (ABC)
+│       └── ela.py              # ELADetector
 └── tests/
     ├── test_smoke.py     # نسخه پکیج
     ├── test_config.py    # defaults / env override / مقدار نامعتبر
@@ -68,7 +72,7 @@ insurance-fraud-mvp/
     ├── test_archive.py   # آرشیو اتمیک، خرابی، هم‌زمانی
     ├── test_layer0_quality.py  # تاری، تکراری، آستانه، ثبت در آرشیو
     ├── test_layer1_metadata.py # EXIF/XMP، نشانه‌ها، پیام‌رسان، زمان
-    └── test_pixel.py           # قرارداد detector؛ ELA/SRM/fusion در G3–G5
+    └── test_pixel.py           # قرارداد detector + ELA؛ SRM/fusion در G4–G5
 ```
 
 ## ۳. اجرا و تست
@@ -114,8 +118,8 @@ python -m venv .venv
 |---|---|---|
 | G1 | اسکیمای لایه ۲ در `schemas.py` (`Hotspot`, `PixelForensicsResult`, `Layer2Report`) | ✅ Done |
 | G2 | `pixel/base.py`: `BasePixelForensicsDetector` (ABC) | ✅ Done |
-| G3 | `pixel/ela.py`: detector ELA | ⬜ **بعدی** |
-| G4 | `pixel/srm.py`: detector SRM | ⬜ |
+| G3 | `pixel/ela.py`: detector ELA | ✅ Done |
+| G4 | `pixel/srm.py`: detector SRM | ⬜ **بعدی** |
 | G5 | `pixel/fusion.py`: ادغام + استخراج hotspot (NMS) | ⬜ |
 | G6 | `layers/layer2_pixel.py` + `config.py` (`artifacts_dir`) | ⬜ |
 | G7 | جمع‌بندی اسناد و بستن قدم ۲ | ⬜ |
@@ -130,26 +134,18 @@ python -m venv .venv
 - ساختار پوشه: `src/fraudguard/pixel/__init__.py` (docstring کوتاه) + `base.py`, `ela.py`, `srm.py`, `fusion.py`.
 - تست‌های پیکسلی در یک فایل `tests/test_pixel.py` (G2 تا G5) و تست لایه ۲ در `tests/test_layer2_pixel.py` (G6).
 
-### دستورالعمل دقیق G3 — `pixel/ela.py` (شروع از اینجا)
+### دستورالعمل دقیق G4 — `pixel/srm.py` (شروع از اینجا)
 
-**هدف:** فقط `src/fraudguard/pixel/ela.py` + تست‌ها در `tests/test_pixel.py`.
-
-- `class ELADetector(BasePixelForensicsDetector): name = "ela"`.
-- `analyze(rgb)`:
-  1. `rgb` را با Pillow در حافظه (`io.BytesIO`) به JPEG کیفیت ۹۰ ذخیره کن (`Image.fromarray(rgb).save(buf, format="JPEG", quality=90)`) و دوباره به آرایه RGB دیکد کن.
-  2. اختلاف مطلق → میانگین کانال‌ها (float32) → ضرب در ۲۰ (تقویت) → `np.clip(..., 0, 255)` → تقسیم بر ۲۵۵ → نقشه پیکسلی در `[0, 1]`.
-  3. میانگین بلوک‌های ۱۶×۱۶ (با padding تا مضرب ۱۶، بدون crop اطلاعات) → نقشه درشت؛ سپس `cv2.resize` به `(W, H)` (هم‌ابعاد ورودی) و clip به `[0, 1]`.
-  4. `score`: سنجه دُم توزیع نقشه درشت، مثلاً `100 * clip((p99.5 - p50) / (p99.5 + p50 + 1e-6), 0, 1)`؛ در docstring ثبت شود.
-- تست‌ها: سالم بودن shape `(H, W)`، `dtype == float32`، بازه `[0, 1]`؛ تصویر با وصله paste‌شده از تصویر دیگر (نیمه راست با بافت/نویز متفاوت) → میانگین heatmap در ناحیه وصله از ناحیه سالم بیشتر و `score` بالاتر از تصویر سالم؛ اجرای دوباره → خروجی یکسان (قطعی)؛ `rgb` نامعتبر → `ValueError`؛ `result.method == "ela"`.
-- اسناد + کامیت `feat: add ELA pixel forensics detector`.
-
-### G4 — `pixel/srm.py`
-
-**هدف:** فقط `src/fraudguard/pixel/srm.py` + تست‌ها در `tests/test_pixel.py`.
+**هدف:** `src/fraudguard/pixel/srm.py`، انتقال helperهای مشترک به `pixel/base.py` (اختیاری ولی توصیه‌شده) و تست‌ها در `tests/test_pixel.py`.
 
 - `class SRMDetector(BasePixelForensicsDetector): name = "srm"`.
-- `analyze(rgb)`: خاکستری float32 (`cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)`)، اعمال ۴ تا ۶ کرنل بالاگذر ۳×۳ و ۵×۵ مرتبه اول (مثلاً `[[-1,2,-1],[-2,4,-2],[-1,2,-1]]`، لپلاسین و کرنل‌های جهت‌دار) با `cv2.filter2D`؛ میانگین قدرمطلق پاسخ‌ها؛ نرمال‌سازی با صدک ۹۹ (clip) به `[0, 1]`؛ `score` با همان منطق دُم توزیع روی بلوک‌های ۱۶×۱۶.
-- تست‌ها: shape/dtype/بازه و determinism؛ تصویر دست‌کاری‌شده مصنوعی → `score` بالاتر از سالم؛ `method == "srm"`؛ ورودی نامعتبر → `ValueError`.
+- `analyze(rgb)`:
+  1. اعتبارسنجی `rgb` (uint8، `(H, W, 3)`، غیرخالی) → `ValueError`. **بازآرایی:** `_validate_rgb`، `_block_mean` و منطق امتیاز دُم را از `ela.py` به توابع عمومی `validate_rgb`, `block_mean`, `tail_score(coarse)` در `pixel/base.py` منتقل کن تا `ela.py` و `srm.py` هر دو از آن‌ها استفاده کنند (تست‌های ELA نباید تغییر کنند).
+  2. خاکستری float32 (`cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)`).
+  3. اعمال ۴ تا ۶ کرنل بالاگذر (۳×۳ و ۵×۵، مرتبه اول؛ مثلاً `[[-1,2,-1],[-2,4,-2],[-1,2,-1]]`، `[[0,1,0],[1,-4,1],[0,1,0]]`، کرنل‌های جهت‌دار افقی/عمودی و ۵×۵) با `cv2.filter2D`؛ میانگین قدرمطلق پاسخ‌ها → نقشه باقی‌مانده.
+  4. نرمال‌سازی: `np.clip(residual / max(p99, 1e-6), 0, 1)` (نقشه پیکسلی `float32` در `[0, 1]`؛ اگر `p99` صفر بود خروجی صفر).
+  5. `heatmap`: همان نقشه پیکسلی (هم‌ابعاد ورودی). `score`: `tail_score(block_mean(residual_map, 16))` با همان سنجه ELA (`100 * clip((p99.5 - p50) / 0.5, 0, 1)`).
+- تست‌ها: shape/dtype/بازه و determinism؛ تصویر با وصله دست‌کاری‌شده مصنوعی → `score` بالاتر از سالم (و میانگین heatmap در ناحیه وصله بیشتر از ناحیه سالم)؛ `method == "srm"`؛ تصویر یکنواخت → امتیاز ۰؛ ورودی نامعتبر → `ValueError`.
 - اسناد + کامیت `feat: add SRM pixel forensics detector`.
 
 ### G5 — `pixel/fusion.py`
