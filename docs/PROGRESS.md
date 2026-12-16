@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | آخرین به‌روزرسانی | 2026-12-17 |
-| قدم فعال | قدم ۲ — ویژگی G5 کامل، G6 بعدی |
-| وضعیت کلی | ۱۱۹ تست سبز؛ detectorهای ELA و SRM و ادغام hotspotها آماده‌اند |
+| قدم فعال | قدم ۲ — ویژگی G6 کامل، G7 بعدی |
+| وضعیت کلی | ۱۳۰ تست سبز؛ خط لوله لایه ۲ (ELA+SRM+fusion+آرتیفکت+یافته) آماده است |
 
 راهنما: ✅ Done · 🟡 In Progress · ⬜ Todo · ⛔ Blocked
 
@@ -63,8 +63,8 @@
 | G3 | detector ELA | `pixel/ela.py` | `test_pixel.py` — ۸ تست (مجموع ۱۰۴ passed) | ✅ |
 | G4 | detector SRM | `pixel/srm.py`, helperهای مشترک در `pixel/base.py` | `test_pixel.py` — ۸ تست (مجموع ۱۱۲ passed) | ✅ |
 | G5 | ادغام نقشه‌ها + استخراج hotspot (NMS) | `pixel/fusion.py` | `test_pixel.py` — ۷ تست (مجموع ۱۱۹ passed) | ✅ |
-| G6 | لایه ۲: آرتیفکت‌ها + `Layer2Report` + یافته‌های `L2_*` | `layers/layer2_pixel.py`, `config.py` (`artifacts_dir`) | `test_layer2_pixel.py` | ⬜ **بعدی** |
-| G7 | جمع‌بندی اسناد و بستن قدم ۲ | `docs/` | — | ⬜ |
+| G6 | لایه ۲: آرتیفکت‌ها + `Layer2Report` + یافته‌های `L2_*` | `layers/layer2_pixel.py`, `config.py` (`artifacts_dir`) | `test_layer2_pixel.py` — ۱۱ تست، `test_config.py` به‌روز (مجموع ۱۳۰ passed) | ✅ |
+| G7 | جمع‌بندی اسناد و بستن قدم ۲ | `docs/` | — | ⬜ **بعدی** |
 
 **تعریف انجام‌شده قدم:** `pytest -q` سبز، هیچ تستی شبکه نمی‌زند و آرتیفکتی بیرون از `tmp_path` نوشته نمی‌شود، `docs/` به‌روز، هیچ `TODO` باقی‌مانده در کد.
 
@@ -122,5 +122,7 @@
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | G4 |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest` | **119 passed** in 1.83s | G5: +۷ تست fusion (دو قله، توافق detectorها، سقف ۵، NMS با IoU، مؤلفه ریز، صفر، عدم تطابق shape) |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | G5 |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest` | **130 passed** in 1.98s | G6: +۱۱ تست لایه ۲ (تصویر سالم، وصله دست‌کاری‌شده، overlay قرمز، run_id نامعتبر×۶، detector تزریقی MEDIUM، detector ناقص) + `artifacts_dir` در تست config |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | G6 |
 
 > پس از هر قدم، یک ردیف جدید با خروجی خلاصه pytest اضافه شود (تعداد passed/failed و زمان).

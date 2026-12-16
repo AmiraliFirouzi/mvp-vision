@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | آخرین به‌روزرسانی | 2026-12-17 |
-| وضعیت | قدم ۲ در جریان — ویژگی G5 کامل، ۱۱۹ تست سبز |
-| قدم بعدی | ویژگی **G6**: `layers/layer2_pixel.py` + `artifacts_dir` در `config.py` |
+| وضعیت | قدم ۲ در جریان — ویژگی G6 کامل، ۱۳۰ تست سبز |
+| قدم بعدی | ویژگی **G7**: جمع‌بندی اسناد و بستن قدم ۲ (شروع از `HANDOFF.md` §۶) |
 
 این سند طوری نوشته شده که یک سشن جدید بدون خواندن تاریخچه گفتگو بتواند ادامه دهد. قبل از هر کاری، `ARCHITECTURE.md` و `PROGRESS.md` را بخوانید.
 
@@ -24,10 +24,11 @@
   11. کامیت یازدهم — `feat: add ELA pixel forensics detector` (G3)
   12. کامیت دوازدهم — `feat: add SRM pixel forensics detector` (G4)
   13. کامیت سیزدهم — `feat: add pixel forensics fusion and hotspot extraction` (G5)
+  14. کامیت چهاردهم — `feat: add layer 2 pixel forensics pipeline` (G6)
 - هویت کامیت موقت است: `OpenCode <opencode@localhost>` (فقط local همین ریپو). برای تغییر: `git config user.name "..."` و `git config user.email "..."` سپس `git commit --amend --reset-author`.
 - پکیج `fraudguard` با `src/` layout ساخته و به‌صورت editable در `.venv` نصب شده است.
-- `FRAUDGUARD_*` env vars تنظیمات را override می‌کنند (`blur_threshold`, `phash_duplicate_distance`, `archive_path`, `max_image_pixels`).
-- تست‌ها: **۱۱۹ passed** (`test_smoke.py`, `test_config.py`, `test_schemas.py`, `test_imaging.py`, `test_archive.py`, `test_layer0_quality.py`, `test_layer1_metadata.py`, `test_pixel.py`). `ruff check .` پاک.
+- `FRAUDGUARD_*` env vars تنظیمات را override می‌کنند (`blur_threshold`, `phash_duplicate_distance`, `archive_path`, `artifacts_dir`, `max_image_pixels`).
+- تست‌ها: **۱۳۰ passed** (`test_smoke.py`, `test_config.py`, `test_schemas.py`, `test_imaging.py`, `test_archive.py`, `test_layer0_quality.py`, `test_layer1_metadata.py`, `test_pixel.py`, `test_layer2_pixel.py`). `ruff check .` پاک.
 - قرارداد داده لایه ۰ تا ۲ در `schemas.py` آماده است (`extra="forbid"`، Enumها، validatorهای `AnalysisRequest`، `Hotspot`، `PixelForensicsResult` با `heatmap` خارج از JSON، `Layer2Report`).
 - `imaging.py` آماده است: `load_image(source, settings) -> tuple[ImageInfo, np.ndarray]` (فقط JPEG/PNG، سقف پیکسل، اعمال EXIF orientation، خطای `UnreadableImageError`)، `compute_phash(rgb) -> str` با `cv2.dct`، `validate_phash(phash_hex)`، `hamming_distance(a, b)`.
 - `archive.py` آماده است: `PhashArchive(path)` با `entries()`، `append(entry)` (نوشتن اتمیک + قفل ماژول)، `find_similar(phash_hex, max_distance)`؛ خطای `ArchiveError` برای فایل خراب.
@@ -38,7 +39,8 @@
 - `pixel/ela.py` آماده است: `ELADetector` با `name = "ela"` — ذخیره مجدد JPEG کیفیت ۹۰ در حافظه، اختلاف مطلق میانگین کانال‌ها ×۲۰ clip به ۲۵۵ و ÷۲۵۵، میانگین بلوک ۱۶×۱۶ و `cv2.resize` به `(W, H)`، امتیاز `tail_score` روی نقشه درشت.
 - `pixel/srm.py` آماده است: `SRMDetector` با `name = "srm"` — خاکستری float32، پنج کرنل بالاگذر ۳×۳ و ۵×۵ با `cv2.filter2D`، میانگین قدرمطلق پاسخ‌ها، نرمال‌سازی با صدک ۹۹ به `[0, 1]` (p99 صفر → نقشه صفر)، امتیاز `tail_score` روی میانگین بلوک ۱۶×۱۶.
 - `pixel/fusion.py` آماده است: `fuse(ela, srm) -> tuple[np.ndarray, list[Hotspot], float]` — `heat = clip(0.6·ELA + 0.4·SRM, 0, 1)`، ماسک `heat >= max(p97, 0.25)`، `cv2.connectedComponentsWithStats`، حذف مؤلفه‌های کوچک‌تر از `max(64, 0.0005·H·W)`، `score = 100·min(1, mean(heat[bbox]))`، `method` برابر `"fusion"` اگر میانگین ELA و SRM در bbox هر دو ≥ ۰٫۵ وگرنه `"ela"`/`"srm"` (بیشتر)، NMS با `IoU > 0.3` و حداکثر ۵ hotspot، `pixel_risk = 100·clip(0.5·(top score/100) + 0.5·mean(heat), 0, 1)` (بدون hotspot = ۰؛ عدم تطابق shape → `ValueError`).
-- هنوز کد لایه ۲ (`layers/layer2_pixel.py`) وجود ندارد؛ مدل‌های لایه ۲ در `schemas.py` آماده‌اند (G1).
+- `config.py`: `artifacts_dir: Path = Path("artifacts")` (override با `FRAUDGUARD_ARTIFACTS_DIR`).
+- `layers/layer2_pixel.py` آماده است: `analyze(rgb, settings, *, run_id, detectors=None) -> Layer2Report` — اعتبارسنجی `run_id` با `^[A-Za-z0-9_-]+$` و `rgb`، detectorهای پیش‌فرض `[ELADetector(), SRMDetector()]` (یا تزریقی که نتایج `ela` و `srm` بدهند)، `fuse`، نوشتن `artifacts_dir/{run_id}/heatmap.png` (رنگ JET) و `overlay.png` (کادر قرمز + برچسب امتیاز)، مسیرهای نسبی posix در گزارش (`artifacts/{run_id}/...` یا مشتق از نام پوشه وقتی `artifacts_dir` مطلق است)، یافته `L2_SUSPICIOUS_REGION` به ازای هر hotspot (HIGH اگر `score >= 60` وگرنه MEDIUM، `layer=2`، `evidence={"bbox": list(bbox), "score": score, "method": method}`)، `status=WARNING` در صورت وجود یافته وگرنه `OK`.
 - هنوز کدی برای لایه‌های ۳ و ۴، امتیازدهی و pipeline وجود ندارد.
 - تصمیم‌های ضمنی قدم ۱ در ADR-017 ثبت شده‌اند.
 
@@ -63,7 +65,8 @@ insurance-fraud-mvp/
 │   ├── layers/
 │   │   ├── __init__.py
 │   │   ├── layer0_quality.py   # تاری + pHash + تکراری
-│   │   └── layer1_metadata.py  # EXIF/XMP، نشانه‌های باینری، پیام‌رسان، زمان
+│   │   ├── layer1_metadata.py  # EXIF/XMP، نشانه‌های باینری، پیام‌رسان، زمان
+│   │   └── layer2_pixel.py     # ELA+SRM+fusion، آرتیفکت‌ها، یافته L2_SUSPICIOUS_REGION
 │   └── pixel/
 │       ├── __init__.py
 │       ├── base.py             # ABC + validate_rgb / block_mean / tail_score
@@ -78,7 +81,8 @@ insurance-fraud-mvp/
     ├── test_archive.py   # آرشیو اتمیک، خرابی، هم‌زمانی
     ├── test_layer0_quality.py  # تاری، تکراری، آستانه، ثبت در آرشیو
     ├── test_layer1_metadata.py # EXIF/XMP، نشانه‌ها، پیام‌رسان، زمان
-    └── test_pixel.py           # قرارداد detector + ELA + SRM + fusion
+    ├── test_pixel.py           # قرارداد detector + ELA + SRM + fusion
+    └── test_layer2_pixel.py    # آرتیفکت‌ها، hotspot/یافته، overlay، run_id
 ```
 
 ## ۳. اجرا و تست
@@ -127,8 +131,8 @@ python -m venv .venv
 | G3 | `pixel/ela.py`: detector ELA | ✅ Done |
 | G4 | `pixel/srm.py`: detector SRM | ✅ Done |
 | G5 | `pixel/fusion.py`: ادغام + استخراج hotspot (NMS) | ✅ Done |
-| G6 | `layers/layer2_pixel.py` + `config.py` (`artifacts_dir`) | ⬜ **بعدی** |
-| G7 | جمع‌بندی اسناد و بستن قدم ۲ | ⬜ |
+| G6 | `layers/layer2_pixel.py` + `config.py` (`artifacts_dir`) | ✅ Done |
+| G7 | جمع‌بندی اسناد و بستن قدم ۲ | ⬜ **بعدی** |
 
 ### اصول مشترک قدم ۲
 
@@ -140,25 +144,11 @@ python -m venv .venv
 - ساختار پوشه: `src/fraudguard/pixel/__init__.py` (docstring کوتاه) + `base.py`, `ela.py`, `srm.py`, `fusion.py`.
 - تست‌های پیکسلی در یک فایل `tests/test_pixel.py` (G2 تا G5) و تست لایه ۲ در `tests/test_layer2_pixel.py` (G6).
 
-### دستورالعمل دقیق G6 — `layers/layer2_pixel.py` (شروع از اینجا)
+### دستورالعمل دقیق G7 — جمع‌بندی قدم ۲ (شروع از اینجا)
 
-**هدف:** `src/fraudguard/layers/layer2_pixel.py`، افزودن `artifacts_dir` به `config.py` (و تستش در `test_config.py`) و `tests/test_layer2_pixel.py`.
-
-1. `config.py`: `artifacts_dir: Path = Path("artifacts")` (قابل override با `FRAUDGUARD_ARTIFACTS_DIR`).
-2. `analyze(rgb: np.ndarray, settings: Settings, *, run_id: str, detectors: Sequence[BasePixelForensicsDetector] | None = None) -> Layer2Report`:
-   - `run_id` فقط `[A-Za-z0-9_-]+` (جلوگیری از path traversal)؛ نامعتبر → `ValueError`.
-   - detectorهای پیش‌فرض `[ELADetector(), SRMDetector()]`؛ ELA و SRM اجرا و با `fuse` ادغام شوند.
-   - ذخیره `settings.artifacts_dir / run_id / "heatmap.png"` (رنگ‌آمیزی `cv2.applyColorMap` روی heatmap 8-بیتی) و `overlay.png` (تصویر اصلی + کادر قرمز دور هر hotspot + برچسب امتیاز).
-   - `heatmap_path` / `overlay_path`: مسیر نسبی به‌صورت `as_posix()`، مثلاً `artifacts/{run_id}/heatmap.png`.
-   - به ازای هر hotspot یک یافته: `code="L2_SUSPICIOUS_REGION"`، `severity=HIGH` اگر `score >= 60` وگرنه `MEDIUM`، `layer=2`، `evidence={"bbox": list(bbox), "score": score, "method": method}`.
-   - `status = WARNING` اگر hotspot/یافته باشد وگرنه `OK`.
-3. تست‌ها (`tests/test_layer2_pixel.py`، همه با `Settings(artifacts_dir=tmp_path / "artifacts")`): تصویر سالم (گرادیان/بافت یکنواخت + نویز کم) → بدون hotspot، هر دو فایل ساخته شده، `model_dump_json()` بدون خطا، مسیرها نسبی و posix؛ تصویر با وصله دست‌کاری‌شده در مختصات معلوم → حداقل یک hotspot با هم‌پوشانی bbox با وصله؛ overlay دارای پیکسل قرمز کادر در مرز bbox؛ `run_id` نامعتبر (`"../x"`, `"a/b"`) → `ValueError`؛ هیچ فایلی بیرون `artifacts_dir` نوشته نشود.
-4. اسناد + کامیت `feat: add layer 2 pixel forensics pipeline`.
-
-### G7 — جمع‌بندی قدم ۲
-
-- همگام‌سازی ۴ سند با کد واقعی: امضای `analyze`/`fuse`، کدهای یافته `L2_*`، فیلدهای `Layer2Report`، `artifacts_dir`، نگاشت `PixelForensicsResult` به `schemas.py`.
-- ثبت ADR جدید در صورت تصمیم ضمنی جدید؛ علامت ✅ قدم ۲ در `PROGRESS.md`؛ نوشتن نقشه ویژگی‌های قدم ۳ (`H1..`) در `HANDOFF.md`.
+- همگام‌سازی ۴ سند با کد واقعی: امضای `analyze`/`fuse`، کد یافته `L2_SUSPICIOUS_REGION`، فیلدهای `Layer2Report`، `artifacts_dir`، نگاشت `PixelForensicsResult` به `schemas.py`؛ نسخه `ARCHITECTURE.md` به 0.3.
+- ثبت ADR-018 برای تصمیم‌های ضمنی قدم ۲: helperها/ثابت‌های الگوریتمی در ماژول (نه `config.py`)، قاعده `method` و `pixel_risk` در `fuse`، قاعده مسیر نمایشی آرتیفکت (نسبی به CWD اگر `artifacts_dir` نسبی باشد، وگرنه زیر نام پوشه)، آستانه HIGH=60 برای یافته لایه ۲.
+- علامت ✅ قدم ۲ در `PROGRESS.md` و به‌روزرسانی جدول نمای کلی؛ نوشتن نقشه ویژگی‌های قدم ۳ (`H1..`) در `HANDOFF.md` §۶ (جایگزین نقشه G).
 - کامیت `docs: close step 2 and plan step 3`.
 
 ## ۷. قواعد ثابت سشن‌ها

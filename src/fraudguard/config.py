@@ -11,4 +11,5 @@ class Settings(BaseSettings):
     blur_threshold: float = 100.0
     phash_duplicate_distance: int = 8
     archive_path: Path = Path("data/archive.json")
+    artifacts_dir: Path = Path("artifacts")
     max_image_pixels: int = 50_000_000

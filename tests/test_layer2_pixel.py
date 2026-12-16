@@ -1,0 +1,174 @@
+"""Tests for the layer 2 pixel forensics pipeline (artifacts, findings, run_id)."""
+
+from __future__ import annotations
+
+import io
+from pathlib import Path
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from fraudguard.config import Settings
+from fraudguard.layers.layer2_pixel import analyze
+from fraudguard.pixel.base import BasePixelForensicsDetector
+from fraudguard.schemas import Layer2Report, LayerStatus, PixelForensicsResult, Severity
+
+PATCH = (70, 40, 48, 32)  # x, y, w, h of the pasted noisy patch
+
+
+def _jpeg_roundtrip(rgb: np.ndarray, quality: int = 90) -> np.ndarray:
+    buffer = io.BytesIO()
+    Image.fromarray(rgb).save(buffer, format="JPEG", quality=quality)
+    buffer.seek(0)
+    with Image.open(buffer) as img:
+        return np.array(img.convert("RGB"), dtype=np.uint8)
+
+
+def _clean_rgb() -> np.ndarray:
+    yy, xx = np.mgrid[0:96, 0:128]
+    bg = 220 + 15 * np.sin(xx / 30.0) + 10 * np.cos(yy / 25.0)
+    img = np.stack([bg, bg, bg], axis=2).clip(0, 255).astype(np.uint8)
+    rng = np.random.default_rng(5)
+    noise = rng.normal(0, 2.0, size=img.shape).astype(np.float32)
+    noisy = np.clip(img.astype(np.float32) + noise, 0, 255).astype(np.uint8)
+    return _jpeg_roundtrip(noisy)
+
+
+def _tampered_rgb() -> np.ndarray:
+    clean = _clean_rgb()
+    x, y, w, h = PATCH
+    rng = np.random.default_rng(11)
+    patch = rng.integers(0, 255, size=(h, w, 3), dtype=np.uint8)
+    tampered = clean.copy()
+    tampered[y : y + h, x : x + w] = patch
+    return tampered
+
+
+def _overlaps(bbox: tuple[int, int, int, int], patch: tuple[int, int, int, int]) -> bool:
+    x, y, w, h = bbox
+    px, py, pw, ph = patch
+    return min(x + w, px + pw) > max(x, px) and min(y + h, py + ph) > max(y, py)
+
+
+class _FixedDetector(BasePixelForensicsDetector):
+    def __init__(self, name: str, heatmap: np.ndarray) -> None:
+        self.name = name
+        self._heatmap = heatmap
+
+    def analyze(self, rgb: np.ndarray) -> PixelForensicsResult:
+        return PixelForensicsResult(method=self.name, score=0.0, heatmap=self._heatmap)
+
+
+def test_layer2_clean_image_produces_no_hotspots(tmp_path: Path) -> None:
+    settings = Settings(artifacts_dir=tmp_path / "artifacts")
+
+    report = analyze(_clean_rgb(), settings, run_id="clean_run")
+
+    assert report.status == LayerStatus.OK
+    assert report.hotspots == []
+    assert report.findings == []
+    assert report.pixel_risk == 0.0
+    assert report.heatmap_path == "artifacts/clean_run/heatmap.png"
+    assert report.overlay_path == "artifacts/clean_run/overlay.png"
+    assert not Path(report.heatmap_path).is_absolute()
+    assert "\\" not in report.heatmap_path
+    run_dir = tmp_path / "artifacts" / "clean_run"
+    for name in ("heatmap.png", "overlay.png"):
+        assert (run_dir / name).is_file()
+    with Image.open(run_dir / "heatmap.png") as heatmap:
+        assert heatmap.size == (128, 96)
+    restored = Layer2Report.model_validate_json(report.model_dump_json())
+    assert restored == report
+
+
+def test_layer2_tampered_patch_creates_hotspot_and_finding(tmp_path: Path) -> None:
+    settings = Settings(artifacts_dir=tmp_path / "artifacts")
+
+    report = analyze(_tampered_rgb(), settings, run_id="run-01")
+
+    assert report.status == LayerStatus.WARNING
+    assert report.pixel_risk > 0.0
+    assert report.hotspots
+    assert any(_overlaps(hotspot.bbox, PATCH) for hotspot in report.hotspots)
+    assert len(report.findings) == len(report.hotspots)
+    hotspot = report.hotspots[0]
+    finding = report.findings[0]
+    assert finding.code == "L2_SUSPICIOUS_REGION"
+    assert finding.severity == Severity.HIGH
+    assert finding.layer == 2
+    assert hotspot.score >= 60.0
+    assert finding.evidence == {
+        "bbox": list(hotspot.bbox),
+        "score": hotspot.score,
+        "method": hotspot.method,
+    }
+    assert report.heatmap_path == "artifacts/run-01/heatmap.png"
+    created = [path for path in tmp_path.rglob("*") if path.is_file()]
+    assert created
+    assert all(path.is_relative_to(tmp_path / "artifacts") for path in created)
+
+
+def test_layer2_overlay_draws_red_box_on_hotspot_border(tmp_path: Path) -> None:
+    settings = Settings(artifacts_dir=tmp_path / "artifacts")
+
+    report = analyze(_tampered_rgb(), settings, run_id="overlay")
+
+    x, y, w, h = report.hotspots[0].bbox
+    overlay_file = tmp_path / "artifacts" / "overlay" / "overlay.png"
+    with Image.open(overlay_file) as image:
+        overlay = np.array(image.convert("RGB"))
+    border_pixels = [
+        (x + w // 2, y),
+        (x + w // 2, y + h - 1),
+        (x, y + h // 2),
+        (x + w - 1, y + h // 2),
+    ]
+    for px, py in border_pixels:
+        r, g, b = (int(channel) for channel in overlay[py, px])
+        assert r > 200 and g < 80 and b < 80
+
+
+@pytest.mark.parametrize("run_id", ["../escape", "a/b", "a\\b", "", "run id", "run.1"])
+def test_layer2_rejects_invalid_run_id(tmp_path: Path, run_id: str) -> None:
+    settings = Settings(artifacts_dir=tmp_path / "artifacts")
+
+    with pytest.raises(ValueError):
+        analyze(_clean_rgb(), settings, run_id=run_id)
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_layer2_uses_injected_detectors_and_marks_medium(tmp_path: Path) -> None:
+    ela = np.zeros((120, 160), dtype=np.float32)
+    ela[20:30, 30:42] = 0.5
+    srm = np.zeros((120, 160), dtype=np.float32)
+    settings = Settings(artifacts_dir=tmp_path / "artifacts")
+
+    report = analyze(
+        np.zeros((120, 160, 3), dtype=np.uint8),
+        settings,
+        run_id="injected",
+        detectors=[_FixedDetector("ela", ela), _FixedDetector("srm", srm)],
+    )
+
+    assert report.status == LayerStatus.WARNING
+    assert [hotspot.method for hotspot in report.hotspots] == ["ela"]
+    assert report.hotspots[0].score == pytest.approx(30.0, abs=1e-3)
+    assert report.findings[0].severity == Severity.MEDIUM
+    assert report.findings[0].code == "L2_SUSPICIOUS_REGION"
+
+
+def test_layer2_requires_ela_and_srm_detectors(tmp_path: Path) -> None:
+    settings = Settings(artifacts_dir=tmp_path / "artifacts")
+    ela = np.zeros((32, 32), dtype=np.float32)
+
+    with pytest.raises(ValueError):
+        analyze(
+            np.zeros((32, 32, 3), dtype=np.uint8),
+            settings,
+            run_id="only_ela",
+            detectors=[_FixedDetector("ela", ela)],
+        )
+
+    assert not (tmp_path / "artifacts").exists()

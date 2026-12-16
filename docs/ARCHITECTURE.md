@@ -91,7 +91,7 @@ insurance-fraud-mvp/
 ├── .streamlit/config.toml          # [قدم ۵] تم تیره
 ├── docs/                           # ✅ ARCHITECTURE, PROGRESS, DECISIONS, HANDOFF
 ├── data/archive.json               # ✅ آرشیو pHash (runtime، gitignore)
-├── artifacts/                      # [قدم ۲] heatmap/overlay هر اجرا (runtime، gitignore)
+├── artifacts/                      # ✅ خروجی runtime لایه ۲: {run_id}/heatmap.png و overlay.png (gitignore)
 ├── samples/                        # [قدم ۵] ۳ نمونه دمو تولیدشده با اسکریپت
 ├── src/fraudguard/
 │   ├── __init__.py                 # ✅
@@ -106,7 +106,7 @@ insurance-fraud-mvp/
 │   │   ├── __init__.py             # ✅
 │   │   ├── layer0_quality.py       # ✅
 │   │   ├── layer1_metadata.py      # ✅
-│   │   ├── layer2_pixel.py         # [قدم ۲] اتصال detectorها + ساخت آرتیفکت
+│   │   ├── layer2_pixel.py         # ✅ analyze(): ELA+SRM+fusion، آرتیفکت‌ها، یافته L2_SUSPICIOUS_REGION
 │   │   ├── layer3_vlm.py           # [قدم ۳]
 │   │   └── layer4_audit.py         # [قدم ۴]
 │   ├── pixel/
@@ -130,7 +130,7 @@ insurance-fraud-mvp/
     ├── test_layer0_quality.py      # ✅
     ├── test_layer1_metadata.py     # ✅
     ├── test_pixel.py               # ✅ قرارداد detector + ELA + SRM + fusion
-    ├── test_layer2_pixel.py        # [قدم ۲]
+    ├── test_layer2_pixel.py        # ✅ آرتیفکت‌ها، hotspot/یافته، overlay، run_id
     ├── test_layer3_vlm.py          # [قدم ۳]
     ├── test_layer4_audit.py        # [قدم ۴]
     └── test_pipeline_e2e.py        # [قدم ۴]
@@ -197,7 +197,8 @@ insurance-fraud-mvp/
 | | |
 |---|---|
 | فایل | `layers/layer2_pixel.py` + `pixel/` |
-| ورودی | `ImageInfo` (آرایه RGB) + شناسه اجرا برای آرتیفکت‌ها |
+| ورودی | `rgb: np.ndarray` (uint8 RGB)، `settings: Settings` (شامل `artifacts_dir`)، `run_id: str` (`[A-Za-z0-9_-]+`)، `detectors` اختیاری |
+| امضا | `layer2_pixel.analyze(rgb, settings, *, run_id, detectors=None)` |
 | خروجی | `Layer2Report` |
 
 قرارداد تعویض:
@@ -206,13 +207,14 @@ insurance-fraud-mvp/
 class BasePixelForensicsDetector(ABC):
     name: str
     @abstractmethod
-    def analyze(self, image: np.ndarray) -> PixelForensicsResult: ...
+    def analyze(self, rgb: np.ndarray) -> PixelForensicsResult: ...
 ```
 
 - **ELA:** ✅ ذخیره مجدد JPEG با کیفیت ۹۰ در حافظه، اختلاف مطلق میانگین کانال‌ها ×۲۰ (clip به ۲۵۵ و ÷۲۵۵)، میانگین بلوک‌های ۱۶×۱۶ (padding edge) و `cv2.resize` به ابعاد ورودی. امتیاز: `tail_score` = `100 × clip((p99.5 − p50) / 0.5, 0, 1)` روی نقشه بلوکی.
 - **SRM:** ✅ پنج کرنل بالاگذر ۳×۳ و ۵×۵ مرتبه اول (لاپلاسین، SRM 3×3، جهت‌دار افقی/عمودی، ۵×۵) با `cv2.filter2D` روی خاکستری float32، میانگین قدرمطلق پاسخ‌ها → نقشه باقی‌مانده، نرمال‌سازی با صدک ۹۹ به `[0,1]`، امتیاز با همان `tail_score` روی بلوک‌های ۱۶×۱۶.
 - **ادغام:** ✅ `fuse(ela, srm)` — `heat = clip(0.6·ELA + 0.4·SRM, 0, 1)`؛ ماسک `heat >= max(p97, 0.25)`؛ `cv2.connectedComponentsWithStats`؛ حذف مؤلفه‌های کوچک‌تر از `max(64, 0.0005·H·W)`؛ هر hotspot: `bbox=(x,y,w,h)`، `score = 100·min(1, mean(heat[bbox]))`، `method` = `"fusion"` اگر میانگین ELA و SRM در bbox هر دو ≥ ۰٫۵ وگرنه بیشترین (`"ela"`/`"srm"`)؛ NMS با `IoU > 0.3` و حداکثر ۵ hotspot؛ `pixel_risk = 100·clip(0.5·(top score/100) + 0.5·mean(heat), 0, 1)` یا ۰ بدون hotspot.
-- **آرتیفکت‌ها:** `artifacts/{run_id}/heatmap.png` و `overlay.png` (کادر قرمز + برچسب امتیاز). گزارش فقط مسیر نسبی را نگه می‌دارد تا JSON سبک بماند.
+- **آرتیفکت‌ها:** ✅ `artifacts_dir/{run_id}/heatmap.png` (رنگ JET) و `overlay.png` (کادر قرمز + برچسب امتیاز). گزارش فقط مسیر نسبی POSIX را نگه می‌دارد (`artifacts/{run_id}/...`؛ اگر `artifacts_dir` مطلق باشد زیر نام همان پوشه) تا JSON سبک بماند.
+- **یافته‌ها:** ✅ هر hotspot یک `L2_SUSPICIOUS_REGION` با `severity=HIGH` اگر `score >= 60` وگرنه `MEDIUM`، `layer=2`، `evidence={"bbox": list(bbox), "score": score, "method": method}`؛ `status=WARNING` در صورت وجود یافته وگرنه `OK`.
 - **تعویض با CNN:** کلاس آینده `CNNBackedDetector` همان `analyze` و همان `PixelForensicsResult` را برمی‌گرداند؛ انتخاب با `PIXEL_DETECTOR` در `config.py`.
 
 ### لایه ۳ — بازرس چندوجهی (VLM)

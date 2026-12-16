@@ -1,0 +1,113 @@
+"""Layer 2: pixel forensics pipeline (ELA + SRM -> fused heatmap, hotspots, artifacts)."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Sequence
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from fraudguard.config import Settings
+from fraudguard.pixel.base import BasePixelForensicsDetector, validate_rgb
+from fraudguard.pixel.ela import ELADetector
+from fraudguard.pixel.fusion import fuse
+from fraudguard.pixel.srm import SRMDetector
+from fraudguard.schemas import Finding, Hotspot, Layer2Report, LayerStatus, Severity
+
+_RUN_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
+_HIGH_SCORE = 60.0
+_BOX_COLOR = (0, 0, 255)  # red in BGR
+_BOX_THICKNESS = 2
+
+
+def analyze(
+    rgb: np.ndarray,
+    settings: Settings,
+    *,
+    run_id: str,
+    detectors: Sequence[BasePixelForensicsDetector] | None = None,
+) -> Layer2Report:
+    """Run pixel detectors, fuse their maps and persist heatmap/overlay artifacts.
+
+    Artifacts are written to ``settings.artifacts_dir / run_id /`` as
+    ``heatmap.png`` and ``overlay.png``; reported paths are relative POSIX
+    strings (relative to the working directory when ``artifacts_dir`` is
+    relative, otherwise under the directory's own name). Each hotspot becomes
+    an ``L2_SUSPICIOUS_REGION`` finding: HIGH when its score is >= 60,
+    MEDIUM otherwise.
+    """
+    validate_rgb(rgb)
+    if not _RUN_ID_PATTERN.fullmatch(run_id):
+        raise ValueError("run_id must match [A-Za-z0-9_-]+")
+
+    active = list(detectors) if detectors is not None else [ELADetector(), SRMDetector()]
+    results = {result.method: result for result in (detector.analyze(rgb) for detector in active)}
+    if "ela" not in results or "srm" not in results:
+        raise ValueError("detectors must provide both 'ela' and 'srm' results")
+    heat, hotspots, pixel_risk = fuse(results["ela"], results["srm"])
+
+    run_dir = settings.artifacts_dir / run_id
+    run_dir.mkdir(parents=True, exist_ok=True)
+    _write_heatmap(heat, run_dir / "heatmap.png")
+    _write_overlay(rgb, hotspots, run_dir / "overlay.png")
+
+    findings = [
+        Finding(
+            code="L2_SUSPICIOUS_REGION",
+            severity=Severity.HIGH if hotspot.score >= _HIGH_SCORE else Severity.MEDIUM,
+            title_fa="ناحیه مشکوک به دست‌کاری پیکسلی",
+            detail_fa=(
+                f"ناحیه ({hotspot.bbox[0]}, {hotspot.bbox[1]}) با ابعاد "
+                f"{hotspot.bbox[2]}×{hotspot.bbox[3]} امتیاز {hotspot.score:.1f} "
+                f"گرفت (روش: {hotspot.method})."
+            ),
+            evidence={
+                "bbox": list(hotspot.bbox),
+                "score": hotspot.score,
+                "method": hotspot.method,
+            },
+            layer=2,
+        )
+        for hotspot in hotspots
+    ]
+    return Layer2Report(
+        status=LayerStatus.WARNING if findings else LayerStatus.OK,
+        heatmap_path=_display_path(settings.artifacts_dir, run_id, "heatmap.png"),
+        overlay_path=_display_path(settings.artifacts_dir, run_id, "overlay.png"),
+        hotspots=hotspots,
+        pixel_risk=pixel_risk,
+        findings=findings,
+    )
+
+
+def _display_path(artifacts_dir: Path, run_id: str, filename: str) -> str:
+    base = Path(artifacts_dir.name) if artifacts_dir.is_absolute() else artifacts_dir
+    return (base / run_id / filename).as_posix()
+
+
+def _write_heatmap(heat: np.ndarray, path: Path) -> None:
+    scaled = np.clip(heat * 255.0, 0.0, 255.0).astype(np.uint8)
+    colored = cv2.applyColorMap(scaled, cv2.COLORMAP_JET)
+    if not cv2.imwrite(str(path), colored):
+        raise OSError(f"failed to write {path}")
+
+
+def _write_overlay(rgb: np.ndarray, hotspots: list[Hotspot], path: Path) -> None:
+    overlay = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+    for hotspot in hotspots:
+        x, y, w, h = hotspot.bbox
+        cv2.rectangle(overlay, (x, y), (x + w - 1, y + h - 1), _BOX_COLOR, _BOX_THICKNESS)
+        cv2.putText(
+            overlay,
+            f"{hotspot.score:.0f}",
+            (x, max(12, y - 4)),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.45,
+            _BOX_COLOR,
+            1,
+            cv2.LINE_AA,
+        )
+    if not cv2.imwrite(str(path), overlay):
+        raise OSError(f"failed to write {path}")
