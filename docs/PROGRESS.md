@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | آخرین به‌روزرسانی | 2026-12-17 |
-| قدم فعال | قدم ۱ — ویژگی F5 کامل، F6 بعدی |
-| وضعیت کلی | ۵۷ تست سبز؛ لایه ۰ آماده است |
+| قدم فعال | قدم ۱ — ویژگی F6 کامل، F7 (جمع‌بندی اسناد) بعدی |
+| وضعیت کلی | ۷۱ تست سبز؛ لایه ۰ و ۱ آماده‌اند |
 
 راهنما: ✅ Done · 🟡 In Progress · ⬜ Todo · ⛔ Blocked
 
@@ -43,7 +43,7 @@
 | F3 | بارگذاری امن تصویر + pHash | `src/fraudguard/imaging.py` | `test_imaging.py` — ۱۷ تست (مجموع ۳۹ passed) | ✅ |
 | F4 | آرشیو JSON اتمیک + فاصله همینگ | `src/fraudguard/archive.py` | `test_archive.py` — ۱۱ تست (مجموع ۵۰ passed) | ✅ |
 | F5 | لایه ۰: تاری + pHash + تکراری | `layers/layer0_quality.py` | `test_layer0_quality.py` — ۷ تست (مجموع ۵۷ passed) | ✅ |
-| F6 | لایه ۱: EXIF/XMP، امضای باینری، پیام‌رسان، زمان | `src/fraudguard/layers/layer1_metadata.py` | `test_layer1_metadata.py` | ⬜ |
+| F6 | لایه ۱: EXIF/XMP، امضای باینری، پیام‌رسان، زمان | `src/fraudguard/layers/layer1_metadata.py` | `test_layer1_metadata.py` — ۱۴ تست (مجموع ۷۱ passed) | ✅ |
 | F7 | جمع‌بندی اسناد + بازبینی نهایی قدم ۱ | `docs/` | — | ⬜ |
 
 **تعریف انجام‌شده قدم:** `pytest -q` سبز، هیچ تستی شبکه نمی‌زند، `docs/` به‌روز، هیچ `TODO` باقی‌مانده در کد.
@@ -102,5 +102,7 @@
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | F4 |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest` | **57 passed** in 1.89s | F5: +۷ تست لایه ۰ (تاری، آرشیو، تکراری، آستانه) |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | F5 |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest` | **71 passed** in 1.98s | F6: +۱۴ تست لایه ۱ (EXIF/XMP، نشانه‌ها، پیام‌رسان، زمان) |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | F6 |
 
 > پس از هر قدم، یک ردیف جدید با خروجی خلاصه pytest اضافه شود (تعداد passed/failed و زمان).
