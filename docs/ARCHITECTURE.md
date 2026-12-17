@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| نسخه سند | `0.42` — مهاجرت به طرح جدید بدون آموزش (ADR-050..065: … + VLM-B + موتور سیاست `policy.py`، اعتبارسنجی/Fallback و خروجی دوگانهٔ `PublicResult`/`InternalResult`)؛ تاریخچهٔ معماری پیاده‌شده تا گام ۱۴ (ADR-049) |
+| نسخه سند | `0.43` — مهاجرت به طرح جدید بدون آموزش (ADR-050..066: … + VLM-B + موتور سیاست `policy.py` و خروجی دوگانه + تست‌های ترتیب اجرا `test_pipeline_order.py`)؛ تاریخچهٔ معماری پیاده‌شده تا گام ۱۴ (ADR-049) |
 | آخرین به‌روزرسانی | 2026-12-18 |
 | وضعیت پیاده‌سازی | [`PROGRESS.md`](./PROGRESS.md) |
 | تصمیم‌های معماری | [`DECISIONS.md`](./DECISIONS.md) |
@@ -392,6 +392,7 @@ risk = clamp( Σ wᵢ · sᵢ + penalties , 0 , 100 )      Σ wᵢ = 1 , sᵢ �
 - رابط کاربری با `streamlit.testing.v1.AppTest` در `tests/test_app.py`/`test_smoke.py` تست می‌شود (chdir به `tmp_path` و حذف موقت `FRAUDGUARD_*` تا `.env`/`data/`/`artifacts/`/`logs/` پروژه دست نخورند) و هیچ درخواست شبکه‌ای ندارد؛ سناریوهای J3-fix شامل تصویر با EXIF ویرایش + کلاینت VLM اسکریپت‌شده واقعی (ناسازگاری جمع)، آپلود تکراری و تشخیص آرشیو، `.env` واقعی/ناقص، و بررسی عدم درز کلید در HTML/JSON/لاگ است.
 - لاگ‌گیری در `tests/test_logs.py` تست می‌شود: idempotence، ماسک‌شدن سکرت ثبت‌شده و الگوها در پیام و traceback، خواندن tail، و ثبت traceback خطای لایه در pipeline.
 - هیچ تستی شبکه نمی‌زند: VLM همیشه mock؛ تست اختیاری provider واقعی با marker `integration` و `skipif` بدون کلید.
+- **تست ترتیب اجرا (ADR-066):** `tests/test_pipeline_order.py` با wrap کردن توابع لایه‌ها/`scoring.score`/`prepare_vlm_review_input`/`review_evidence`/`validate_vlm_review`/`evaluate_policy` ترتیب دقیق `classic:quality → classic:metadata → classic:pixel → vlm_a → audit → scoring → review_input → vlm_b → policy:validate → policy` را قفل می‌کند؛ کامل‌بودن بستهٔ ارسالی به VLM-B (audit_checks/classical_evidence با limitations/panels/validator)، جدا بودن تصویر اصلی VLM-A (JPEG) از برگهٔ VLM-B (PNG)، اجرای Fallback پس از نقض سیاستی VLM-B یا `VLMError` با حفظ شواهد/حکم مشکوک، و انتقال خطای لایهٔ ۲ در `missing_checks` را بررسی می‌کند.
 - فاصله همینگ pHash و آستانه‌ها با tolerance تست می‌شوند، نه با عدد ثابت شکننده.
 - پوشش هدف: ≥ ۸۰٪ برای `layers/`, `scoring.py`, `pipeline.py`.
 
