@@ -52,6 +52,7 @@ _SEVERITY_RANK = {"info": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
 def _settings(tmp_path: Path, **overrides: object) -> Settings:
     values: dict[str, object] = {
         "vlm_script_check": False,
+        "vlm_review_enabled": False,
         "artifacts_dir": tmp_path / "artifacts",
         "archive_path": tmp_path / "archive.json",
     }
@@ -462,6 +463,129 @@ def test_pipeline_prepares_vlm_review_input_from_package_and_artifacts(
         indent=2,
     )
     assert result.sheet_png.startswith(b"\x89PNG")
+
+
+class _ReviewScriptedClient(VLMClient):
+    is_mock = False
+    model = "review-scripted-vlm"
+
+    def __init__(self, responses: list[object]) -> None:
+        self._responses = list(responses)
+        self.calls: list[dict[str, object]] = []
+
+    def complete(
+        self,
+        *,
+        image_bytes: bytes,
+        mime_type: str,
+        system_prompt: str,
+        user_prompt: str,
+    ) -> str:
+        self.calls.append(
+            {
+                "image_bytes": image_bytes,
+                "mime_type": mime_type,
+                "system_prompt": system_prompt,
+                "user_prompt": user_prompt,
+            }
+        )
+        item = self._responses[min(len(self.calls) - 1, len(self._responses) - 1)]
+        if isinstance(item, Exception):
+            raise item
+        return str(item)
+
+
+def _review_json(**overrides: object) -> str:
+    payload: dict[str, object] = {
+        "assessment": "NO_SIGNIFICANT_SIGNAL",
+        "summary_fa": "شواهد کلاسیک و ممیزی تناقضی نشان نمی‌دهند.",
+        "key_evidence_ids": ["items_total"],
+        "conflicts": [],
+        "missing_evidence": [],
+        "recommended_public_action": "NO_SIGNIFICANT_SIGNAL",
+        "recommended_internal_priority": "LOW",
+    }
+    payload.update(overrides)
+    return json.dumps(payload, ensure_ascii=False)
+
+
+def test_pipeline_runs_vlm_b_after_audit_and_attaches_vlm_review(
+    tmp_path: Path,
+) -> None:
+    from fraudguard.vlm.reviewer import VLM_B_SYSTEM_PROMPT
+
+    settings = _settings(tmp_path, vlm_review_enabled=True, store_raw_vlm=True)
+    client = _ReviewScriptedClient([_payload(), _review_json()])
+
+    report = run_analysis(
+        _request(),
+        settings=settings,
+        client=client,
+        run_id="run-vlm-b",
+        today=TODAY,
+    )
+
+    assert report.vlm_review is not None
+    assert report.vlm_review.assessment.value == "NO_SIGNIFICANT_SIGNAL"
+    assert report.vlm_review.key_evidence_ids == ["items_total"]
+    assert report.vlm_review.recommended_internal_priority.value == "LOW"
+    assert report.decision is Decision.APPROVE
+    assert len(client.calls) == 2
+    vlm_a_call, vlm_b_call = client.calls
+    assert vlm_a_call["image_bytes"] == _invoice_image()
+    assert vlm_a_call["mime_type"] == "image/jpeg"
+    assert vlm_a_call["system_prompt"] != VLM_B_SYSTEM_PROMPT
+    assert vlm_b_call["image_bytes"] != vlm_a_call["image_bytes"]
+    assert vlm_b_call["image_bytes"].startswith(b"\x89PNG\r\n\x1a\n")
+    assert vlm_b_call["mime_type"] == "image/png"
+    assert vlm_b_call["system_prompt"] == VLM_B_SYSTEM_PROMPT
+    review_prompt = vlm_b_call["user_prompt"]
+    assert isinstance(review_prompt, str)
+    assert "audit_checks" in review_prompt
+    assert "missing_checks" in review_prompt
+    assert "image_quality" in review_prompt
+    assert "items_total" in review_prompt
+    assert report.evidence_package is not None
+    raw_artifact = json.loads(
+        (settings.artifacts_dir / "run-vlm-b" / "vlm_raw.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert [call["stage"] for call in raw_artifact["calls"]] == ["main", "review"]
+
+
+def test_pipeline_vlm_b_failure_is_soft_and_preserves_decision(tmp_path: Path) -> None:
+    settings = _settings(tmp_path, vlm_review_enabled=True)
+    client = _ReviewScriptedClient([_payload(), "not json", "still not json"])
+
+    report = run_analysis(
+        _request(),
+        settings=settings,
+        client=client,
+        run_id="run-vlm-b-fail",
+        today=TODAY,
+    )
+
+    assert report.vlm_review is None
+    assert len(client.calls) == 3
+    assert report.layer3.status is LayerStatus.OK
+    assert report.decision is Decision.APPROVE
+
+
+def test_pipeline_vlm_b_can_be_disabled(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    client = _ScriptedClient(_payload())
+
+    report = run_analysis(
+        _request(),
+        settings=settings,
+        client=client,
+        run_id="run-vlm-b-off",
+        today=TODAY,
+    )
+
+    assert report.vlm_review is None
+    assert len(client.calls) == 1
 
 
 def test_file_path_input_autogenerates_run_id_and_records_filename(tmp_path: Path) -> None:

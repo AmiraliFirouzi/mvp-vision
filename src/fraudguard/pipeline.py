@@ -54,6 +54,7 @@ from fraudguard.schemas import (
 from fraudguard.vlm.base import VLMClient
 from fraudguard.vlm.factory import build_vlm_client
 from fraudguard.vlm.review_input import prepare_vlm_review_input
+from fraudguard.vlm.reviewer import review_evidence
 
 logger = logging.getLogger(__name__)
 
@@ -616,6 +617,7 @@ def run_analysis(
         image_size=(info.width, info.height),
         claim_id=request.claim_id,
     )
+    review_input = None
     try:
         review_input = prepare_vlm_review_input(
             package=evidence_package,
@@ -633,6 +635,29 @@ def run_analysis(
             len(review_input.crops),
             len(review_input.review_text),
         )
+    vlm_review = None
+    if settings.vlm_review_enabled and review_input is not None:
+        try:
+            review_outcome = review_evidence(
+                client=vlm_client,
+                review_input=review_input,
+                trace=vlm_trace,
+            )
+        except Exception:
+            logger.exception("vlm review failed run_id=%s; continuing without review", run_id)
+        else:
+            vlm_review = review_outcome.review
+            logger.info(
+                "vlm review done run_id=%s status=%s model=%s mock=%s latency_ms=%d assessment=%s",
+                run_id,
+                review_outcome.status.value,
+                review_outcome.model,
+                review_outcome.mock,
+                review_outcome.latency_ms,
+                review_outcome.review.assessment.value if review_outcome.review else "-",
+            )
+    elif settings.vlm_review_enabled:
+        logger.info("vlm review skipped run_id=%s reason=review_input_unavailable", run_id)
     report = AnalysisReport(
         run_id=run_id,
         created_at=datetime.now(UTC),
@@ -649,6 +674,7 @@ def run_analysis(
         plain_report_fa=plain_report,
         durations_ms=durations,
         evidence_package=evidence_package,
+        vlm_review=vlm_review,
     )
     analysis_ok = (
         layer0.status is not LayerStatus.ERROR

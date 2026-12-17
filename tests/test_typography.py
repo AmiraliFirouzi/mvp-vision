@@ -348,6 +348,7 @@ def test_pipeline_runs_typography_pass_and_requires_review(tmp_path: Path) -> No
         artifacts_dir=tmp_path / "artifacts",
         archive_path=tmp_path / "archive.json",
         vlm_mock_mode=True,
+        vlm_review_enabled=False,
     )
     client = _QueueClient([_main_payload(), _LOCATOR, _MISMATCH])
 

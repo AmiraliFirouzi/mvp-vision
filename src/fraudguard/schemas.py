@@ -549,6 +549,7 @@ class AnalysisReport(StrictModel):
     plain_report_fa: str
     durations_ms: dict[str, int] = Field(default_factory=dict)
     evidence_package: EvidencePackage | None = None
+    vlm_review: VLMReviewResult | None = None
 
     @field_validator("durations_ms")
     @classmethod
