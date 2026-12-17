@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | آخرین به‌روزرسانی | 2026-12-17 |
-| وضعیت | قدم ۳ کامل — ۱۷۵ تست سبز + تست واقعی Gemini سبز |
-| قدم بعدی | قدم ۴ — ویژگی **I1**: `persian.py` (نرمال‌سازی ارقام/حروف + پارس مبلغ و تاریخ شمسی) |
+| وضعیت | قدم ۴ در جریان — I1 کامل، ۲۰۰ تست سبز |
+| قدم بعدی | ویژگی **I2**: قرارداد لایه ۴ و گزارش نهایی + تنظیمات وزن/آستانه |
 
 این سند طوری نوشته شده که یک سشن جدید بدون خواندن تاریخچه گفتگو بتواند ادامه دهد. قبل از هر کاری، `ARCHITECTURE.md` و `PROGRESS.md` را بخوانید.
 
@@ -36,14 +36,15 @@
 - هویت کامیت موقت است: `OpenCode <opencode@localhost>` (فقط local همین ریپو). برای تغییر: `git config user.name "..."` و `git config user.email "..."` سپس `git commit --amend --reset-author`.
 - پکیج `fraudguard` با `src/` layout ساخته و به‌صورت editable در `.venv` نصب شده است.
 - `FRAUDGUARD_*` env vars تنظیمات را override می‌کنند (`blur_threshold`, `phash_duplicate_distance`, `archive_path`, `artifacts_dir`, `max_image_pixels`, `vlm_mock_mode`, `vlm_base_url`, `vlm_api_key`, `vlm_model`, `vlm_timeout_seconds`, `vlm_max_retries`).
-- تست‌ها: **۱۷۵ passed + ۱ deselected** (`test_smoke.py`, `test_config.py`, `test_schemas.py`, `test_imaging.py`, `test_archive.py`, `test_layer0_quality.py`, `test_layer1_metadata.py`, `test_pixel.py`, `test_layer2_pixel.py`, `test_vlm.py`, `test_layer3_vlm.py`)؛ تست واقعی Gemini در H4 و دوباره در H6 با `pytest -m integration -v` سبز شد. `ruff check .` پاک.
+- تست‌ها: **۲۰۰ passed + ۱ deselected** (`test_smoke.py`, `test_config.py`, `test_schemas.py`, `test_imaging.py`, `test_archive.py`, `test_layer0_quality.py`, `test_layer1_metadata.py`, `test_pixel.py`, `test_layer2_pixel.py`, `test_vlm.py`, `test_layer3_vlm.py`, `test_persian.py`)؛ تست واقعی Gemini در H4 و دوباره در H6 با `pytest -m integration -v` سبز شد. `ruff check .` پاک.
 - تست دستی H6 روی تصویر فاکتورمانند ۶۰۰×۸۰۰ با `gemini-4-hydrogen`: `status=ok`، `latency_ms=6797`، دو ردیف استخراج شد (`2×125000=250000` و `1×98000=98000`)، `declared_total=348000`، تاریخ `1405/09/26`، مهر و وضعیت دست‌نویس خوانده شد و روایت فارسی برگشت. این اجرا بخشی از pytest نیست.
 - `.env` محلی (gitignore) اکنون برای Gemini تنظیم است: `FRAUDGUARD_VLM_API_KEY` (کلید Gemini موجود؛ چاپ نمی‌شود)، `FRAUDGUARD_VLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/`، `FRAUDGUARD_VLM_MODEL=gemini-4-hydrogen`، `FRAUDGUARD_VLM_MOCK_MODE=false`. بلوک Groq به‌صورت کامنت در همان `.env` نگه داشته شده است. `Settings` فایل `env_file=".env"` را می‌خواند (اولویت env vars سیستم بالاتر از `.env`)؛ تست‌های config برای پیش‌فرض‌ها `Settings(_env_file=None)` می‌سازند تا `.env` محلی روی تست‌ها اثر نگذارد. بدون کلید، تست integration به‌صورت skip رد می‌شود.
 - گزینه جایگزین Groq (در `.env.example` هم نمونه دارد): مدل بینایی رایگان `qwen/qwen3.8-27b` با JSON mode؛ سقف پلن رایگان ۱۰ RPM / ۱۰۰ RPD / ۸K TPM / ۲۰۰K TPD و هر تصویر ۲۰۴۸ توکن. برای دموی فعلی Gemini انتخاب شده چون کیفیت بهتری داشت.
 - قرارداد داده لایه ۰ تا ۳ در `schemas.py` آماده است (`extra="forbid"`، Enumها، validatorهای `AnalysisRequest`، `Hotspot`، `PixelForensicsResult` با `heatmap` خارج از JSON، `Layer2Report`، `InvoiceItem`، `InvoiceExtraction`، `Layer3Report` با `latency_ms >= 0`).
 - `imaging.py` آماده است: `load_image(source, settings) -> tuple[ImageInfo, np.ndarray]` (فقط JPEG/PNG، سقف پیکسل، اعمال EXIF orientation، خطای `UnreadableImageError`)، `compute_phash(rgb) -> str` با `cv2.dct`، `validate_phash(phash_hex)`، `hamming_distance(a, b)`.
 - `archive.py` آماده است: `PhashArchive(path)` با `entries()`، `append(entry)` (نوشتن اتمیک + قفل ماژول)، `find_similar(phash_hex, max_distance)`؛ خطای `ArchiveError` برای فایل خراب.
-- در `.venv` نصب شد: `numpy 2.4.6`, `Pillow 13.0.0`, `opencv-python-headless 5.1.0.95`. `pyproject.toml` و `requirements.txt` به‌روزند.
+- در `.venv` نصب شد: `numpy 2.4.6`, `Pillow 13.0.0`, `opencv-python-headless 5.1.0.95`, `openai 3.72.0`, `jdatetime 6.1.1` (به‌همراه `jalali-core 1.0.1`). `pyproject.toml` و `requirements.txt` به‌روزند.
+- `persian.py` آماده است (I1): `normalize_digits` (ارقام فارسی/عربی → ASCII)، `normalize_text` (+ `ي→ی`, `ك→ک`)، `to_persian_digits`؛ `parse_money(text) -> Decimal | None` (ارقام فارسی/عربی، جداکننده‌های `٬ , ،` و فاصله/ZWNJ، ممیز `٫`، حذف واحد ریال/تومان/تومن، ورودی خالی/نامعتبر → `None`)؛ `parse_jalali_date(text) -> jdatetime.date | None` (فرمت `YYYY/MM/DD` با `/`/`-`/`.` و ارقام فارسی؛ نامعتبر → `None`)؛ `format_money_fa(value, unit="ریال")` (ارقام فارسی، `٬` هزارگان، `٫` اعشار، حذف صفرهای انتهایی)؛ `format_date_fa(value)` → `۱۴۰۵/۰۹/۲۶`.
 - `layers/layer0_quality.py` آماده است: `analyze(rgb, archive, settings, *, doc_id, filename, source="ui") -> Layer0Report` — تاری با واریانس لاپلاسین، pHash، `find_similar` قبل از `append`، یافته‌های `L0_BLURRY` (MEDIUM) و `L0_DUPLICATE_CANDIDATE` (HIGH)، `status=WARNING` در صورت وجود یافته.
 - `layers/layer1_metadata.py` آماده است: `analyze(raw: bytes, *, filename: str | None = None) -> Layer1Report` — EXIF (IFD0 + Exif IFD)، XMP (پارس XML با نگاشت namespace)، اسکن باینری نشانه‌های ویرایش/پیام‌رسان، الگوهای نام فایل WhatsApp/Telegram، تشخیص `MetadataState`، ناهنجاری‌های زمانی (`MAX_TIMESTAMP_DELTA=24h`, `MIN_YEAR=2000` ثابت ماژول)، یافته‌های `L1_EDITOR_MARKERS` (HIGH)، `L1_METADATA_STRIPPED_MESSENGER` (LOW)، `L1_METADATA_MISSING` (MEDIUM)، `L1_TIMESTAMP_ANOMALY` (MEDIUM). خطای تصویر نامعتبر → `UnreadableImageError`.
 - `pixel/base.py` آماده است: `BasePixelForensicsDetector(ABC)` با `name: str` و `analyze(rgb) -> PixelForensicsResult`؛ به‌علاوه helperهای مشترک `validate_rgb(rgb)`، `block_mean(values, block=BLOCK_SIZE)`، `tail_score(coarse)` و ثابت‌های `BLOCK_SIZE = 16`، `TAIL_SATURATION = 0.5`.
@@ -56,7 +57,7 @@
 - `vlm/openai_compatible.py` آماده است: `OpenAICompatibleVLMClient(*, base_url, api_key, model, timeout=30.0, max_retries=1, client=None)` با `is_mock = False` — پارامترهای خالی/فاصله → `ValueError`؛ اگر `client` نباشد `OpenAI(base_url=..., api_key=..., timeout=..., max_retries=...)` ساخته می‌شود؛ `complete()` پیام system و پیام user شامل متن + `image_url` با `data:{mime_type};base64,...` می‌فرستد و `chat.completions.create(model=..., messages=..., response_format={"type": "json_object"}, temperature=0)` را صدا می‌زند؛ `content=None` یا هر خطای SDK → `VLMError`. وابستگی `openai 3.72.0` نصب و در `pyproject.toml`/`requirements.txt` ثبت شده (`openai>=1.0`). تست integration با marker `integration` در H4 و H6 با کلید واقعی Gemini سبز شد؛ `.env` محلی روی Gemini (`https://generativelanguage.googleapis.com/v1beta/openai/`، `gemini-4-hydrogen`) است و بدون کلید skip می‌شود. `addopts` پیش‌فرض `-m 'not integration'` است تا `pytest` معمولی هرگز شبکه نزند.
 - `layers/layer3_vlm.py` آماده است: `SYSTEM_PROMPT` فارسی (نقش بازرس، طرح JSON با `extraction`/`narrative_fa`، ممنوعیت صریح جمع/ضرب/تفریق/تقسیم/محاسبه و تأکید بر خواندن فقط `declared_total` چاپ‌شده)؛ `analyze(image_bytes, *, client, context=None, mime_type="image/jpeg") -> Layer3Report` — `image_bytes` خالی → `ValueError`؛ prompt کاربر شامل «خلاصه شواهد لایه‌های ۰ و ۲» وقتی `context` داده شود؛ حذف code fence اختیاری (` ```json ... ``` `)، `json.loads` و اعتبارسنجی با مدل خصوصی `_VLMResponse(StrictModel)` (`extraction: InvoiceExtraction`، `narrative_fa: str`)؛ در خطای JSON/اعتبارسنجی (`ValueError`) حداکثر یک درخواست ترمیم با prompt + خلاصه خطا + پاسخ قبلی؛ خطای `VLMError` بدون ترمیم؛ خروجی موفق `status=OK` با extraction/narrative، خروجی ناموفق `status=ERROR` با `extraction=None`/`narrative_fa=None`، در هر دو `model`/`mock` کلاینت و `latency_ms = max(0, round((monotonic) * 1000))` و `findings=[]`.
 - `layers/layer2_pixel.py` آماده است: `analyze(rgb, settings, *, run_id, detectors=None) -> Layer2Report` — اعتبارسنجی `run_id` با `^[A-Za-z0-9_-]+$` و `rgb`، detectorهای پیش‌فرض `[ELADetector(), SRMDetector()]` (یا تزریقی که نتایج `ela` و `srm` بدهند)، `fuse`، نوشتن `artifacts_dir/{run_id}/heatmap.png` (رنگ JET) و `overlay.png` (کادر قرمز + برچسب امتیاز)، مسیرهای نسبی posix در گزارش (`artifacts/{run_id}/...` یا مشتق از نام پوشه وقتی `artifacts_dir` مطلق است)، یافته `L2_SUSPICIOUS_REGION` به ازای هر hotspot (HIGH اگر `score >= 60` وگرنه MEDIUM، `layer=2`، `evidence={"bbox": list(bbox), "score": score, "method": method}`)، `status=WARNING` در صورت وجود یافته وگرنه `OK`.
-- قدم ۳ کامل است: قرارداد داده در `schemas.py`، تنظیمات `vlm_*`، `MockVLMClient`، `OpenAICompatibleVLMClient`، `layer3_vlm.analyze` و `.env.example`. کدی برای لایه ۴، امتیازدهی و `pipeline.py` وجود ندارد؛ نقشه ویژگی‌های قدم ۴ (`I1..`) در §۶ آمده است.
+- قدم ۳ کامل است: قرارداد داده در `schemas.py`، تنظیمات `vlm_*`، `MockVLMClient`، `OpenAICompatibleVLMClient`، `layer3_vlm.analyze` و `.env.example`. قدم ۴ در جریان است و `persian.py` (I1) آماده شده؛ کدی برای لایه ۴، امتیازدهی، گزارش و `pipeline.py` هنوز وجود ندارد؛ نقشه ویژگی‌های قدم ۴ (`I1..`) در §۶.۱ آمده است.
 - تصمیم‌های ضمنی قدم ۱، ۲ و ۳ در ADR-017، ADR-018 و ADR-019 ثبت شده‌اند.
 
 ## ۲. فایل‌های ساخته‌شده
@@ -78,6 +79,7 @@ insurance-fraud-mvp/
 │   ├── schemas.py        # قرارداد داده لایه ۰ تا ۳ (Pydantic v2)
 │   ├── imaging.py        # بارگذاری امن JPEG/PNG + pHash + فاصله همینگ
 │   ├── archive.py        # آرشیو JSON اتمیک pHash (PhashArchive)
+│   ├── persian.py        # نرمال‌سازی ارقام/حروف، پارس مبلغ و تاریخ شمسی
 │   ├── layers/
 │   │   ├── __init__.py
 │   │   ├── layer0_quality.py   # تاری + pHash + تکراری
@@ -106,7 +108,8 @@ insurance-fraud-mvp/
     ├── test_pixel.py           # قرارداد detector + ELA + SRM + fusion
     ├── test_layer2_pixel.py    # آرتیفکت‌ها، hotspot/یافته، overlay، run_id
     ├── test_vlm.py             # قرارداد VLM + MockVLMClient + OpenAICompatibleVLMClient + تست integration (deselected به‌صورت پیش‌فرض)
-    └── test_layer3_vlm.py      # لایه ۳: prompt، code fence، ترمیم JSON، شکست نرم
+    ├── test_layer3_vlm.py      # لایه ۳: prompt، code fence، ترمیم JSON، شکست نرم
+    └── test_persian.py         # نرمال‌سازی، پارس مبلغ/تاریخ شمسی (jdatetime)، قالب‌بندی فارسی
 ```
 
 ## ۳. اجرا و تست
@@ -127,7 +130,11 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install --no-build-isolation --no-deps -e .
 ```
 
-هنگام افزودن وابستگی جدید (مثلاً `streamlit` در قدم ۵)، آن را با همین الگو نصب و هم‌زمان به `pyproject.toml` و `requirements.txt` اضافه کنید. `openai 3.72.0` در H4 با همین الگو نصب شد؛ برای H5 و H6 وابستگی جدیدی لازم نیست.
+هنگام افزودن وابستگی جدید (مثلاً `streamlit` در قدم ۵)، آن را با همین الگو نصب و هم‌زمان به `pyproject.toml` و `requirements.txt` اضافه کنید. `openai 3.72.0` در H4 با همین الگو نصب شد. `jdatetime 6.1.1` در I1 نصب شد؛ چون pypi مستقیم timeout داد، با میرور کار کرد:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install --disable-pip-version-check --no-cache-dir --timeout 60 --retries 3 --index-url https://mirror-pypi.runflare.com/simple/ --trusted-host mirror-pypi.runflare.com "jdatetime>=5.0"
+```
 
 ## ۴. فرض‌ها (تأیید یا اصلاح شوند)
 
@@ -260,7 +267,7 @@ python -m venv .venv
 
 | # | ویژگی | خروجی | تست |
 |---|---|---|---|
-| I1 | `persian.py`: نرمال‌سازی ارقام/حروف فارسی-عربی، پارس مبلغ (`Decimal`) و تاریخ شمسی (`jdatetime`)، قالب‌بندی فارسی | `persian.py` + وابستگی `jdatetime` | `test_persian.py` |
+| I1 | `persian.py`: نرمال‌سازی ارقام/حروف فارسی-عربی، پارس مبلغ (`Decimal`) و تاریخ شمسی (`jdatetime`)، قالب‌بندی فارسی | `persian.py` + وابستگی `jdatetime` | `test_persian.py` | ✅ Done |
 | I2 | قرارداد لایه ۴ و گزارش نهایی + تنظیمات وزن/آستانه | `schemas.py` (`RiskLevel`, `Decision`, `Layer4Report`, `AnalysisReport`)، `config.py` | `test_schemas.py`, `test_config.py` |
 | I3 | ممیزی ریاضی و تاریخ: جمع ردیف‌ها، `line_total = quantity × unit_price`، مقادیر منفی/صفر، اختلاف با `declared_total`، اعتبار تاریخ شمسی/آینده/قدیمی | `layers/layer4_audit.py` + یافته‌های `L4_*` | `test_layer4_audit.py` |
 | I4 | امتیازدهی تطبیقی: وزن پایه/متادیتای سالم/پاک‌شده، بازنرمال‌سازی در خطای لایه، پنالتی تکراری و تاری، سطح ریسک و تصمیم | `scoring.py` | `test_scoring.py` |

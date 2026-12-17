@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | آخرین به‌روزرسانی | 2026-12-17 |
-| قدم فعال | قدم ۳ کامل — قدم ۴ (لایه ۴ + Orchestrator) بعدی |
-| وضعیت کلی | ۱۷۵ تست سبز + تست واقعی Gemini سبز؛ لایه ۳ (prompt فارسی + ترمیم JSON + شکست نرم) و کلاینت‌های mock/OpenAI-compatible آماده‌اند |
+| قدم فعال | قدم ۴ — ویژگی I1 کامل، I2 بعدی |
+| وضعیت کلی | ۲۰۰ تست سبز؛ `persian.py` (نرمال‌سازی/پارس مبلغ و تاریخ شمسی) آماده است |
 
 راهنما: ✅ Done · 🟡 In Progress · ⬜ Todo · ⛔ Blocked
 
@@ -16,7 +16,7 @@
 | ۱ | اسکلت کد + لایه ۰ (کیفیت/تکرار) + لایه ۱ (EXIF/XMP) + تست | ✅ | `schemas.py`, `layer0`, `layer1`, ۷۱ تست سبز |
 | ۲ | لایه ۲: ELA + SRM + heatmap + hotspot | ✅ | `pixel/`, `layer2_pixel.py`, overlay قرمز؛ ۱۳۰ تست سبز (مجموع) |
 | ۳ | لایه ۳: کلاینت VLM + mock + گزارش فارسی | ✅ | `vlm/`, `layer3_vlm.py`, `.env.example` |
-| ۴ | لایه ۴: ممیزی ریاضی/شمسی + امتیاز تطبیقی + Orchestrator | ⬜ **بعدی** | `scoring.py`, `pipeline.py`, تست E2E |
+| ۴ | لایه ۴: ممیزی ریاضی/شمسی + امتیاز تطبیقی + Orchestrator | 🟡 در جریان | `persian.py`, `scoring.py`, `pipeline.py`, تست E2E |
 | ۵ | داشبورد Streamlit + ۳ نمونه دمو | ⬜ | `app.py`, `scripts/make_demo_samples.py`, `README.md` |
 
 ## قدم ۰ — اسکلت و مستندات
@@ -89,8 +89,8 @@
 
 | # | ویژگی | فایل‌ها | تست | وضعیت |
 |---|---|---|---|---|
-| I1 | `persian.py`: نرمال‌سازی ارقام/حروف، پارس مبلغ و تاریخ شمسی | `persian.py`, `pyproject.toml`, `requirements.txt` | `test_persian.py` | ⬜ **بعدی** |
-| I2 | قرارداد لایه ۴ و گزارش نهایی + تنظیمات وزن/آستانه | `schemas.py`, `config.py` | `test_schemas.py`, `test_config.py` | ⬜ |
+| I1 | `persian.py`: نرمال‌سازی ارقام/حروف، پارس مبلغ و تاریخ شمسی | `persian.py`, `pyproject.toml`, `requirements.txt` | `test_persian.py` — ۲۵ تست (مجموع ۲۰۰ passed) | ✅ |
+| I2 | قرارداد لایه ۴ و گزارش نهایی + تنظیمات وزن/آستانه | `schemas.py`, `config.py` | `test_schemas.py`, `test_config.py` | ⬜ **بعدی** |
 | I3 | ممیزی ریاضی/شمسی + یافته‌های `L4_*` | `layers/layer4_audit.py` | `test_layer4_audit.py` | ⬜ |
 | I4 | امتیازدهی تطبیقی + سطح ریسک/تصمیم | `scoring.py` | `test_scoring.py` | ⬜ |
 | I5 | گزارش فارسی قطعی (`ReportComposer`) | `report.py` | `test_report.py` | ⬜ |
@@ -150,5 +150,7 @@
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest -m integration -v` | **1 skipped, 175 deselected** in 2.15s | تغییر `.env` محلی به Groq (`https://api.groq.com/openai/v1`، `qwen/qwen3.8-27b`، `vlm_mock_mode=false`)؛ بدون کلید API، تست integration طبق طراحی skip شد؛ ۱۷۵ تست عادی و ruff پاک ماندند |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest -m integration -v` | **1 passed, 175 deselected** in 7.72s | H6: بازگشت `.env` به Gemini (`gemini-4-hydrogen`) و تست واقعی موفق endpoint سازگار OpenAI (کلید افشا نشد) |
 | 2026-12-17 | probe دستی لایه ۳ روی JPEG فاکتورمانند ۶۰۰×۸۰۰ | `status=ok`، `latency_ms=6797` | H6: استخراج ۲ ردیف، `declared_total=348000`، تاریخ/مهر/دست‌نویس خوانده شد و روایت فارسی برگشت (بخشی از pytest نیست) |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest` | **200 passed, 1 deselected** in 3.19s | I1: +۲۵ تست `persian.py` (نرمال‌سازی ارقام/حروف، پارس مبلغ با جداکننده/واحد/ممیز، پارس تاریخ شمسی معتبر/نامعتبر، قالب‌بندی فارسی) + وابستگی `jdatetime 6.1.1` |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | I1 |
 
 > پس از هر قدم، یک ردیف جدید با خروجی خلاصه pytest اضافه شود (تعداد passed/failed و زمان).

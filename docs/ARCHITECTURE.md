@@ -99,7 +99,7 @@ insurance-fraud-mvp/
 │   ├── schemas.py                  # ✅ لایه‌های ۰ تا ۳ (تکمیل تدریجی در قدم‌های بعد)
 │   ├── imaging.py                  # ✅ بارگذاری امن، pHash، همینگ
 │   ├── archive.py                  # ✅ آرشیو JSON با نوشتن اتمیک
-│   ├── persian.py                  # [قدم ۴] نرمال‌سازی ارقام/حروف، پارس مبلغ و تاریخ شمسی
+│   ├── persian.py                  # ✅ نرمال‌سازی ارقام/حروف، پارس مبلغ و تاریخ شمسی (jdatetime)
 │   ├── scoring.py                  # [قدم ۴] وزن تطبیقی + امتیاز نهایی
 │   ├── report.py                   # [قدم ۴] ReportComposer: گزارش فارسی قطعی
 │   ├── pipeline.py                 # [قدم ۴] Orchestrator
@@ -135,7 +135,7 @@ insurance-fraud-mvp/
     ├── test_layer2_pixel.py        # ✅ آرتیفکت‌ها، hotspot/یافته، overlay، run_id
     ├── test_vlm.py                 # ✅ قرارداد VLM + MockVLMClient + OpenAICompatibleVLMClient (+ تست integration)
     ├── test_layer3_vlm.py          # ✅ H5: prompt/context، code fence، ترمیم JSON، شکست نرم
-    ├── test_persian.py             # [قدم ۴] نرمال‌سازی، پارس مبلغ/تاریخ
+    ├── test_persian.py             # ✅ I1: نرمال‌سازی، پارس مبلغ/تاریخ
     ├── test_layer4_audit.py        # [قدم ۴]
     ├── test_scoring.py             # [قدم ۴]
     ├── test_report.py              # [قدم ۴]
@@ -339,6 +339,6 @@ risk = clamp( Σ wᵢ · sᵢ + penalties , 0 , 100 )      Σ wᵢ = 1 , sᵢ �
 ## ۱۱. محیط و وابستگی‌ها
 
 - Python `>= 3.11`، ساختار `src layout`، پکیج `fraudguard`.
-- نصب‌شده تا پایان قدم ۳: `opencv-python-headless 5.1.0.95`, `numpy 2.4.6`, `Pillow 13.0.0`, `pydantic 2.14.4`, `pydantic-settings 2.16.4`, `openai 3.72.0` + ابزار توسعه `pytest`, `pytest-cov`, `ruff`.
-- در قدم‌های بعد: `jdatetime` (قدم ۴)، `streamlit` (قدم ۵).
+- نصب‌شده تا I1 قدم ۴: `opencv-python-headless 5.1.0.95`, `numpy 2.4.6`, `Pillow 13.0.0`, `pydantic 2.14.4`, `pydantic-settings 2.16.4`, `openai 3.72.0`, `jdatetime 6.1.1` + ابزار توسعه `pytest`, `pytest-cov`, `ruff`.
+- در قدم‌های بعد: `streamlit` (قدم ۵).
 - شبکه pypi روی این سیستم ناپایدار است؛ دستور نصب کارساز در `HANDOFF.md` §۳ ثبت شده است.
