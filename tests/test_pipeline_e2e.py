@@ -18,19 +18,24 @@ from fraudguard import pipeline
 from fraudguard.archive import PhashArchive
 from fraudguard.config import Settings
 from fraudguard.imaging import UnreadableImageError
-from fraudguard.pipeline import run_analysis
+from fraudguard.pipeline import build_evidence_package, run_analysis
 from fraudguard.privacy import sanitize_artifact_payload
 from fraudguard.schemas import (
     AnalysisReport,
     AnalysisRequest,
+    CheckStatus,
     Decision,
+    Finding,
     Hotspot,
     Layer0Report,
     Layer1Report,
     Layer2Report,
+    Layer3Report,
+    Layer4Report,
     LayerStatus,
     MetadataState,
     RiskLevel,
+    Severity,
     TimestampAnomaly,
 )
 from fraudguard.vlm import factory as vlm_factory
@@ -219,6 +224,188 @@ def test_full_pipeline_with_scripted_vlm_approves_clean_invoice(tmp_path: Path) 
     assert entries[0].source == "ui"
 
     assert AnalysisReport.model_validate_json(report.model_dump_json()) == report
+
+
+def test_clean_analysis_builds_evidence_package_and_persists_masked_copy(
+    tmp_path: Path,
+) -> None:
+    settings = _settings(tmp_path)
+    report = run_analysis(
+        AnalysisRequest(
+            file_bytes=_invoice_image(),
+            declared_total=CLEAN_TOTAL,
+            declared_date=CLEAN_DATE,
+            claim_id="CLM-PKG",
+        ),
+        settings=settings,
+        client=_ScriptedClient(_payload()),
+        run_id="run-package",
+        today=TODAY,
+    )
+
+    package = report.evidence_package
+    assert package is not None
+    assert package.analysis_id == "run-package"
+    assert package.extraction == report.layer3.extraction
+    assert package.audit_checks == report.layer4.audit_checks
+    assert package.audit_checks
+    assert package.image_quality["blur_score"] == report.layer0.blur_score
+    assert package.image_quality["is_blurry"] is False
+    assert package.image_quality["pixel_risk"] == report.layer2.pixel_risk
+    assert package.image_quality["width"] == 360
+    assert package.image_quality["height"] == 260
+    assert package.missing_checks == []
+    assert package.analysis_coverage == 1.0
+    assert package.archive_matches == []
+    metadata_item = next(
+        item
+        for item in package.classical_evidence
+        if item.code == "L1_METADATA_MISSING"
+    )
+    assert metadata_item.source == "metadata"
+    assert metadata_item.status is CheckStatus.FOUND
+    assert metadata_item.evidence_id.startswith("ev-l1-")
+    assert metadata_item.severity is Severity.MEDIUM
+
+    stored = json.loads(
+        (settings.artifacts_dir / "run-package" / "report.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert stored["evidence_package"]["analysis_id"] == "run-package"
+    assert stored["evidence_package"]["extraction"]["vendor_name"] == "***"
+    assert len(stored["evidence_package"]["audit_checks"]) == len(
+        report.layer4.audit_checks
+    )
+    assert stored["evidence_package"]["analysis_coverage"] == 1.0
+
+
+def test_evidence_package_lists_missing_checks_on_vlm_error(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    report = run_analysis(
+        _request(),
+        settings=settings,
+        client=_ScriptedClient(VLMError("offline")),
+        run_id="run-package-error",
+        today=TODAY,
+    )
+
+    package = report.evidence_package
+    assert package is not None
+    assert package.extraction is None
+    assert package.audit_checks == []
+    assert set(package.missing_checks) == {"extraction", "math_audit"}
+    assert package.analysis_coverage == pytest.approx(4 / 6, abs=1e-4)
+
+
+def test_evidence_package_counts_failed_subchecks_and_missing_typography(
+    tmp_path: Path,
+) -> None:
+    settings = _settings(tmp_path)
+    report = run_analysis(
+        _request(),
+        settings=settings,
+        client=_ScriptedClient(_payload()),
+        run_id="run-subcheck-package",
+        today=TODAY,
+    )
+    layer3 = report.layer3.model_copy(
+        update={
+            "subcheck_status": {
+                "typography": CheckStatus.ERROR,
+                "digit_scripts": CheckStatus.PASSED,
+            }
+        }
+    )
+
+    package = build_evidence_package(
+        analysis_id="run-subcheck-package",
+        layer0=report.layer0,
+        layer1=report.layer1,
+        layer2=report.layer2,
+        layer3=layer3,
+        layer4=report.layer4,
+        image_size=(360, 260),
+        claim_id=report.claim_id,
+    )
+
+    assert package.missing_checks == ["typography"]
+    assert package.analysis_coverage == 0.875
+    assert package.audit_checks == report.layer4.audit_checks
+
+
+def test_evidence_package_archive_matches_include_claim_context(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    run_analysis(
+        AnalysisRequest(file_bytes=_invoice_image(), claim_id="CLM-A"),
+        settings=settings,
+        client=_ScriptedClient(_payload()),
+        run_id="run-first",
+        today=TODAY,
+    )
+    second = run_analysis(
+        AnalysisRequest(file_bytes=_invoice_image(), claim_id="CLM-B"),
+        settings=settings,
+        client=_ScriptedClient(_payload()),
+        run_id="run-second",
+        today=TODAY,
+    )
+
+    package = second.evidence_package
+    assert package is not None
+    assert len(package.archive_matches) == 1
+    match = package.archive_matches[0]
+    assert match["doc_id"] == "run-first"
+    assert match["matched_claim_id"] == "CLM-A"
+    assert match["same_claim"] is False
+    assert match["hamming_distance"] <= 8
+    assert "created_at" in match
+    duplicate_items = [
+        item
+        for item in package.classical_evidence
+        if item.code == "L0_DUPLICATE_CANDIDATE"
+    ]
+    assert duplicate_items
+    assert duplicate_items[0].status is CheckStatus.FOUND
+
+
+def test_evidence_package_converts_pixel_hotspot_with_bbox_and_artifact() -> None:
+    finding = Finding(
+        code="L2_SUSPICIOUS_REGION",
+        severity=Severity.HIGH,
+        title_fa="ناحیه مشکوک",
+        detail_fa="ناهنجاری پیکسلی",
+        evidence={"bbox": [1, 2, 30, 40], "score": 70.0, "method": "fusion"},
+        layer=2,
+    )
+    layer0 = Layer0Report(blur_score=200.0, is_blurry=False, phash_hex="0" * 16)
+    layer1 = Layer1Report(metadata_state=MetadataState.INTACT)
+    layer2 = Layer2Report(
+        overlay_path="artifacts/x/overlay.png",
+        hotspots=[Hotspot(bbox=(1, 2, 30, 40), score=70.0, method="fusion")],
+        pixel_risk=70.0,
+        findings=[finding],
+    )
+
+    package = build_evidence_package(
+        analysis_id="run-hotspot",
+        layer0=layer0,
+        layer1=layer1,
+        layer2=layer2,
+        layer3=Layer3Report(model="m", mock=True),
+        layer4=Layer4Report(),
+        image_size=(100, 100),
+    )
+
+    assert len(package.classical_evidence) == 1
+    item = package.classical_evidence[0]
+    assert item.source == "pixel_fusion"
+    assert item.bbox == (1, 2, 30, 40)
+    assert item.image_artifact_path == "artifacts/x/overlay.png"
+    assert item.raw_metrics["score"] == 70.0
+    assert item.status is CheckStatus.FOUND
+    assert package.missing_checks == ["extraction", "math_audit", "date_audit"]
+    assert package.analysis_coverage == 0.5
 
 
 def test_file_path_input_autogenerates_run_id_and_records_filename(tmp_path: Path) -> None:

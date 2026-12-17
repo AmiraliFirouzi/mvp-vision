@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| نسخه سند | `0.34` — مهاجرت به طرح جدید بدون آموزش (ADR-050..057: Mock فقط‌سایدکار + اختلاف‌های مالی تفکیک‌شده + حفظ شواهد در ترمیم VLM + `CheckStatus` + ماسک PII/نگهداری آرتیفکت + `EvidenceItem` + `AuditCheck`)؛ تاریخچهٔ معماری پیاده‌شده تا گام ۱۴ (ADR-049) |
+| نسخه سند | `0.35` — مهاجرت به طرح جدید بدون آموزش (ADR-050..058: Mock فقط‌سایدکار + اختلاف‌های مالی تفکیک‌شده + حفظ شواهد در ترمیم VLM + `CheckStatus` + ماسک PII/نگهداری آرتیفکت + `EvidenceItem` + `AuditCheck` + `EvidencePackage`)؛ تاریخچهٔ معماری پیاده‌شده تا گام ۱۴ (ADR-049) |
 | آخرین به‌روزرسانی | 2026-12-18 |
 | وضعیت پیاده‌سازی | [`PROGRESS.md`](./PROGRESS.md) |
 | تصمیم‌های معماری | [`DECISIONS.md`](./DECISIONS.md) |
@@ -316,7 +316,8 @@ class BasePixelForensicsDetector(ABC):
 | `InvoiceExtraction` | `document_type`, `vendor_name`, `holder_name`, `national_id_raw`, `invoice_number`, `issue_date_raw`, `items`, `subtotal`, `discount`, `tax_and_fees`, `insurance_share`, `patient_copay`, `non_covered_total`, `payable_total`, `declared_total`, `stamps`, `handwritten` | ✅ H1 + ADR-030 + ADR-035 + ADR-040؛ ادعا، نه حقیقت؛ فیلدهای مالی جدید پیش‌فرض `None`؛ `holder_name`/`national_id_raw` متن خام هویت را با خط ارقام اصلی نگه می‌دارند؛ اجزای پرداخت عمومی برای هر نوع سند |
 | `InvoiceItem` | `description`, `quantity`, `unit_price`, `line_total`, `insurance_share`, `patient_share` | ✅ H1 + ADR-030؛ مقادیر عددی `Decimal \| None` |
 | `Layer4Report` | `status`, `math_ok`, `items_subtotal_diff`, `subtotal_payable_diff`, `claim_document_diff`, `date_valid`, `weights_used`, `risk_score`, `risk_level`, `decision`, `findings`, `audit_checks` | ✅ I2 + ADR-052/057 (سه اختلاف تفکیک‌شده جای `total_diff` + لیست `AuditCheck`)؛ `RiskLevel` و `Decision` enum؛ `risk_score ∈ [0,100]` |
-| `AnalysisReport` | `run_id`, `created_at`, `claim_id`, `layer0..layer4`, `findings`, `risk_score`, `risk_level`, `decision`, `plain_report_fa`, `durations_ms` | ✅ I2 + I6؛ `created_at` UTC-aware؛ `durations_ms` کلیدهای `layer0..layer4` نامنفی |
+| `EvidencePackage` | `analysis_id`, `image_quality`, `classical_evidence`, `extraction`, `audit_checks`, `missing_checks`, `analysis_coverage`, `archive_matches` | ✅ ADR-058؛ قرارداد بستهٔ ورودی VLM-B/سیاست (بخش ۵.۵)؛ `analysis_coverage ∈ [0,1]`؛ `analysis_id` غیرخالی؛ در `AnalysisReport.evidence_package` قرار می‌گیرد و در pipeline توسط `build_evidence_package` ساخته می‌شود |
+| `AnalysisReport` | `run_id`, `created_at`, `claim_id`, `layer0..layer4`, `findings`, `risk_score`, `risk_level`, `decision`, `plain_report_fa`, `durations_ms`, `evidence_package` | ✅ I2 + I6 + ADR-058؛ `created_at` UTC-aware؛ `durations_ms` کلیدهای `layer0..layer4` نامنفی؛ `evidence_package` خروجی `build_evidence_package` (پیش‌فرض `None` برای سازگاری) |
 
 قواعد:
 

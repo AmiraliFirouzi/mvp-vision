@@ -398,6 +398,31 @@ class Layer4Report(StrictModel):
     audit_checks: list[AuditCheck] = Field(default_factory=list)
 
 
+class EvidencePackage(StrictModel):
+    """Standard package of classical evidence, extraction and audit results (plan §5.5).
+
+    Consumed by VLM-B and the policy engine; ``missing_checks`` lists core or
+    attempted sub-checks that failed/never completed and ``analysis_coverage``
+    is the completed/attempted checks ratio in ``[0, 1]``.
+    """
+
+    analysis_id: str = Field(min_length=1)
+    image_quality: dict[str, Any] = Field(default_factory=dict)
+    classical_evidence: list[EvidenceItem] = Field(default_factory=list)
+    extraction: InvoiceExtraction | None = None
+    audit_checks: list[AuditCheck] = Field(default_factory=list)
+    missing_checks: list[str] = Field(default_factory=list)
+    analysis_coverage: float = Field(default=0.0, ge=0.0, le=1.0)
+    archive_matches: list[dict[str, Any]] = Field(default_factory=list)
+
+    @field_validator("analysis_id")
+    @classmethod
+    def _non_blank_analysis_id(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("analysis_id must not be blank")
+        return value
+
+
 class AnalysisReport(StrictModel):
     run_id: str = Field(min_length=1)
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
@@ -413,6 +438,7 @@ class AnalysisReport(StrictModel):
     decision: Decision
     plain_report_fa: str
     durations_ms: dict[str, int] = Field(default_factory=dict)
+    evidence_package: EvidencePackage | None = None
 
     @field_validator("durations_ms")
     @classmethod

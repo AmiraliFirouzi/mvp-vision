@@ -36,6 +36,9 @@ from fraudguard.schemas import (
     AnalysisReport,
     AnalysisRequest,
     ArchiveEntry,
+    CheckStatus,
+    EvidenceItem,
+    EvidencePackage,
     Finding,
     Hotspot,
     InvoiceExtraction,
@@ -313,6 +316,146 @@ def _collect_findings(
     return findings
 
 
+_CORE_CHECK_NAMES = (
+    "layer0_quality",
+    "layer1_metadata",
+    "layer2_pixel",
+    "extraction",
+    "math_audit",
+    "date_audit",
+)
+_LAYER_EVIDENCE_SOURCES = {0: "quality", 1: "metadata", 2: "pixel"}
+_UNAVAILABLE_STATUSES = (LayerStatus.ERROR, LayerStatus.SKIPPED)
+
+
+def _evidence_item_from_finding(
+    finding: Finding, index: int, *, layer2: Layer2Report | None = None
+) -> EvidenceItem:
+    source = _LAYER_EVIDENCE_SOURCES.get(finding.layer, f"layer{finding.layer}")
+    if finding.layer == 2:
+        method = finding.evidence.get("method")
+        if isinstance(method, str) and method:
+            source = f"pixel_{method}"
+    raw_bbox = finding.evidence.get("bbox")
+    bbox: tuple[int, int, int, int] | None = None
+    if isinstance(raw_bbox, (list, tuple)) and len(raw_bbox) == 4:
+        try:
+            x, y, w, h = (int(value) for value in raw_bbox)
+        except (TypeError, ValueError):
+            bbox = None
+        else:
+            if x >= 0 and y >= 0 and w > 0 and h > 0:
+                bbox = (x, y, w, h)
+    return EvidenceItem(
+        evidence_id=f"ev-l{finding.layer}-{index}",
+        source=source,
+        code=finding.code,
+        status=CheckStatus.FOUND,
+        severity=finding.severity,
+        summary_fa=finding.title_fa,
+        raw_metrics=dict(finding.evidence),
+        bbox=bbox,
+        image_artifact_path=(
+            layer2.overlay_path
+            if finding.layer == 2 and layer2 is not None
+            else None
+        ),
+    )
+
+
+def build_evidence_package(
+    *,
+    analysis_id: str,
+    layer0: Layer0Report,
+    layer1: Layer1Report,
+    layer2: Layer2Report,
+    layer3: Layer3Report,
+    layer4: Layer4Report,
+    archive: PhashArchive | None = None,
+    image_size: tuple[int, int] | None = None,
+    claim_id: str | None = None,
+) -> EvidencePackage:
+    """Assemble the standard EvidencePackage consumed by VLM-B/policy (plan §5.5)."""
+    classical_evidence: list[EvidenceItem] = []
+    index = 0
+    for layer_report in (layer0, layer1, layer2):
+        for finding in layer_report.findings:
+            index += 1
+            classical_evidence.append(
+                _evidence_item_from_finding(finding, index, layer2=layer2)
+            )
+    image_quality: dict[str, object] = {
+        "blur_score": layer0.blur_score,
+        "is_blurry": layer0.is_blurry,
+        "layer0_status": layer0.status.value,
+        "pixel_risk": layer2.pixel_risk,
+        "hotspot_count": len(layer2.hotspots),
+    }
+    if image_size is not None:
+        image_quality["width"] = image_size[0]
+        image_quality["height"] = image_size[1]
+
+    entries: dict[str, ArchiveEntry] = {}
+    if archive is not None:
+        try:
+            entries = {entry.doc_id: entry for entry in archive.entries()}
+        except Exception:
+            logger.exception("evidence package: archive read failed")
+    archive_matches: list[dict[str, object]] = []
+    for candidate in layer0.duplicate_candidates:
+        entry = entries.get(candidate.doc_id)
+        matched_claim_id = entry.claim_id if entry is not None else None
+        archive_matches.append(
+            {
+                "doc_id": candidate.doc_id,
+                "filename": candidate.filename,
+                "hamming_distance": candidate.hamming_distance,
+                "created_at": candidate.created_at.isoformat(),
+                "matched_claim_id": matched_claim_id,
+                "same_claim": bool(
+                    claim_id is not None and matched_claim_id == claim_id
+                ),
+            }
+        )
+
+    completed: dict[str, bool] = {
+        "layer0_quality": layer0.status not in _UNAVAILABLE_STATUSES,
+        "layer1_metadata": layer1.status not in _UNAVAILABLE_STATUSES,
+        "layer2_pixel": layer2.status not in _UNAVAILABLE_STATUSES,
+        "extraction": (
+            layer3.status is LayerStatus.OK and layer3.extraction is not None
+        ),
+        "math_audit": (
+            layer4.status not in _UNAVAILABLE_STATUSES and layer4.math_ok is not None
+        ),
+        "date_audit": (
+            layer4.status not in _UNAVAILABLE_STATUSES
+            and layer4.date_valid is not None
+        ),
+    }
+    missing_checks = [name for name in _CORE_CHECK_NAMES if not completed[name]]
+    attempted = len(_CORE_CHECK_NAMES)
+    completed_count = sum(completed.values())
+    for name, status in layer3.subcheck_status.items():
+        if status in (CheckStatus.PASSED, CheckStatus.FOUND, CheckStatus.ERROR):
+            attempted += 1
+            if status is CheckStatus.ERROR:
+                missing_checks.append(name)
+            else:
+                completed_count += 1
+    coverage = round(completed_count / attempted, 4) if attempted else 0.0
+    return EvidencePackage(
+        analysis_id=analysis_id,
+        image_quality=image_quality,
+        classical_evidence=classical_evidence,
+        extraction=layer3.extraction,
+        audit_checks=list(layer4.audit_checks),
+        missing_checks=missing_checks,
+        analysis_coverage=coverage,
+        archive_matches=archive_matches,
+    )
+
+
 def run_analysis(
     request: AnalysisRequest,
     *,
@@ -462,6 +605,17 @@ def run_analysis(
         layer4=scored,
         claim_id=request.claim_id,
     )
+    evidence_package = build_evidence_package(
+        analysis_id=run_id,
+        layer0=layer0,
+        layer1=layer1,
+        layer2=layer2,
+        layer3=layer3,
+        layer4=scored,
+        archive=active_archive,
+        image_size=(info.width, info.height),
+        claim_id=request.claim_id,
+    )
     report = AnalysisReport(
         run_id=run_id,
         created_at=datetime.now(UTC),
@@ -477,6 +631,7 @@ def run_analysis(
         decision=scored.decision,
         plain_report_fa=plain_report,
         durations_ms=durations,
+        evidence_package=evidence_package,
     )
     analysis_ok = (
         layer0.status is not LayerStatus.ERROR

@@ -18,6 +18,7 @@ from fraudguard.schemas import (
     DocumentType,
     DuplicateCandidate,
     EvidenceItem,
+    EvidencePackage,
     Finding,
     Hotspot,
     ImageInfo,
@@ -619,6 +620,66 @@ def test_audit_check_round_trip_defaults_and_validation() -> None:
             status=CheckStatus.PASSED,
             unknown_field="x",
         )
+
+
+def test_evidence_package_round_trip_defaults_and_validation() -> None:
+    package = EvidencePackage.model_validate(
+        {
+            "analysis_id": "run-1",
+            "image_quality": {"blur_score": 250.0, "is_blurry": False},
+            "classical_evidence": [_evidence_payload()],
+            "extraction": {
+                "items": [
+                    {
+                        "description": "قلم",
+                        "quantity": "1",
+                        "unit_price": "10",
+                        "line_total": "10",
+                    }
+                ],
+                "declared_total": "10",
+            },
+            "audit_checks": [
+                {
+                    "check_name": "items_total",
+                    "actual_value": "10",
+                    "expected_value": "10",
+                    "difference": "0",
+                    "tolerance": "1",
+                    "source_fields": ["extraction.items"],
+                    "status": "passed",
+                }
+            ],
+            "missing_checks": ["typography"],
+            "analysis_coverage": 0.875,
+            "archive_matches": [{"doc_id": "old", "hamming_distance": 3}],
+        }
+    )
+    restored = EvidencePackage.model_validate_json(package.model_dump_json(indent=2))
+    assert restored == package
+    assert restored.analysis_id == "run-1"
+    assert restored.analysis_coverage == 0.875
+    assert restored.audit_checks[0].difference == Decimal("0")
+    assert restored.extraction is not None
+    assert restored.extraction.declared_total == Decimal("10")
+
+    minimal = EvidencePackage(analysis_id="run-min")
+    assert minimal.image_quality == {}
+    assert minimal.classical_evidence == []
+    assert minimal.extraction is None
+    assert minimal.audit_checks == []
+    assert minimal.missing_checks == []
+    assert minimal.analysis_coverage == 0.0
+    assert minimal.archive_matches == []
+
+    with pytest.raises(ValidationError):
+        EvidencePackage(analysis_id="   ")
+    with pytest.raises(ValidationError):
+        EvidencePackage(analysis_id="x", analysis_coverage=1.5)
+    with pytest.raises(ValidationError):
+        EvidencePackage(analysis_id="x", analysis_coverage=-0.1)
+    with pytest.raises(ValidationError):
+        EvidencePackage(analysis_id="x", unknown_field="y")
 
 
 def test_risk_and_decision_enum_values() -> None:
