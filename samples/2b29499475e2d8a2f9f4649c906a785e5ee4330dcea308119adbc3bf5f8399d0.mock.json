@@ -1,0 +1,42 @@
+{
+  "extraction": {
+    "document_type": "general_invoice",
+    "vendor_name": "Riverside Diagnostics",
+    "holder_name": "Omid Karimi",
+    "national_id_raw": "0499370899",
+    "invoice_number": "INV-2026-046",
+    "issue_date_raw": "2026-12-11",
+    "items": [
+      {
+        "description": "Blood panel",
+        "quantity": "1",
+        "unit_price": "800000",
+        "line_total": "800000",
+        "insurance_share": "500000",
+        "patient_share": "300000"
+      },
+      {
+        "description": "Imaging",
+        "quantity": "2",
+        "unit_price": "300000",
+        "line_total": "600000",
+        "insurance_share": "200000",
+        "patient_share": "400000"
+      }
+    ],
+    "subtotal": "1400000",
+    "discount": null,
+    "tax_and_fees": "60000",
+    "insurance_share": "300000",
+    "patient_copay": "700000",
+    "non_covered_total": "400000",
+    "payable_total": "760000",
+    "declared_total": "760000",
+    "stamps": [
+      "Riverside Lab Stamp"
+    ],
+    "handwritten": false
+  },
+  "visual_anomalies": [],
+  "narrative_fa": "فاکتور عمومی انگلیسی با مهر آزمایشگاه دیده می‌شود و مبلغ قابل پرداخت با سهم بیمار و مبلغ غیر بیمه‌ای هم‌خوان است."
+}

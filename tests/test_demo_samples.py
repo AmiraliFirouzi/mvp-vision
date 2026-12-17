@@ -1,4 +1,4 @@
-"""End-to-end tests for the four demo samples and their reproducible generator."""
+"""End-to-end tests for the six demo samples and their reproducible generator."""
 
 from __future__ import annotations
 
@@ -28,7 +28,9 @@ PHARMACY = "01_pharmacy_clean.jpg"
 AUTO_REPAIR = "02_auto_repair_edited_exif.jpg"
 HOSPITAL = "03_hospital_paint_erased.jpg"
 POLICE = "04_police_report.jpg"
-SAMPLE_FILES = (PHARMACY, AUTO_REPAIR, HOSPITAL, POLICE)
+ENGLISH_CLEAN = "05_english_general_invoice_clean.jpg"
+ENGLISH_ROLE_SWAP = "06_english_invoice_roles_swapped.jpg"
+SAMPLE_FILES = (PHARMACY, AUTO_REPAIR, HOSPITAL, POLICE, ENGLISH_CLEAN, ENGLISH_ROLE_SWAP)
 
 
 def _load_script() -> ModuleType:
@@ -65,7 +67,7 @@ def test_make_demo_samples_is_reproducible(tmp_path: Path) -> None:
     committed = sorted(path for path in SAMPLES.iterdir() if path.is_file())
     assert sorted(path.name for path in generated) == [path.name for path in committed]
     assert {path.name for path in committed} >= set(SAMPLE_FILES)
-    assert len([p for p in committed if p.name.endswith(".mock.json")]) == 4
+    assert len([p for p in committed if p.name.endswith(".mock.json")]) == 6
     for path in committed:
         assert (generated_dir / path.name).read_bytes() == path.read_bytes()
 
@@ -171,3 +173,36 @@ def test_police_report_demo_is_manual_review(tmp_path: Path) -> None:
     assert report.decision is Decision.MANUAL_REVIEW
     assert report.decision is not Decision.APPROVE
     assert "- تصمیم پیشنهادی: بررسی دستی" in report.plain_report_fa
+
+
+def test_english_general_invoice_demo_is_approved(tmp_path: Path) -> None:
+    report = _run_sample(ENGLISH_CLEAN, tmp_path)
+
+    assert report.layer3.extraction is not None
+    assert report.layer3.extraction.document_type is DocumentType.GENERAL_INVOICE
+    assert report.layer3.extraction.insurance_share == 700000
+    assert report.layer3.extraction.patient_copay == 300000
+    assert report.layer4.math_ok is True
+    assert report.layer4.findings == []
+    assert report.findings == []
+    assert report.decision is Decision.APPROVE
+    assert report.risk_score == 0.0
+    assert report.risk_level.value == "low"
+
+
+def test_english_role_swap_demo_is_manual_review_not_tampering_mismatch(
+    tmp_path: Path,
+) -> None:
+    report = _run_sample(ENGLISH_ROLE_SWAP, tmp_path)
+
+    assert report.layer3.extraction is not None
+    assert report.layer3.extraction.document_type is DocumentType.GENERAL_INVOICE
+    assert report.layer3.extraction.insurance_share == 300000
+    assert report.layer3.extraction.patient_copay == 700000
+    assert report.layer4.math_ok is True
+    codes = [finding.code for finding in report.findings]
+    assert codes == ["L3_AMOUNT_DISAGREEMENT", "L4_PAYMENT_ROLE_SWAP_SUSPECTED"]
+    assert "L4_TOTAL_MISMATCH" not in codes
+    assert report.decision is Decision.MANUAL_REVIEW
+    assert report.risk_level.value == "low"
+    assert report.risk_score == 24.75

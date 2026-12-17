@@ -1,4 +1,4 @@
-"""Generate the four reproducible insurance demo samples and their mock sidecars.
+"""Generate the reproducible insurance demo samples and their mock sidecars.
 
 Run from anywhere:
     .\\.venv\\Scripts\\python.exe scripts\\make_demo_samples.py
@@ -544,11 +544,220 @@ def _sample_police_report() -> tuple[bytes, dict[str, object]]:
     return _encode_jpeg(image, exif=_clean_camera_exif(), quality=92), payload
 
 
+# ---------------------------------------------------------------------------
+# Sample 5: clean English general invoice with role-based payment components
+# ---------------------------------------------------------------------------
+
+
+def _sample_english_general_invoice_clean() -> tuple[bytes, dict[str, object]]:
+    image = Image.new("RGB", (900, 1200), (250, 251, 252))
+    draw = ImageDraw.Draw(image)
+    title = _font(34, english=True, bold=True)
+    subtitle = _font(20, english=True, bold=True)
+    body = _font(22, english=True)
+    bold = _font(22, english=True, bold=True)
+    small = _font(19, english=True)
+
+    draw.rectangle([20, 20, 879, 1179], outline=(40, 55, 75), width=3)
+    draw.rectangle([20, 20, 879, 110], fill=(223, 235, 246))
+    _draw_ltr(draw, 45, 34, "GENERAL INVOICE", title, (20, 45, 75))
+    _draw_ltr(draw, 560, 52, "NORTHSIDE CLINIC", subtitle, (45, 70, 100))
+    _draw_ltr(draw, 45, 140, "Vendor: Northside Clinic", bold)
+    _draw_ltr(draw, 520, 140, "Invoice: INV-2026-045", body)
+    _draw_ltr(draw, 45, 178, "Holder: Sara Ahmadi", body)
+    _draw_ltr(draw, 520, 178, "Date: 2026-12-10", body)
+    _draw_ltr(draw, 45, 216, "National ID: 0499370899", body)
+    draw.line([(40, 258), (860, 258)], fill=(60, 60, 60), width=2)
+
+    headers = ["Description", "Qty", "Unit Price", "Line Total", "Insurer", "Patient"]
+    xs = [45, 430, 500, 610, 720, 800]
+    for header, x in zip(headers, xs, strict=True):
+        _draw_ltr(draw, x, 275, header, small, (30, 30, 30))
+    draw.line([(40, 308), (860, 308)], fill=(120, 120, 120), width=1)
+    rows = [
+        ("Consultation", "1", "900,000", "900,000", "600,000", "300,000"),
+        ("Lab tests", "2", "250,000", "500,000", "100,000", "400,000"),
+    ]
+    y = 335
+    for row in rows:
+        for cell, x in zip(row, xs, strict=True):
+            _draw_ltr(draw, x, y, cell, body)
+        y += 55
+        draw.line([(40, y - 15), (860, y - 15)], fill=(195, 195, 195), width=1)
+
+    totals = [
+        ("Items Subtotal", "1,400,000"),
+        ("Service Tax", "60,000"),
+        ("Insurer Share", "700,000"),
+        ("Patient Copay", "300,000"),
+        ("Non-Covered", "400,000"),
+        ("Amount Payable", "760,000"),
+    ]
+    y = 780
+    for label, value in totals:
+        _draw_ltr(draw, 60, y, label, bold if label == "Amount Payable" else body)
+        _draw_ltr(draw, 360, y, value, body)
+        y += 46
+    draw.rectangle([40, 750, 860, 1080], outline=(70, 70, 70), width=2)
+    draw.rectangle([560, 1085, 850, 1155], outline=(165, 45, 45), width=3)
+    _draw_ltr(draw, 590, 1105, "NORTHSIDE CLINIC STAMP", small, (145, 40, 40))
+
+    payload: dict[str, object] = {
+        "extraction": {
+            "document_type": "general_invoice",
+            "vendor_name": "Northside Clinic",
+            "holder_name": "Sara Ahmadi",
+            "national_id_raw": "0499370899",
+            "invoice_number": "INV-2026-045",
+            "issue_date_raw": "2026-12-10",
+            "items": [
+                {
+                    "description": "Consultation",
+                    "quantity": "1",
+                    "unit_price": "900000",
+                    "line_total": "900000",
+                    "insurance_share": "600000",
+                    "patient_share": "300000",
+                },
+                {
+                    "description": "Lab tests",
+                    "quantity": "2",
+                    "unit_price": "250000",
+                    "line_total": "500000",
+                    "insurance_share": "100000",
+                    "patient_share": "400000",
+                },
+            ],
+            "subtotal": "1400000",
+            "discount": None,
+            "tax_and_fees": "60000",
+            "insurance_share": "700000",
+            "patient_copay": "300000",
+            "non_covered_total": "400000",
+            "payable_total": "760000",
+            "declared_total": "760000",
+            "stamps": ["Northside Clinic Stamp"],
+            "handwritten": False,
+        },
+        "visual_anomalies": [],
+        "narrative_fa": (
+            "فاکتور عمومی انگلیسی با اقلام، مالیات و سهم‌های بیمه‌گر و بیمار دیده می‌شود."
+        ),
+    }
+    return _encode_jpeg(image, exif=_clean_camera_exif(), quality=92), payload
+
+
+# ---------------------------------------------------------------------------
+# Sample 6: English invoice whose extraction swaps insurer/patient roles
+# ---------------------------------------------------------------------------
+
+
+def _sample_english_invoice_roles_swapped() -> tuple[bytes, dict[str, object]]:
+    image = Image.new("RGB", (900, 1200), (249, 249, 246))
+    draw = ImageDraw.Draw(image)
+    title = _font(34, english=True, bold=True)
+    subtitle = _font(20, english=True, bold=True)
+    body = _font(22, english=True)
+    bold = _font(22, english=True, bold=True)
+    small = _font(19, english=True)
+
+    draw.rectangle([20, 20, 879, 1179], outline=(55, 65, 50), width=3)
+    draw.rectangle([20, 20, 879, 110], fill=(229, 239, 224))
+    _draw_ltr(draw, 45, 34, "GENERAL INVOICE", title, (30, 60, 35))
+    _draw_ltr(draw, 530, 52, "RIVERSIDE DIAGNOSTICS", subtitle, (50, 85, 55))
+    _draw_ltr(draw, 45, 140, "Vendor: Riverside Diagnostics", bold)
+    _draw_ltr(draw, 520, 140, "Invoice: INV-2026-046", body)
+    _draw_ltr(draw, 45, 178, "Holder: Omid Karimi", body)
+    _draw_ltr(draw, 520, 178, "Date: 2026-12-11", body)
+    _draw_ltr(draw, 45, 216, "National ID: 0499370899", body)
+    draw.line([(40, 258), (860, 258)], fill=(60, 60, 60), width=2)
+
+    headers = ["Description", "Qty", "Unit Price", "Line Total", "Insurer", "Patient"]
+    xs = [45, 430, 500, 610, 720, 800]
+    for header, x in zip(headers, xs, strict=True):
+        _draw_ltr(draw, x, 275, header, small, (30, 30, 30))
+    draw.line([(40, 308), (860, 308)], fill=(120, 120, 120), width=1)
+    rows = [
+        ("Blood panel", "1", "800,000", "800,000", "500,000", "300,000"),
+        ("Imaging", "2", "300,000", "600,000", "200,000", "400,000"),
+    ]
+    y = 335
+    for row in rows:
+        for cell, x in zip(row, xs, strict=True):
+            _draw_ltr(draw, x, y, cell, body)
+        y += 55
+        draw.line([(40, y - 15), (860, y - 15)], fill=(195, 195, 195), width=1)
+
+    totals = [
+        ("Items Subtotal", "1,400,000"),
+        ("Service Tax", "60,000"),
+        ("Patient Copay", "700,000"),
+        ("Insurer Share", "300,000"),
+        ("Non-Covered", "400,000"),
+        ("Amount Payable", "760,000"),
+    ]
+    y = 780
+    for label, value in totals:
+        _draw_ltr(draw, 60, y, label, bold if label == "Amount Payable" else body)
+        _draw_ltr(draw, 360, y, value, body)
+        y += 46
+    draw.rectangle([40, 750, 860, 1080], outline=(70, 70, 70), width=2)
+    draw.ellipse([600, 1075, 850, 1155], outline=(160, 50, 50), width=3)
+    _draw_ltr(draw, 625, 1102, "RIVERSIDE LAB STAMP", small, (145, 40, 40))
+
+    payload: dict[str, object] = {
+        "extraction": {
+            "document_type": "general_invoice",
+            "vendor_name": "Riverside Diagnostics",
+            "holder_name": "Omid Karimi",
+            "national_id_raw": "0499370899",
+            "invoice_number": "INV-2026-046",
+            "issue_date_raw": "2026-12-11",
+            "items": [
+                {
+                    "description": "Blood panel",
+                    "quantity": "1",
+                    "unit_price": "800000",
+                    "line_total": "800000",
+                    "insurance_share": "500000",
+                    "patient_share": "300000",
+                },
+                {
+                    "description": "Imaging",
+                    "quantity": "2",
+                    "unit_price": "300000",
+                    "line_total": "600000",
+                    "insurance_share": "200000",
+                    "patient_share": "400000",
+                },
+            ],
+            "subtotal": "1400000",
+            "discount": None,
+            "tax_and_fees": "60000",
+            "insurance_share": "300000",
+            "patient_copay": "700000",
+            "non_covered_total": "400000",
+            "payable_total": "760000",
+            "declared_total": "760000",
+            "stamps": ["Riverside Lab Stamp"],
+            "handwritten": False,
+        },
+        "visual_anomalies": [],
+        "narrative_fa": (
+            "فاکتور عمومی انگلیسی با مهر آزمایشگاه دیده می‌شود و مبلغ قابل پرداخت "
+            "با سهم بیمار و مبلغ غیر بیمه‌ای هم‌خوان است."
+        ),
+    }
+    return _encode_jpeg(image, exif=_clean_camera_exif(), quality=92), payload
+
+
 _BUILDERS = (
     ("01_pharmacy_clean.jpg", _sample_pharmacy_clean),
     ("02_auto_repair_edited_exif.jpg", _sample_auto_repair_edited),
     ("03_hospital_paint_erased.jpg", _sample_hospital_paint_erased),
     ("04_police_report.jpg", _sample_police_report),
+    ("05_english_general_invoice_clean.jpg", _sample_english_general_invoice_clean),
+    ("06_english_invoice_roles_swapped.jpg", _sample_english_invoice_roles_swapped),
 )
 
 

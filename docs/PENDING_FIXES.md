@@ -220,9 +220,10 @@
 | ۶ | سیاست آرشیو/تکرار claim-aware و آرشیو فقط تحلیل موفق | ADR-041 | ✅ انجام‌شده |
 | ۷ | پاسخ خام VLM در `vlm_raw.json` + ابزار مقایسه مدل‌ها | ADR-042 | ✅ انجام‌شده |
 | ۸ | مدیریت نقش‌محور جابه‌جایی `insurance_share`/`patient_copay` (بازخوانی L3 + ابهام‌سنجی L4 بدون تصحیح پنهان) | ADR-043 | ✅ انجام‌شده |
-| ۹ | گسترش Golden Set چندنوعی/ارزیابی نقش‌محور + مقایسه مدل‌ها | — | ⬜ بعدی |
+| ۹ | Golden Set شش‌نمونه‌ای چندنوعی/چندزبانه + ارزیاب آفلاین با precision/recall به‌ازای نوع سند | ADR-044 | ✅ انجام‌شده |
+| ۱۰ | پوشش خرابی‌های بیشتر Golden Set (تکرار/واتساپ/اسکن/فونت/رقم/PDF) + ارزیابی واقعی VLM/مقایسه مدل‌ها | — | ⬜ بعدی |
 
-وضعیت تست جاری: **۵۲۹ passed + ۱ deselected** (`pytest -o addopts="-m 'not integration'" -q`) و `ruff check .` پاک. آرشیو محلی `data/archive.json` پیش از probe گام ۸ با پشتیبان `data/archive.backup-20261217.json` خالی شد (هر دو gitignored).
+وضعیت تست جاری: **۵۳۳ passed + ۱ deselected** (`pytest -o addopts="-m 'not integration'" -q`) و `ruff check .` پاک. ارزیاب آفلاین Golden Set: `6/6 passed` با `flagged_precision=flagged_recall=1.0`. آرشیو محلی `data/archive.json` پیش از probe گام ۸ با پشتیبان `data/archive.backup-20261217.json` خالی شد (هر دو gitignored).
 
 ---
 
