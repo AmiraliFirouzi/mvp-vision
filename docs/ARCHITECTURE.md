@@ -82,7 +82,7 @@
 
 ```
 insurance-fraud-mvp/
-├── app.py                          # ✅ J2: تب کارشناس (آپلود/نمونه، اطلاعات ادعا، run_analysis، کارت تصمیم، خلاصه، ۳ یافته، overlay)
+├── app.py                          # ✅ J1/J2/J3: داشبورد دوتبه (کارشناس: آپلود/نمونه، کارت تصمیم، خلاصه، ۳ یافته، overlay؛ آزمایشگاه: JSON/EXIF/heatmap/hotspot/وزن‌ها/آرشیو) + سایدبار session-only + CSS بازطراحی‌شده
 ├── pyproject.toml                  # ✅ متادیتا، وابستگی‌ها، تنظیمات pytest/ruff
 ├── requirements.txt                # ✅ وابستگی‌های اجرا (منبع deploy)
 ├── README.md                       # [قدم ۵] راهنمای اجرا + اسکرین‌شات
@@ -124,9 +124,9 @@ insurance-fraud-mvp/
 ├── scripts/
 │   └── make_demo_samples.py        # [قدم ۵] تولید ۳ نمونه دمو
 └── tests/
-    ├── test_smoke.py               # ✅ J1/J2: نسخه + رندر app.py با AppTest (RTL/هدر/کنترل‌ها) بدون شبکه
+    ├── test_smoke.py               # ✅ J1: نسخه + رندر app.py با AppTest (RTL/هدر/فونت) بدون شبکه
     ├── test_config.py              # ✅ J1: + تم TOML و وابستگی streamlit
-    ├── test_app.py                 # ✅ J2: helperهای خالص + AppTest تب کارشناس (آپلود/نمونه/خطاها)
+    ├── test_app.py                 # ✅ J2/J3: helperهای خالص (settings session، provider، کارت/جدول‌ها، آرشیو) + ۹ سناریوی AppTest (کارشناس، آزمایشگاه، سایدبار، خطاها)
     ├── test_schemas.py             # ✅
     ├── test_imaging.py             # ✅
     ├── test_archive.py             # ✅
@@ -332,9 +332,10 @@ risk = clamp( Σ wᵢ · sᵢ + penalties , 0 , 100 )      Σ wᵢ = 1 , sᵢ �
 یک اپ Streamlit (`app.py`) با تم تیره، چیدمان راست‌به‌چپ و فونت وزیرمتن (ADR-024):
 
 - **اسکلت (J1):** `.streamlit/config.toml` تم تیره (`base="dark"`، پس‌زمینه `#0f172a`، رنگ تأکید `#38bdf8`) و `gatherUsageStats=false`؛ `app.py` CSS سراسری RTL (`direction: rtl`، `text-align: right`)، فونت `"Vazirmatn", Tahoma, sans-serif` از CDN جی‌اس‌دلیور با fallback محلی (به‌جز آیکون‌های Material؛ `code/pre` مونواسپیس و LTR)، هدر HTML شامل برچسب «ابزار کمک‌تصمیم»، عنوان سامانه و یادآوری «خروجی فقط پیشنهاد است». سایدبار در سمت چپ بومی Streamlit می‌ماند و محتوایش RTL است.
-- **تب کارشناس (J2، ADR-025):** انتخاب منبع با `st.radio` («بارگذاری فایل» با `file_uploader` برای JPEG/PNG یا «انتخاب نمونه» از تصاویر پوشه `samples/`)؛ فیلدهای اختیاری ادعا (`claim_id`، `declared_total` با پارس بین‌المللی، `declared_date` شمسی/میلادی) در expander؛ دکمه «تحلیل فاکتور» تا انتخاب منبع غیرفعال. با کلیک، `build_request()` (دقیقاً یکی از `file_bytes`/`file_path`) و `build_settings()` (`Settings(_env_file=None)`، mock پیش‌فرض در J2) ساخته و `pipeline.run_analysis` اجرا می‌شود. نمایش نتیجه: کارت تصمیم/امتیاز با رنگ‌بندی (`fg-decision-*`) و یادآوری تصمیم انسانی، بلوک خلاصه فارسی (`plain_report_fa` escape شده در `.fg-report`)، حداکثر ۳ یافته اصلی از `report.findings` مرتب‌شده، و تصویر `overlay` از `artifacts_dir/run_id` (یا پیام نبود آن). خطاهای ورودی/تصویر/پیکربندی با `st.error` فارسی و بدون اثر جانبی نمایش داده می‌شوند؛ هیچ محاسبه عددی در UI انجام نمی‌شود.
-- **تب آزمایشگاه:** JSON خام، جدول EXIF، heatmap تلفیقی، جدول hotspotها، وزن‌های استفاده‌شده، مدل و زمان هر لایه، سوابق تکراری آرشیو.
-- **سایدبار:** `mock_mode`، انتخاب provider/مدل، کلید API (فقط در حافظه سشن)، آستانه‌ها.
+- **تب کارشناس (J2/J3، ADR-025/026):** انتخاب منبع با `st.radio(key="source_mode")` («بارگذاری فایل» با `file_uploader(key="invoice_upload")` برای JPEG/PNG یا «انتخاب نمونه» با `selectbox(key="sample_choice")` از تصاویر پوشه `samples/`؛ نبود نمونه → `st.warning` و دکمه غیرفعال)؛ **هیچ ورودی اطلاعات ادعایی در UI نیست** (`AnalysisRequest.claim_id/declared_total/declared_date` در بک‌اند باقی می‌مانند). دکمه «تحلیل فاکتور» (`analyze_button`) تا انتخاب منبع غیرفعال. با کلیک، `build_request(*, uploaded_bytes=None, sample_path=None)` (دقیقاً یکی از `file_bytes`/`file_path`) و تنظیمات ساخته‌شده از سایدبار به `pipeline.run_analysis` داده می‌شود. نتیجه در `st.session_state["fg_report"]` (و مسیر آرتیفکت در `fg_artifacts_dir`) برای اشتراک دو تب نگه داشته می‌شود و با تغییر منبع/ورودی یا خطای تحلیل پاک می‌شود. نمایش: کارت تصمیم/امتیاز (`fg-decision-*` و نوار امتیاز `fg-score-*`) با یادآوری تصمیم انسانی، کارت‌های آماری، بلوک خلاصه فارسی (`plain_report_fa` escape شده در `.fg-report`)، حداکثر ۳ یافته اصلی از `report.findings` مرتب‌شده، و تصویر `overlay` از `artifacts_dir/run_id` (یا پیام نبود آن). خطاهای ورودی/تصویر/پیکربندی با `st.error` فارسی («تحلیل انجام نشد: ...») و بدون اثر جانبی نمایش داده می‌شوند؛ هیچ محاسبه عددی در UI انجام نمی‌شود.
+- **تب آزمایشگاه (J3، ADR-026):** کارت خلاصه اجرا؛ جدول خط لوله با وضعیت/زمان هر لایه (`durations_ms`) و مدل/حالت/`latency_ms` لایه ۳؛ وزن‌های `layer4.weights_used`؛ جدول hotspotها (bbox/امتیاز/روش)؛ تصویر heatmap تلفیقی از `layer2.heatmap_path`؛ chipهای خلاصه متادیتا، ناهنجاری‌های زمانی و جدول‌های EXIF/XMP؛ جدول سوابق تکراری `layer0.duplicate_candidates`؛ جدول آرشیو pHash از `settings.archive_path` (خرابی آرشیو → `st.warning`)؛ و expander «JSON خام گزارش» با `report.model_dump_json(indent=2)` که هیچ کلید API در آن نیست.
+- **سایدبار (J3، ADR-026):** فقط حافظه نشست (`st.session_state`) و روی پایه `Settings(_env_file=None)` (`.env` خوانده نمی‌شود): `toggle` حالت mock، `selectbox` ارائه‌دهنده (Gemini/Groq/سفارشی با `on_change` همگام‌ساز URL/مدل)، `text_input`های Base URL/نام مدل/کلید API (`type="password"`)، و expander آستانه‌ها (`blur_threshold`، `phash_duplicate_distance`، `risk_threshold_medium/high/critical`، `duplicate_penalty`، `max_invoice_age_days`). در حالت mock فیلدهای provider غیرفعال‌اند. `build_session_settings()` مقادیر session را روی پایه اعمال می‌کند (پیش‌تنظیم provider برای مقادیر خالی، fallback کلید به `base.vlm_api_key`). کلید API فقط در session می‌ماند و در HTML وضعیت/JSON/لاگ چاپ نمی‌شود؛ وضعیت سایدبار فقط فعال‌بودن mock/واقعی، مدل و ثبت‌شدن کلید را نشان می‌دهد. حالت واقعی با پیکربندی ناقص پیش از هر اثر جانبی خطای `ValueError` می‌دهد که در UI به `st.error` امن تبدیل می‌شود.
+- **بازطراحی ظاهر (J3، ADR-026):** CSS سراسری با متغیرهای `--fg-*`، پس‌زمینه گرادیانی، هدر `fg-hero` با chipها، تب‌های capsule، کانتینرهای تیره با سایه، کارت تصمیم دوستونی با نوار امتیاز، کارت‌های آماری سه‌ستونی، کارت یافته با نوار شدت، جدول‌های `.fg-table`، chip/وضعیت‌ها و breakpoint تک‌ستونی زیر ۹۰۰px؛ تم تیره `.streamlit/config.toml`، RTL، فونت وزیرمتن/Tahoma و CDN طبق ADR-024 حفظ شده‌اند.
 
 ## ۹. استراتژی تست
 

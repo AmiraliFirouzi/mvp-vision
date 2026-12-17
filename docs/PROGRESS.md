@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | آخرین به‌روزرسانی | 2026-12-17 |
-| قدم فعال | قدم ۵ — J1 و J2 کامل، J3 بعدی |
-| وضعیت کلی | ۳۵۴ تست سبز؛ خط لوله سرتاسری `pipeline.run_analysis` کامل و داشبورد Streamlit (تم تیره، RTL، فونت وزیرمتن، هدر «ابزار کمک‌تصمیم» + تب کارشناس با آپلود/نمونه، کارت تصمیم/امتیاز، خلاصه فارسی، ۳ یافته اصلی و overlay) آماده است |
+| قدم فعال | قدم ۵ — J1، J2 و J3 کامل، J4 بعدی |
+| وضعیت کلی | ۳۶۲ تست سبز (+۱ integration deselected)؛ خط لوله سرتاسری `pipeline.run_analysis` کامل و داشبورد Streamlit (تم تیره، RTL، فونت وزیرمتن، ظاهر بازطراحی‌شده، تب کارشناس با آپلود/نمونه، کارت تصمیم/امتیاز، خلاصه فارسی، ۳ یافته و overlay؛ تب آزمایشگاه با JSON خام، EXIF/XMP، heatmap، hotspot، وزن‌ها، زمان لایه‌ها و آرشیو؛ سایدبار session-only تنظیمات VLM و آستانه‌ها؛ بدون ورودی اطلاعات ادعا در UI) آماده است |
 
 راهنما: ✅ Done · 🟡 In Progress · ⬜ Todo · ⛔ Blocked
 
@@ -17,7 +17,7 @@
 | ۲ | لایه ۲: ELA + SRM + heatmap + hotspot | ✅ | `pixel/`, `layer2_pixel.py`, overlay قرمز؛ ۱۳۰ تست سبز (مجموع) |
 | ۳ | لایه ۳: کلاینت VLM + mock + گزارش فارسی | ✅ | `vlm/`, `layer3_vlm.py`, `.env.example` |
 | ۴ | لایه ۴: ممیزی ریاضی/شمسی + امتیاز تطبیقی + Orchestrator | ✅ | `persian.py`, `scoring.py`, `report.py`, `pipeline.py`, تست E2E؛ ۳۳۷ تست سبز |
-| ۵ | داشبورد Streamlit + ۳ نمونه دمو | 🟡 در جریان | `app.py` (اسکلت J1 + تب کارشناس J2)، `.streamlit/config.toml`؛ بعدی: تب آزمایشگاه + سایدبار، نمونه‌ها، README |
+| ۵ | داشبورد Streamlit + ۳ نمونه دمو | 🟡 در جریان | `app.py` (اسکلت J1 + تب کارشناس J2 + تب آزمایشگاه/سایدبار/بازطراحی J3)، `.streamlit/config.toml`؛ بعدی: نمونه‌های دمو، README |
 
 ## قدم ۰ — اسکلت و مستندات
 
@@ -106,8 +106,8 @@
 |---|---|---|---|---|
 | J1 | اسکلت Streamlit + تم تیره/RTL/فونت + وابستگی `streamlit` | `app.py`, `.streamlit/config.toml`, `pyproject.toml`, `requirements.txt` | ۲ تست جدید در `test_config.py` (TOML تم، وابستگی) + `test_smoke.py` با AppTest (رندر RTL/فونت/هدر) — مجموع ۳۴۰ passed | ✅ |
 | J2 | تب کارشناس: آپلود/نمونه، اجرای `run_analysis`، کارت تصمیم/امتیاز، خلاصه فارسی، ۳ یافته اصلی، overlay | `app.py` (helperهای خالص) | `test_app.py` — ۱۴ تست (۹ helper خالص + ۵ سناریوی AppTest با mock در `tmp_path`)؛ مجموع ۳۵۴ passed | ✅ |
-| J3 | تب آزمایشگاه + سایدبار: JSON خام، EXIF، heatmap، hotspot، وزن‌ها، مدل/زمان لایه‌ها، سوابق تکراری، تنظیمات session | `app.py` | `test_app.py` | ⬜ **بعدی** |
-| J4 | ۳ نمونه دمو ساختگی + اسکریپت بازتولیدپذیر | `scripts/make_demo_samples.py`, `samples/` | `test_demo_samples.py` | ⬜ |
+| J3 | تب آزمایشگاه + سایدبار session-only + حذف اطلاعات ادعای اختیاری از UI + بازطراحی ظاهر (ADR-026): JSON خام، EXIF/XMP، heatmap، hotspot، وزن‌ها، مدل/زمان لایه‌ها، سوابق تکراری و آرشیو، تنظیم `mock_mode`/provider/مدل/کلید/آستانه‌ها | `app.py` | `test_app.py` — ۲۲ تست (۱۳ helper + ۹ سناریوی AppTest)؛ مجموع ۳۶۲ passed + ۱ deselected | ✅ |
+| J4 | ۳ نمونه دمو ساختگی + اسکریپت بازتولیدپذیر | `scripts/make_demo_samples.py`, `samples/` | `test_demo_samples.py` | ⬜ **بعدی** |
 | J5 | `README.md` + اسکرین‌شات + دستور اجرا | `README.md` | — | ⬜ |
 | J6 | جمع‌بندی اسناد قدم ۵ + کالیبراسیون آستانه‌ها + بازبینی نهایی | `docs/` | — | ⬜ |
 
@@ -176,5 +176,8 @@
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest tests/test_app.py -q` | **13 passed, 1 failed** | J2: اجرای اول تست‌های تب کارشناس؛ یک تست به‌دلیل تطبیق اشتباه رشته `fg-card` با CSS سراسری در assert شکست خورد (اصلاح assert به `class="fg-card`) |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest` | **354 passed, 1 deselected** in 7.35s | J2: +۱۴ تست `test_app.py` (پارس مبلغ/تاریخ با ارقام فارسی/عربی/لاتین و شمسی/میلادی، `build_request`، فهرست نمونه‌ها، `build_settings` با نادیده‌گرفتن `.env`، کارت تصمیم برای هر ۴ تصمیم، سقف ۳ یافته و escape، مسیر overlay؛ و ۵ سناریوی `AppTest` با mock واقعی: آپلود کامل با اطلاعات ادعا، انتخاب نمونه، نبود نمونه، تصویر نامعتبر بدون اثر جانبی، مبلغ نامعتبر) |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | J2 |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest tests/test_app.py tests/test_smoke.py -q` | **24 passed** | J3: اجرای اول تست‌های به‌روزشده J2/J3 (۲۲ تست `test_app` + ۲ تست smoke) بدون خطا |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest -o addopts="-m 'not integration'" -q` | **362 passed, 1 deselected** in 9.19s | J3: +۸ تست جدید در `test_app.py` (حذف فیلدهای ادعا، provider/preset، `build_session_settings`، عدم افشای کلید، جدول‌های آزمایشگاه/آرشیو، سناریوهای AppTest: UI اولیه، آپلود کامل با تب آزمایشگاه و JSON بدون کلید، انتخاب نمونه + ماندگاری/پاک‌شدن نتیجه، حالت واقعی بدون کلید، کنترل‌های سایدبار، گزارش تزریقی آزمایشگاه، هشدار آرشیو خراب) |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | J3 |
 
 > پس از هر قدم، یک ردیف جدید با خروجی خلاصه pytest اضافه شود (تعداد passed/failed و زمان).
