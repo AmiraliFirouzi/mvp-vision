@@ -997,7 +997,7 @@ def test_real_dotenv_scripted_client_reports_reasons_duplicate_and_hides_key(
     assert second["decision"] == "reject"
     assert "مشکوک به تقلب" in second_joined
     assert "فاکتور مشابه در آرشیو پیدا شد" in second_joined
-    assert len(PhashArchive(tmp_path / "data" / "archive.json").entries()) == 2
+    assert len(PhashArchive(tmp_path / "data" / "archive.json").entries()) == 1
     for text in (second_joined, json.dumps(second, ensure_ascii=False), _page_text(at)):
         assert secret not in text
     assert secret not in _log_text(tmp_path)

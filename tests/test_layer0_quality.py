@@ -74,7 +74,15 @@ def test_entry_is_recorded_with_metadata(tmp_path: Path) -> None:
     rgb = _sharp_rgb()
     archive = _archive(tmp_path)
 
-    analyze(rgb, archive, Settings(), doc_id="doc-1", filename="invoice.jpg", source="cli")
+    analyze(
+        rgb,
+        archive,
+        Settings(),
+        doc_id="doc-1",
+        filename="invoice.jpg",
+        source="cli",
+        claim_id="CLM-1",
+    )
 
     entries = archive.entries()
     assert len(entries) == 1
@@ -83,7 +91,48 @@ def test_entry_is_recorded_with_metadata(tmp_path: Path) -> None:
     assert entry.filename == "invoice.jpg"
     assert entry.phash_hex == compute_phash(rgb)
     assert entry.source == "cli"
+    assert entry.claim_id == "CLM-1"
     assert entry.created_at.tzinfo is not None
+
+
+def test_same_claim_reanalysis_is_not_a_duplicate(tmp_path: Path) -> None:
+    rgb = _sharp_rgb()
+    archive = _archive(tmp_path)
+
+    first = analyze(
+        rgb, archive, Settings(), doc_id="doc-1", filename="a.jpg", claim_id="CLM-1"
+    )
+    second = analyze(
+        rgb, archive, Settings(), doc_id="doc-2", filename="b.jpg", claim_id="CLM-1"
+    )
+    third = analyze(
+        rgb, archive, Settings(), doc_id="doc-3", filename="c.jpg", claim_id="CLM-2"
+    )
+
+    assert first.duplicate_candidates == []
+    assert second.duplicate_candidates == []
+    assert [(c.doc_id, c.hamming_distance) for c in third.duplicate_candidates] == [
+        ("doc-1", 0),
+        ("doc-2", 0),
+    ]
+
+
+def test_record_false_does_not_append_archive(tmp_path: Path) -> None:
+    rgb = _sharp_rgb()
+    archive = _archive(tmp_path)
+
+    report = analyze(
+        rgb,
+        archive,
+        Settings(),
+        doc_id="doc-1",
+        filename="a.jpg",
+        claim_id="CLM-1",
+        record=False,
+    )
+
+    assert report.duplicate_candidates == []
+    assert archive.entries() == []
 
 
 def test_existing_similar_entry_is_reported(tmp_path: Path) -> None:

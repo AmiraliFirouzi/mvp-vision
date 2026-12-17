@@ -44,12 +44,20 @@ class PhashArchive:
             entries.append(entry)
             self._write(entries)
 
-    def find_similar(self, phash_hex: str, max_distance: int) -> list[DuplicateCandidate]:
+    def find_similar(
+        self,
+        phash_hex: str,
+        max_distance: int,
+        *,
+        exclude_claim_id: str | None = None,
+    ) -> list[DuplicateCandidate]:
         if not 0 <= max_distance <= 64:
             raise ValueError("max_distance must be between 0 and 64")
         validate_phash(phash_hex)
         candidates = []
         for entry in self.entries():
+            if exclude_claim_id and entry.claim_id == exclude_claim_id:
+                continue
             distance = hamming_distance(phash_hex, entry.phash_hex)
             if distance <= max_distance:
                 candidates.append(

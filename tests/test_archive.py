@@ -36,6 +36,82 @@ def test_missing_file_is_empty_and_not_created(tmp_path: Path) -> None:
     assert not path.exists()
 
 
+def test_archive_entry_claim_id_is_optional_and_round_trips(tmp_path: Path) -> None:
+    path = tmp_path / "archive.json"
+    archive = PhashArchive(path)
+    entry = ArchiveEntry(
+        doc_id="doc-1",
+        phash_hex=ZERO,
+        filename="a.jpg",
+        created_at=NOW,
+        source="test",
+        claim_id="CLM-1",
+    )
+
+    archive.append(entry)
+
+    entries = PhashArchive(path).entries()
+    assert entries == [entry]
+    assert entries[0].claim_id == "CLM-1"
+
+
+def test_old_archive_without_claim_id_still_loads(tmp_path: Path) -> None:
+    path = tmp_path / "archive.json"
+    payload = {
+        "version": ARCHIVE_VERSION,
+        "entries": [
+            {
+                "doc_id": "old-doc",
+                "phash_hex": ZERO,
+                "filename": "old.jpg",
+                "created_at": NOW.isoformat(),
+                "source": "ui",
+            }
+        ],
+    }
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+    entries = PhashArchive(path).entries()
+
+    assert len(entries) == 1
+    assert entries[0].doc_id == "old-doc"
+    assert entries[0].claim_id is None
+
+
+def test_find_similar_excludes_same_claim_id(tmp_path: Path) -> None:
+    archive = PhashArchive(tmp_path / "archive.json")
+    archive.append(
+        ArchiveEntry(
+            doc_id="same-claim",
+            phash_hex=ZERO,
+            filename="a.jpg",
+            created_at=NOW,
+            source="test",
+            claim_id="CLM-1",
+        )
+    )
+    archive.append(
+        ArchiveEntry(
+            doc_id="other-claim",
+            phash_hex=ZERO,
+            filename="b.jpg",
+            created_at=NOW,
+            source="test",
+            claim_id="CLM-2",
+        )
+    )
+    archive.append(_entry(doc_id="no-claim", phash_hex=ZERO, filename="c.jpg"))
+
+    excluded = archive.find_similar(ZERO, 0, exclude_claim_id="CLM-1")
+    assert [candidate.doc_id for candidate in excluded] == ["other-claim", "no-claim"]
+    all_candidates = archive.find_similar(ZERO, 0)
+    assert [candidate.doc_id for candidate in all_candidates] == [
+        "same-claim",
+        "other-claim",
+        "no-claim",
+    ]
+
+
 def test_append_creates_versioned_json_and_round_trips(tmp_path: Path) -> None:
     path = tmp_path / "archive.json"
     archive = PhashArchive(path)

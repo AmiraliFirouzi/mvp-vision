@@ -111,6 +111,7 @@ class ArchiveEntry(StrictModel):
     filename: str
     created_at: datetime
     source: str
+    claim_id: str | None = None
 
 
 class TimestampAnomaly(StrictModel):

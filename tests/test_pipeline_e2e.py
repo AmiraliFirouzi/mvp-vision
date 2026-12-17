@@ -583,14 +583,15 @@ def test_scripted_name_font_and_mixed_digit_script_fraud_never_approves(
 
 def test_second_identical_upload_is_flagged_and_requires_review(tmp_path: Path) -> None:
     settings = _settings(tmp_path)
-    request = _request()
+    first_request = _request(claim_id="CLM-100")
+    second_request = _request(claim_id="CLM-101")
     client = _ScriptedClient(_payload())
 
     first = run_analysis(
-        request, settings=settings, client=client, run_id="run-1", today=TODAY
+        first_request, settings=settings, client=client, run_id="run-1", today=TODAY
     )
     second = run_analysis(
-        request, settings=settings, client=client, run_id="run-2", today=TODAY
+        second_request, settings=settings, client=client, run_id="run-2", today=TODAY
     )
 
     assert first.decision is Decision.APPROVE
@@ -604,10 +605,77 @@ def test_second_identical_upload_is_flagged_and_requires_review(tmp_path: Path) 
     assert second.decision is Decision.MANUAL_REVIEW
     assert "- تصمیم پیشنهادی: بررسی دستی" in second.plain_report_fa
     assert "فاکتور مشابه در آرشیو پیدا شد" in second.plain_report_fa
-    assert [entry.doc_id for entry in PhashArchive(settings.archive_path).entries()] == [
-        "run-1",
-        "run-2",
+    entries = PhashArchive(settings.archive_path).entries()
+    assert [entry.doc_id for entry in entries] == ["run-1", "run-2"]
+    assert [entry.claim_id for entry in entries] == ["CLM-100", "CLM-101"]
+
+
+def test_same_claim_reupload_is_not_duplicate_and_archives_once(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    request = _request(claim_id="CLM-100")
+    client = _ScriptedClient(_payload())
+
+    first = run_analysis(
+        request, settings=settings, client=client, run_id="run-1", today=TODAY
+    )
+    second = run_analysis(
+        request, settings=settings, client=client, run_id="run-2", today=TODAY
+    )
+
+    assert first.layer0.duplicate_candidates == []
+    assert second.layer0.duplicate_candidates == []
+    assert second.risk_score == pytest.approx(first.risk_score, abs=0.01)
+    assert second.decision is Decision.APPROVE
+    assert "L0_DUPLICATE_CANDIDATE" not in {f.code for f in second.findings}
+    entries = PhashArchive(settings.archive_path).entries()
+    assert [entry.doc_id for entry in entries] == ["run-1"]
+    assert entries[0].claim_id == "CLM-100"
+
+
+def test_reupload_without_claim_id_flags_duplicate_but_does_not_accumulate(
+    tmp_path: Path,
+) -> None:
+    settings = _settings(tmp_path)
+    request = AnalysisRequest(
+        file_bytes=_invoice_image(),
+        declared_total=CLEAN_TOTAL,
+        declared_date=CLEAN_DATE,
+    )
+    client = _ScriptedClient(_payload())
+
+    first = run_analysis(
+        request, settings=settings, client=client, run_id="run-1", today=TODAY
+    )
+    second = run_analysis(
+        request, settings=settings, client=client, run_id="run-2", today=TODAY
+    )
+
+    assert first.decision is Decision.APPROVE
+    assert [(c.doc_id, c.hamming_distance) for c in second.layer0.duplicate_candidates] == [
+        ("run-1", 0)
     ]
+    assert second.risk_score == pytest.approx(first.risk_score + 12.0, abs=0.01)
+    assert second.decision is Decision.MANUAL_REVIEW
+    entries = PhashArchive(settings.archive_path).entries()
+    assert [entry.doc_id for entry in entries] == ["run-1"]
+    assert entries[0].claim_id is None
+
+
+def test_failed_vlm_analysis_is_not_archived(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    client = _ScriptedClient(VLMError("429 rate limit"))
+
+    report = run_analysis(
+        _request(claim_id="CLM-FAIL"),
+        settings=settings,
+        client=client,
+        run_id="run-failed",
+        today=TODAY,
+    )
+
+    assert report.layer3.status is LayerStatus.ERROR
+    assert report.layer3.extraction is None
+    assert not settings.archive_path.exists()
 
 
 def test_blurry_image_gets_manual_review_floor(tmp_path: Path) -> None:

@@ -31,6 +31,7 @@ from fraudguard.report import ReportComposer
 from fraudguard.schemas import (
     AnalysisReport,
     AnalysisRequest,
+    ArchiveEntry,
     Finding,
     Hotspot,
     InvoiceExtraction,
@@ -228,6 +229,43 @@ def _log_evidence(run_id: str, report: AnalysisReport) -> None:
     )
 
 
+def _record_archive_entry(
+    archive: PhashArchive,
+    *,
+    doc_id: str,
+    phash_hex: str,
+    filename: str,
+    claim_id: str | None,
+) -> bool:
+    """Append one archive entry for a completed analysis (ADR-041).
+
+    Returns ``True`` when a new row was written, ``False`` when an identical
+    ``(phash_hex, claim_id)`` row already exists (retry/re-upload).
+    """
+    existing = archive.entries()
+    if any(
+        entry.phash_hex == phash_hex and entry.claim_id == claim_id
+        for entry in existing
+    ):
+        logger.info(
+            "archive entry already exists run_id=%s claim_id=%s; skipping",
+            doc_id,
+            claim_id or "-",
+        )
+        return False
+    archive.append(
+        ArchiveEntry(
+            doc_id=doc_id,
+            phash_hex=phash_hex,
+            filename=filename,
+            created_at=datetime.now(UTC),
+            source="ui",
+            claim_id=claim_id,
+        )
+    )
+    return True
+
+
 def _collect_findings(
     reports: tuple[
         Layer0Report, Layer1Report, Layer2Report, Layer3Report, Layer4Report
@@ -294,7 +332,13 @@ def run_analysis(
     started = time.perf_counter()
     try:
         layer0 = layer0_quality.analyze(
-            rgb, active_archive, settings, doc_id=run_id, filename=filename
+            rgb,
+            active_archive,
+            settings,
+            doc_id=run_id,
+            filename=filename,
+            claim_id=request.claim_id,
+            record=False,
         )
     except Exception:
         logger.exception("layer0 failed run_id=%s; using error fallback", run_id)
@@ -392,6 +436,25 @@ def run_analysis(
         plain_report_fa=plain_report,
         durations_ms=durations,
     )
+    analysis_ok = (
+        layer0.status is not LayerStatus.ERROR
+        and layer3.status is LayerStatus.OK
+        and layer3.extraction is not None
+        and layer4.status is not LayerStatus.ERROR
+    )
+    if analysis_ok:
+        try:
+            _record_archive_entry(
+                active_archive,
+                doc_id=run_id,
+                phash_hex=layer0.phash_hex,
+                filename=filename,
+                claim_id=request.claim_id,
+            )
+        except Exception:
+            logger.exception("archive record failed run_id=%s", run_id)
+    else:
+        logger.info("analysis incomplete run_id=%s; archive not updated", run_id)
     _log_evidence(run_id, report)
     report_path = settings.artifacts_dir / run_id / "report.json"
     try:

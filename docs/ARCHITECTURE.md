@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| نسخه سند | `0.18` — همگام با ADR-040 (برنامه ۶ فازی + گام ۱ تا ۵؛ ممیزی پرداخت چندجزئی عمومی) |
+| نسخه سند | `0.19` — همگام با ADR-041 (برنامه ۶ فازی + گام ۱ تا ۶؛ سیاست آرشیو/تکرار) |
 | آخرین به‌روزرسانی | 2026-12-17 |
 | وضعیت پیاده‌سازی | [`PROGRESS.md`](./PROGRESS.md) |
 | تصمیم‌های معماری | [`DECISIONS.md`](./DECISIONS.md) |
@@ -164,8 +164,8 @@ insurance-fraud-mvp/
 
 - **تاری:** تبدیل به خاکستری، واریانس لاپلاسین (`cv2.Laplacian(gray, cv2.CV_64F).var()`). آستانه پیش‌فرض `100.0` و قابل تنظیم در `config.py`. یافته `L0_BLURRY` (شدت `MEDIUM`) اگر امتیاز کمتر از آستانه باشد.
 - **pHash:** کوچک‌سازی به ۳۲×۳۲ خاکستری، DCT، نگه‌داشتن ۸×۸ بالا-چپ، آستانه میانه روی ۶۳ ضریب AC → عدد ۶۴ بیتی هگز (`imaging.compute_phash`). فاصله همینگ ≤ `8` (یا `settings.phash_duplicate_distance`) یعنی کاندید تکراری.
-- **جست‌وجوی تکراری:** `archive.find_similar` **قبل از** ثبت رکورد جدید صدا زده می‌شود تا سند هرگز با خودش تطبیق پیدا نکند. برای هر کاندید یک یافته `L0_DUPLICATE_CANDIDATE` (شدت `HIGH`، evidence شامل `doc_id`، `filename`، `hamming_distance`).
-- **آرشیو:** `data/archive.json` با ساختار `{"version": 1, "entries": [...]}`. نوشتن اتمیک (فایل موقت + `os.replace` + `fsync`) و قفل در سطح ماژول (درون‌فرآیندی). رکورد جدید: `ArchiveEntry(doc_id, phash_hex, filename, created_at=UTC now, source)`. برای MVP فرض تک‌نویسنده است (ADR-008).
+- **جست‌وجوی تکراری:** `archive.find_similar(phash_hex, max_distance, *, exclude_claim_id=claim_id)` **قبل از** ثبت رکورد جدید و با حذف رکوردهای همان `claim_id` صدا زده می‌شود تا سند هرگز با خودش/همان claim تطبیق پیدا نکند (ADR-041). برای هر کاندید یک یافته `L0_DUPLICATE_CANDIDATE` (شدت `HIGH`، evidence شامل `doc_id`، `filename`، `hamming_distance`). `layer0_quality.analyze(..., claim_id=None, record=True)`؛ `pipeline` با `record=False` صدا می‌زند و آرشیو فقط پس از تحلیل موفق (`layer0 != ERROR`، `layer3.status == OK` و extraction موجود، `layer4 != ERROR`) از طریق `pipeline._record_archive_entry` انجام می‌شود؛ ردیف تکراری با همان `(phash_hex, claim_id)` نوشته نمی‌شود.
+- **آرشیو:** `data/archive.json` با ساختار `{"version": 1, "entries": [...]}`. نوشتن اتمیک (فایل موقت + `os.replace` + `fsync`) و قفل در سطح ماژول (درون‌فرآیندی). رکورد جدید: `ArchiveEntry(doc_id, phash_hex, filename, created_at=UTC now, source, claim_id=None)`؛ فیلد `claim_id` اختیاری و سازگار با آرشیو قدیمی است (ADR-041). آرشیو فقط برای تحلیل موفق به‌روزرسانی می‌شود و ردیف هم‌`(phash_hex, claim_id)` تکراری نوشته نمی‌شود. برای MVP فرض تک‌نویسنده است (ADR-008).
 - **وضعیت:** `WARNING` اگر یافته‌ای وجود داشته باشد، وگرنه `OK`.
 - **خطا:** فایل غیرقابل دیکد → `UnreadableImageError` و توقف کل تحلیل. تاری و تکراری فقط سیگنال‌اند، نه توقف.
 

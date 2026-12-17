@@ -24,14 +24,23 @@ def analyze(
     doc_id: str,
     filename: str,
     source: str = "ui",
+    claim_id: str | None = None,
+    record: bool = True,
 ) -> Layer0Report:
     gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
     blur_score = float(cv2.Laplacian(gray, cv2.CV_64F).var())
     is_blurry = blur_score < settings.blur_threshold
 
     phash_hex = compute_phash(rgb)
-    # Search before recording so the document never matches itself.
-    candidates = archive.find_similar(phash_hex, settings.phash_duplicate_distance)
+    # Search before recording so the document never matches itself. Entries from
+    # the same claim are treated as retries/re-analysis, not duplicate claims
+    # (ADR-041). ``record=False`` lets the pipeline archive only after a
+    # successful analysis.
+    candidates = archive.find_similar(
+        phash_hex,
+        settings.phash_duplicate_distance,
+        exclude_claim_id=claim_id,
+    )
 
     findings: list[Finding] = []
     if is_blurry:
@@ -68,15 +77,17 @@ def analyze(
             )
         )
 
-    archive.append(
-        ArchiveEntry(
-            doc_id=doc_id,
-            phash_hex=phash_hex,
-            filename=filename,
-            created_at=datetime.now(UTC),
-            source=source,
+    if record:
+        archive.append(
+            ArchiveEntry(
+                doc_id=doc_id,
+                phash_hex=phash_hex,
+                filename=filename,
+                created_at=datetime.now(UTC),
+                source=source,
+                claim_id=claim_id,
+            )
         )
-    )
 
     return Layer0Report(
         status=LayerStatus.WARNING if findings else LayerStatus.OK,
