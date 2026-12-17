@@ -161,6 +161,7 @@ def score(
             finding.code in _L3_TAMPERING_CODES and finding.severity is Severity.HIGH
             for finding in layer3.findings
         )
+        or any(finding.code == "L3_AMOUNT_DISAGREEMENT" for finding in layer3.findings)
     )
     if total_weight <= 0 or needs_review:
         if _DECISION_ORDER[decision] < _DECISION_ORDER[Decision.MANUAL_REVIEW]:

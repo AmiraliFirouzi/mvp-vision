@@ -200,6 +200,12 @@ def test_analyze_prompt_contents() -> None:
     assert "نام صاحب سند، نام بیمه‌شده یا کد ملی" in system_prompt
     assert "همگی فارسی یا همگی انگلیسی/عربی" in system_prompt
     assert "کد ملی فارسی ولی بقیه اعداد انگلیسی" in system_prompt
+    assert "قاعده صفر و null" in system_prompt
+    assert "هرگز 0 جایگزین null نکن" in system_prompt
+    assert "شماره ردیف" in system_prompt
+    assert "مبلغ بیمه‌ای" in system_prompt
+    assert "غیر بیمه‌ای" in system_prompt
+    assert "unit_price و line_total را فقط از ستون‌های صریح" in system_prompt
     user_prompt = call["user_prompt"]
     assert isinstance(user_prompt, str)
     assert "خلاصه شواهد لایه‌های ۰، ۱ و ۲" in user_prompt
@@ -448,3 +454,130 @@ def test_analyze_empty_image_bytes_raises() -> None:
         analyze(b"", client=client)
 
     assert client.calls == []
+
+
+def _suspicious_zero_payload() -> str:
+    payload = json.loads(_valid_payload())
+    payload["extraction"]["items"][0]["unit_price"] = "0"
+    payload["extraction"]["items"][0]["line_total"] = "0"
+    payload["extraction"]["declared_total"] = "0"
+    return json.dumps(payload, ensure_ascii=False)
+
+
+def _sequential_quantities_payload() -> str:
+    items = [
+        {
+            "description": f"خدمت {index}",
+            "quantity": str(index),
+            "unit_price": "1000",
+            "line_total": str(1000 * index),
+        }
+        for index in range(1, 5)
+    ]
+    payload = {
+        "extraction": {
+            "vendor_name": "فروشنده",
+            "issue_date_raw": "1405/09/26",
+            "items": items,
+            "declared_total": "10000",
+        },
+        "visual_anomalies": [],
+        "narrative_fa": "سند شامل چند ردیف است.",
+    }
+    return json.dumps(payload, ensure_ascii=False)
+
+
+def test_analyze_quality_repair_fixes_zero_price_with_one_retry() -> None:
+    client = _ScriptedClient([_suspicious_zero_payload(), _valid_payload()])
+
+    report = analyze(b"img", client=client)
+
+    assert report.status is LayerStatus.OK
+    assert len(client.calls) == 2
+    repair_prompt = client.calls[1]["user_prompt"]
+    assert isinstance(repair_prompt, str)
+    assert "الگوهای مشکوک" in repair_prompt
+    assert "null" in repair_prompt
+    assert "unit_price" in repair_prompt
+    assert report.extraction is not None
+    assert report.extraction.items[0].unit_price == pytest.approx(125000.50)
+    assert report.findings == []
+
+
+def test_analyze_quality_repair_fixes_sequential_quantities() -> None:
+    client = _ScriptedClient([_sequential_quantities_payload(), _valid_payload()])
+
+    report = analyze(b"img", client=client)
+
+    assert report.status is LayerStatus.OK
+    assert len(client.calls) == 2
+    repair_prompt = client.calls[1]["user_prompt"]
+    assert isinstance(repair_prompt, str)
+    assert "شماره ردیف" in repair_prompt
+    assert "quantity" in repair_prompt
+    assert report.extraction is not None
+    assert [item.quantity for item in report.extraction.items] == [pytest.approx(2)]
+    assert report.findings == []
+
+
+def test_analyze_unresolved_suspicious_extraction_emits_agreement_finding() -> None:
+    suspicious = _sequential_quantities_payload()
+    client = _ScriptedClient([suspicious, suspicious])
+
+    report = analyze(b"img", client=client)
+
+    assert report.status is LayerStatus.OK
+    assert len(client.calls) == 2
+    assert report.extraction is not None
+    assert len(report.extraction.items) == 4
+    finding = next(f for f in report.findings if f.code == "L3_AMOUNT_DISAGREEMENT")
+    assert finding.severity.value == "medium"
+    assert finding.layer == 3
+    codes = [issue["code"] for issue in finding.evidence["issues"]]
+    assert codes == ["SEQUENTIAL_QUANTITIES"]
+
+
+def test_analyze_quality_repair_vlm_error_keeps_extraction_with_finding() -> None:
+    client = _ScriptedClient([_suspicious_zero_payload(), VLMError("offline")])
+
+    report = analyze(b"img", client=client)
+
+    assert report.status is LayerStatus.OK
+    assert len(client.calls) == 2
+    assert report.extraction is not None
+    assert report.extraction.items[0].unit_price == 0
+    finding = next(f for f in report.findings if f.code == "L3_AMOUNT_DISAGREEMENT")
+    assert finding.evidence["issues"][0]["code"] == "ZERO_PRICE_OR_TOTAL"
+
+
+def test_analyze_quality_repair_invalid_json_keeps_extraction_with_finding() -> None:
+    client = _ScriptedClient([_suspicious_zero_payload(), "not valid json"])
+
+    report = analyze(b"img", client=client)
+
+    assert report.status is LayerStatus.OK
+    assert len(client.calls) == 2
+    assert report.extraction is not None
+    assert any(f.code == "L3_AMOUNT_DISAGREEMENT" for f in report.findings)
+
+
+def test_analyze_flags_share_column_copied_into_line_total() -> None:
+    payload = json.loads(_valid_payload())
+    payload["extraction"]["items"][0]["quantity"] = "10"
+    payload["extraction"]["items"][0]["unit_price"] = "1000"
+    payload["extraction"]["items"][0]["line_total"] = "1000"
+    payload["extraction"]["items"][0]["insurance_share"] = "1000"
+    payload["extraction"]["items"][0]["patient_share"] = "0"
+    payload["extraction"]["declared_total"] = "1000"
+    client = _ScriptedClient(
+        [json.dumps(payload, ensure_ascii=False), _valid_payload()]
+    )
+
+    report = analyze(b"img", client=client)
+
+    assert report.status is LayerStatus.OK
+    assert len(client.calls) == 2
+    repair_prompt = client.calls[1]["user_prompt"]
+    assert isinstance(repair_prompt, str)
+    assert "insurance_share" in repair_prompt
+    assert report.findings == []

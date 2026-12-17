@@ -11,6 +11,8 @@ import json
 import logging
 import re
 import time
+from decimal import Decimal
+from typing import Any
 
 from pydantic import Field
 
@@ -53,11 +55,13 @@ SYSTEM_PROMPT = """تو بازرس ارشد کشف جعل و کارشناس اس
     "items": [
       {
         "description": "شرح کالا یا خدمت",
-        "quantity": "تعداد به صورت رشته عددی یا null",
-        "unit_price": "قیمت واحد به صورت رشته عددی یا null",
-        "line_total": "جمع ردیف به صورت رشته عددی یا null",
-        "insurance_share": "سهم سازمان بیمه‌گر در این ردیف به صورت رشته عددی یا null",
-        "patient_share": "سهم بیمار یا مشتری در این ردیف به صورت رشته عددی یا null"
+        "quantity": "تعداد کالا یا خدمت (نه شماره ردیف) به صورت رشته عددی یا null",
+        "unit_price": "قیمت واحد فقط اگر ستون قیمت واحد روی سند هست، به صورت رشته عددی یا null",
+        "line_total": "جمع آن ردیف فقط اگر ستون جمع ردیف روی سند هست، به صورت رشته عددی یا null؛
+                       محاسبه یا کپی از سهم بیمه/بیمار ممنوع",
+        "insurance_share": "مبلغ/سهم سازمان بیمه‌گر همان ردیف فقط اگر ستونش روی سند هست
+                            (مثل مبلغ بیمه‌ای) وگرنه null",
+        "patient_share": "سهم بیمار یا غیر بیمه‌ای همان ردیف فقط اگر ستونش روی سند هست وگرنه null"
       }
     ],
     "subtotal": "جمع اقلام قبل از تخفیف، مالیات و سهم بیمه به صورت رشته عددی یا null",
@@ -94,6 +98,16 @@ SYSTEM_PROMPT = """تو بازرس ارشد کشف جعل و کارشناس اس
 - در فیلدهای متنی national_id_raw، invoice_number و issue_date_raw ارقام را عیناً با همان خط
   روی سند ثبت کن (فارسی/عربی/انگلیسی) و به خط دیگری تبدیل نکن؛ تبدیل به ارقام انگلیسی فقط
   برای فیلدهای مبلغی و تعدادی است.
+- قاعده صفر و null: هر فیلد عددی که روی سند وجود ندارد، ستونش نیست یا خوانا نیست باید null باشد؛
+  هرگز 0 جایگزین null نکن. رقم 0 فقط وقتی ثبت شود که واقعاً 0 روی سند چاپ شده باشد.
+- شماره ردیف یا ستون «رد/ردیف» (مثل 1، 2، 3...) هرگز به عنوان quantity ثبت نمی‌شود؛ quantity فقط
+  تعداد کالا یا خدمت است.
+- در جداول نسخه داروخانه که ستون‌هایی مثل «نام دارو»، «تعداد»، «مبلغ بیمه‌ای/سهم بیمه» و
+  «غیر بیمه‌ای/سهم بیمار» دارند، مبلغ بیمه‌ای را در insurance_share و غیر بیمه‌ای را در
+  patient_share ثبت کن؛ اگر ستون قیمت واحد یا جمع ردیف جداگانه وجود ندارد، unit_price و
+  line_total را null بگذار (نه 0 و نه کپی از سهم بیمه یا بیمار).
+- unit_price و line_total را فقط از ستون‌های صریح قیمت واحد یا جمع ردیف بخوان؛ هرگز ستون سهم
+  بیمه/بیمار یا مبلغ کلی را در unit_price/line_total کپی نکن و هیچ محاسبه‌ای انجام نده.
 - نام صاحب سند یا بیمار را در holder_name و کد ملی یا شناسه ملی را در national_id_raw
   همان‌طور که چاپ شده بخوان؛ اگر روی سند نیست null بگذار.
 - زبان سند ممکن است فارسی یا انگلیسی باشد؛ نام فروشنده و شرح اقلام را عیناً از روی سند بخوان.
@@ -163,6 +177,101 @@ _SEVERITY_BY_NAME: dict[str, Severity] = {
 }
 
 
+def _extraction_issues(extraction: InvoiceExtraction) -> list[dict[str, Any]]:
+    """Return suspicious extraction patterns that deserve one repair pass (ADR-038)."""
+    issues: list[dict[str, Any]] = []
+    items = extraction.items
+    if len(items) >= 4:
+        quantities = [item.quantity for item in items]
+        if all(
+            quantity is not None and quantity == Decimal(index)
+            for index, quantity in enumerate(quantities, 1)
+        ):
+            issues.append(
+                {
+                    "code": "SEQUENTIAL_QUANTITIES",
+                    "detail_fa": (
+                        "مقادیر quantity به‌صورت متوالی ۱، ۲، ۳... برای همه ردیف‌ها آمده‌اند؛ "
+                        "احتمالاً شماره ردیف/رد به‌جای تعداد کالا خوانده شده است."
+                    ),
+                    "item_indices": list(range(len(items))),
+                }
+            )
+    zero_price_indices = [
+        index
+        for index, item in enumerate(items)
+        if (item.quantity is None or item.quantity > 0)
+        and (
+            item.unit_price == 0
+            or item.line_total == 0
+        )
+    ]
+    if zero_price_indices:
+        issues.append(
+            {
+                "code": "ZERO_PRICE_OR_TOTAL",
+                "detail_fa": (
+                    "در برخی ردیف‌ها unit_price یا line_total برابر 0 است؛ اگر ستون قیمت واحد "
+                    "یا جمع ردیف روی سند نیست یا خوانا نیست باید null باشد نه 0."
+                ),
+                "item_indices": zero_price_indices,
+            }
+        )
+    share_copy_indices = [
+        index
+        for index, item in enumerate(items)
+        if item.line_total is not None
+        and item.insurance_share is not None
+        and item.line_total == item.insurance_share
+        and item.insurance_share > 0
+        and (item.patient_share is None or item.patient_share == 0)
+        and item.quantity is not None
+        and item.quantity > 1
+    ]
+    if share_copy_indices:
+        issues.append(
+            {
+                "code": "SHARE_COPIED_INTO_LINE_TOTAL",
+                "detail_fa": (
+                    "در برخی ردیف‌ها line_total با insurance_share برابر است؛ به نظر می‌رسد "
+                    "ستون سهم بیمه/مبلغ بیمه‌ای به‌جای جمع ردیف ثبت شده است."
+                ),
+                "item_indices": share_copy_indices,
+            }
+        )
+    return issues
+
+
+def _quality_finding(issues: list[dict[str, Any]]) -> Finding:
+    details = "؛ ".join(str(issue["detail_fa"]) for issue in issues)
+    return Finding(
+        code="L3_AMOUNT_DISAGREEMENT",
+        severity=Severity.MEDIUM,
+        title_fa="استخراج اعداد یا ستون‌های سند نیازمند بازبینی است",
+        detail_fa=(
+            "پس از یک تلاش بازخوانی، الگوهای مشکوک در استخراج باقی ماند: " + details
+        ),
+        evidence={"issues": issues},
+        layer=3,
+    )
+
+
+def _build_quality_repair_prompt(
+    base_prompt: str, previous: str, issues: list[dict[str, Any]]
+) -> str:
+    issue_text = "\n".join(f"- {issue['detail_fa']}" for issue in issues)
+    return (
+        f"{base_prompt}\n\n"
+        "پاسخ قبلی تو از نظر ساختار JSON معتبر بود، اما الگوهای مشکوک زیر در استخراج دیده شد:\n"
+        f"{issue_text}\n\n"
+        "تصویر را دوباره با دقت بخوان و فقط یک شیء JSON کامل مطابق ساختار خواسته‌شده برگردان. "
+        "قواعد: مقادیر ناموجود/ناخوانا را null بگذار نه 0؛ شماره ردیف/رد را به‌عنوان quantity ثبت "
+        "نکن؛ ستون‌های سهم بیمه/سهم بیمار را در insurance_share/patient_share بگذار نه unit_price/"
+        "line_total؛ فقط مقادیری را ثبت کن که واقعاً روی سند چاپ شده‌اند.\n"
+        f"پاسخ قبلی:\n{previous}"
+    )
+
+
 def _visual_findings(anomalies: list[VisualAnomaly]) -> list[Finding]:
     findings: list[Finding] = []
     for anomaly in anomalies:
@@ -197,6 +306,7 @@ def analyze(
     started = time.monotonic()
     user_prompt = _build_user_prompt(context)
     parsed: _VLMResponse | None = None
+    valid_raw: str | None = None
     try:
         raw = client.complete(
             image_bytes=image_bytes,
@@ -210,6 +320,7 @@ def analyze(
     if raw is not None:
         try:
             parsed = _parse_response(raw)
+            valid_raw = raw
         except ValueError as exc:
             logger.warning(
                 "VLM response invalid (%s): %s; requesting one repair", client.model, exc
@@ -227,6 +338,7 @@ def analyze(
             else:
                 try:
                     parsed = _parse_response(raw_retry)
+                    valid_raw = raw_retry
                 except ValueError as retry_exc:
                     logger.error(
                         "VLM repair response still invalid (%s): %s", client.model, retry_exc
@@ -243,7 +355,42 @@ def analyze(
             latency_ms=latency_ms,
             findings=[],
         )
+    unresolved_issues: list[dict[str, Any]] = _extraction_issues(parsed.extraction)
+    if unresolved_issues and valid_raw is not None:
+        logger.warning(
+            "VLM extraction suspicious (%s): %s; requesting one quality repair",
+            client.model,
+            [issue["code"] for issue in unresolved_issues],
+        )
+        quality_prompt = _build_quality_repair_prompt(
+            user_prompt, valid_raw, unresolved_issues
+        )
+        try:
+            raw_retry = client.complete(
+                image_bytes=image_bytes,
+                mime_type=mime_type,
+                system_prompt=SYSTEM_PROMPT,
+                user_prompt=quality_prompt,
+            )
+        except VLMError as retry_exc:
+            logger.error(
+                "VLM quality repair request failed (%s): %s", client.model, retry_exc
+            )
+        else:
+            try:
+                retry_parsed = _parse_response(raw_retry)
+            except ValueError as retry_exc:
+                logger.error(
+                    "VLM quality repair response invalid (%s): %s", client.model, retry_exc
+                )
+            else:
+                retry_issues = _extraction_issues(retry_parsed.extraction)
+                if len(retry_issues) <= len(unresolved_issues):
+                    parsed = retry_parsed
+                    unresolved_issues = retry_issues
     findings = _visual_findings(parsed.visual_anomalies)
+    if unresolved_issues:
+        findings.append(_quality_finding(unresolved_issues))
     holder_name = parsed.extraction.holder_name
     if (
         typography_check
