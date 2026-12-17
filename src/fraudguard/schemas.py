@@ -198,6 +198,13 @@ class InvoiceExtraction(StrictModel):
     ``holder_name`` and ``national_id_raw`` preserve identity text as printed on
     the document (including the original Persian/Arabic/Latin digit script) for
     deterministic layer-4 consistency and checksum audits (ADR-035).
+
+    Payment components are generic roles for any document type (ADR-039/040):
+    ``subtotal`` (items total before adjustments), ``discount``,
+    ``tax_and_fees`` (tax/service fee/tariff), ``insurance_share`` (insurer
+    share), ``patient_copay`` (insured/patient copay), ``non_covered_total``
+    (uninsured/out-of-pocket total), ``payable_total`` (final payable) and
+    ``declared_total`` (fallback printed total).
     """
 
     document_type: DocumentType = DocumentType.GENERAL_INVOICE
@@ -211,6 +218,8 @@ class InvoiceExtraction(StrictModel):
     discount: Decimal | None = None
     tax_and_fees: Decimal | None = None
     insurance_share: Decimal | None = None
+    patient_copay: Decimal | None = None
+    non_covered_total: Decimal | None = None
     payable_total: Decimal | None = None
     declared_total: Decimal | None = None
     stamps: list[str] = Field(default_factory=list)

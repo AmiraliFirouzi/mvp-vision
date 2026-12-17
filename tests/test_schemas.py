@@ -510,6 +510,8 @@ def test_extended_invoice_models_defaults_and_round_trip() -> None:
     assert default_extraction.discount is None
     assert default_extraction.tax_and_fees is None
     assert default_extraction.insurance_share is None
+    assert default_extraction.patient_copay is None
+    assert default_extraction.non_covered_total is None
     assert default_extraction.payable_total is None
     default_item = InvoiceItem(description="x")
     assert default_item.insurance_share is None
@@ -530,14 +532,18 @@ def test_extended_invoice_models_defaults_and_round_trip() -> None:
         subtotal=Decimal("200000"),
         discount=Decimal("0"),
         tax_and_fees=Decimal("10000"),
-        insurance_share=Decimal("140000"),
-        payable_total=Decimal("70000"),
+        insurance_share=Decimal("100000"),
+        patient_copay=Decimal("30000"),
+        non_covered_total=Decimal("70000"),
+        payable_total=Decimal("110000"),
         declared_total=Decimal("200000"),
     )
     restored = InvoiceExtraction.model_validate_json(extraction.model_dump_json())
     assert restored == extraction
     assert restored.document_type is DocumentType.MEDICAL_PRESCRIPTION
     assert restored.items[0].patient_share == Decimal("60000")
+    assert restored.patient_copay == Decimal("30000")
+    assert restored.non_covered_total == Decimal("70000")
 
 
 @pytest.mark.parametrize(
@@ -545,6 +551,8 @@ def test_extended_invoice_models_defaults_and_round_trip() -> None:
     [
         {"document_type": "not-a-doc-type"},
         {"payable_total": "unknown"},
+        {"patient_copay": "unknown"},
+        {"non_covered_total": "bad"},
         {"items": [{"description": "x", "insurance_share": "bad"}]},
         {"items": [{"description": "x", "patient_share": "bad"}]},
     ],

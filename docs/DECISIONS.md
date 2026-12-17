@@ -658,3 +658,35 @@
 5. **مجموعه ارزیابی متنوع (Golden Set):** در گام‌های بعد باید نمونه‌های سالم و تقلبی از انواع سند (داروخانه، بیمارستان، آزمایشگاه، دندانپزشکی، تعمیرگاه خودرو، گزارش پلیس، فاکتور عمومی/رستوران؛ فارسی و انگلیسی؛ دیجیتال/اسکن/عکس/واتساپ) تست شوند تا generality واقعی سنجیده شود.
 
 **پیامد:** سیستم به یک قالب یا واژه خاص وابسته نمی‌ماند؛ گام ۵ به‌صورت «ممیزی پرداخت چندجزئی عمومی» طراحی و پیاده می‌شود و مثال داروخانه صرفاً یکی از حالت‌های آن است. هر فیچر بعدی نیز باید تست چندنوع‌سندی داشته باشد.
+
+---
+
+## ADR-040 — ممیزی پرداخت چندجزئی عمومی و نقش‌محور (گام ۵ ارتقا، WIP=1)
+
+**وضعیت:** Accepted · 2026-12-17
+
+**زمینه:** پس از ADR-038، probe واقعی روی `tdata/فریده شیری - Copy.jpg` نشان داد فاکتور واقعی دارای بخش جمع‌بندی چندجزئی است (`جمع اقلام سند`، `سهم بیمار`، `سهم سازمان`، `غیر بیمه‌ای و خارج از تعهد`، `تعرفه خدمات دارویی`، `مبلغ کل`) و فرمول قبلی `subtotal - insurance_share + tax` نمی‌توانست سهم بیمار را در سطح سند مدل کند؛ یک `L4_TOTAL_MISMATCH` باقی می‌ماند. طبق ADR-039 این قابلیت باید **عمومی و نقش‌محور** باشد، نه مخصوص داروخانه.
+
+**تصمیم:**
+
+1. **فیلدهای عمومی جدید در `src/fraudguard/schemas.py`:** دو فیلد اختیاری `Decimal | None` با پیش‌فرض `None` به `InvoiceExtraction` اضافه شد:
+   - `patient_copay`: سهم بیمار/بیمه‌شده در سطح کل سند (copay).
+   - `non_covered_total`: جمع مبلغ غیر بیمه‌ای/خارج از تعهد/آزاد در سطح کل سند.
+   docstring مدل نقش‌های عمومی پرداخت را توضیح می‌دهد؛ `StrictModel`/`extra="forbid"` حفظ شد. `vlm/mock.py` این دو کلید را با `None` تولید می‌کند؛ `_EXTRACTION_MONEY_FIELDS` در `layer3_vlm.py` هر دو را با `parse_money` نرمال می‌کند.
+2. **بازنویسی نقش‌محور `SYSTEM_PROMPT` (`src/fraudguard/layers/layer3_vlm.py`):** توضیح فیلدهای سطح سند و قواعد نگاشت نقش‌محور اضافه شد: `subtotal` = جمع اقلام/جمع کل اقلام (مجموع ارزش کل اقلام، نه جمع یک ستون جدول و نه جمع یک ستون خاص)؛ `discount`؛ `tax_and_fees` = مالیات/حق سرویس/تعرفه خدمات؛ `insurance_share` = سهم سازمان/شرکت بیمه‌گر؛ `patient_copay` = سهم بیمار/بیمه‌شده؛ `non_covered_total` = غیر بیمه‌ای/خارج از تعهد/آزاد؛ `payable_total` = مبلغ کل/قابل پرداخت. تأکید شد این دو جابه‌جا نشوند («سهم بیمار» هرگز `insurance_share` نیست و «سهم سازمان» هرگز `patient_copay` نیست)، فیلدهای سطح سند از ردیف‌های جمع‌بندی برچسب‌دار خوانده شوند و قواعد نگاشت برای هر نوع سند/نام ستون/زبان یکسان است. مثال داروخانه فقط نمونه است.
+3. **معادلات عمومی در `src/fraudguard/layers/layer4_audit.py`:**
+   - `_AGGREGATE_MONEY_FIELDS` شامل `patient_copay` و `non_covered_total` شد (منفی‌ها HIGH و صفر مجاز؛ مثل قبل).
+   - **بررسی جمع ردیف‌ها با `subtotal`** (تلورانس `max(100, 0.5%)`) مثل قبل.
+   - **تجزیه `subtotal`:** اگر `subtotal` موجود و حداقل دو جزء از `{insurance_share, patient_copay, non_covered_total}` موجود باشند، معادله `subtotal ≈ insurance_share + patient_copay + non_covered_total` یا `(subtotal - discount) ≈ ...` پذیرفته می‌شود؛ در غیر این صورت یافته `L4_TOTAL_MISMATCH` (HIGH، برچسب دست‌کاری، `source="extraction.subtotal_split"`، evidence شامل اجزا و diff).
+   - **معادله قابل پرداخت:** اگر `subtotal` و `payable_total` موجود باشند، هر یک از کاندیدهای زیر با تلورانس `max(100, 0.5%)` کافی است:
+     `subtotal - discount + tax_and_fees - insurance_share`،
+     `subtotal - discount + tax_and_fees`،
+     `subtotal + tax_and_fees` (معادله جایگزین قبلی ADR-030)،
+     و در صورت وجود اجزای `patient_copay`/`non_covered_total`: `patient_copay + non_covered_total + tax_and_fees`.
+     اگر هیچ کاندیدی برقرار نباشد → `L4_TOTAL_MISMATCH` (HIGH، برچسب دست‌کاری، evidence شامل اجزا و فهرست کاندیدها).
+   - **در نبود `subtotal`:** اگر اجزای `patient_copay`/`non_covered_total` موجود و `payable_total` موجود باشد، معادله `payable_total ≈ patient_copay + non_covered_total + tax_and_fees` بررسی می‌شود؛ در غیر این صورت رفتار قبلی (مقایسه جمع ردیف‌ها فقط وقتی کسورات/اجزا صفر/غایب‌اند) حفظ شد.
+   - مقایسه ادعای `request.declared_total` مثل قبل با `payable_total` (یا `declared_total` سند) انجام می‌شود. تاریخ، هویت/خط ارقام و سایر قواعد بدون تغییرند.
+4. **تست‌ها:** `test_schemas.py` (پیش‌فرض/round-trip/رد مقدار نامعتبر فیلدهای جدید)، `test_layer3_vlm.py` (عبارات نقش‌محور prompt، نرمال‌سازی `patient_copay`/`non_covered_total` با `parse_money`)، `test_vlm.py` (کلیدهای جدید mock)، `test_layer4_audit.py` (۵ تست پارامتری برای انواع سند `general_invoice`/`auto_repair`/`hospital_bill`/`medical_prescription`/`unknown` با پرداخت چندجزئی سالم؛ دست‌کاری `payable_total` → `L4_TOTAL_MISMATCH` HIGH با evidence؛ دست‌کاری تجزیه `subtotal` → `L4_TOTAL_MISMATCH` با `source=subtotal_split`؛ بررسی فرمول در نبود `subtotal`). مجموع **۵۰۷ passed + ۱ deselected**، `ruff check .` پاک.
+5. **probe واقعی Gemini (خارج از pytest):** روی `tdata/فریده شیری - Copy.jpg` با `gemini-3.1-flash-lite` و `vlm_typography_check=False`: `layer3.status=ok`، `latency_ms≈5844`، `subtotal=85,979,300`، `tax_and_fees=336,000`، `non_covered_total=43,559,400`، `declared_total=payable_total=55,926,847` درست استخراج شدند؛ اما مدل دو برچسب «سهم بیمار» و «سهم سازمان» را جابه‌جا کرد (`insurance_share=12,031,447` و `patient_copay=30,388,453`). معادلات عمومی با این مقادیر ناسازگاری واقعی دیدند و `L4_TOTAL_MISMATCH` HIGH ثبت شد (fail-safe؛ `decision=reject`، `risk=49.2`)؛ این خطای برچسب‌گذاری مدل در رجیستر به‌عنوان محدودیت باقی‌مانده/گام بعدی ثبت شد.
+
+**پیامد:** مدل داده و ممیزی اکنون پرداخت‌های چندجزئی را برای همه انواع سند به‌صورت عمومی (با هر ترکیب از سهم بیمه/سهم بیمار/غیر بیمه‌ای/مالیات) می‌سنجد و به نام سند/ستون وابسته نیست. اگر مدل نقش‌ها را جابه‌جا استخراج کند، سیستم به‌جای تأیید اشتباه، تناقض را ثبت و حداقل رد/بازبینی می‌کند؛ بهبود دقت نقش‌خوانی مدل در گام‌های بعد (prompt/model/ترمیم سطح سند) دنبال می‌شود.

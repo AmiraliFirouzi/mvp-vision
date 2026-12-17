@@ -206,6 +206,12 @@ def test_analyze_prompt_contents() -> None:
     assert "مبلغ بیمه‌ای" in system_prompt
     assert "غیر بیمه‌ای" in system_prompt
     assert "unit_price و line_total را فقط از ستون‌های صریح" in system_prompt
+    assert "patient_copay" in system_prompt
+    assert "non_covered_total" in system_prompt
+    assert "نقش‌محور" in system_prompt
+    assert "سهم بیمار/بیمه‌شده" in system_prompt
+    assert "سهم سازمان/شرکت بیمه‌گر" in system_prompt
+    assert "غیر بیمه‌ای یا خارج از تعهد" in system_prompt
     user_prompt = call["user_prompt"]
     assert isinstance(user_prompt, str)
     assert "خلاصه شواهد لایه‌های ۰، ۱ و ۲" in user_prompt
@@ -289,6 +295,8 @@ def test_analyze_normalizes_extended_money_fields_without_repair() -> None:
                 "discount": "",
                 "tax_and_fees": "10,000",
                 "insurance_share": "245,000",
+                "patient_copay": "۶۰٬۰۰۰ ریال",
+                "non_covered_total": "55,000",
                 "payable_total": "115,000",
                 "declared_total": "",
                 "stamps": [],
@@ -311,6 +319,8 @@ def test_analyze_normalizes_extended_money_fields_without_repair() -> None:
     assert extraction.discount is None
     assert extraction.tax_and_fees == 10000
     assert extraction.insurance_share == 245000
+    assert extraction.patient_copay == 60000
+    assert extraction.non_covered_total == 55000
     assert extraction.payable_total == 115000
     assert extraction.declared_total is None
     item = extraction.items[0]

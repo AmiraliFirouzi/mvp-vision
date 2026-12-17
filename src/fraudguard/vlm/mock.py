@@ -95,6 +95,8 @@ class MockVLMClient(VLMClient):
                 "discount": None,
                 "tax_and_fees": None,
                 "insurance_share": None,
+                "patient_copay": None,
+                "non_covered_total": None,
                 "payable_total": total_text,
                 "declared_total": total_text,
                 "stamps": [rng.choice(_STAMPS)] if rng.random() < 0.7 else [],

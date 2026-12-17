@@ -30,6 +30,8 @@ _AGGREGATE_MONEY_FIELDS = (
     "discount",
     "tax_and_fees",
     "insurance_share",
+    "patient_copay",
+    "non_covered_total",
     "payable_total",
 )
 _RAW_IDENTITY_TEXT_FIELDS = ("national_id_raw", "invoice_number", "issue_date_raw")
@@ -365,10 +367,22 @@ def audit(
         discount = extraction.discount or Decimal("0")
         tax = extraction.tax_and_fees or Decimal("0")
         insurance = extraction.insurance_share or Decimal("0")
+        patient_copay = extraction.patient_copay or Decimal("0")
+        non_covered = extraction.non_covered_total or Decimal("0")
+        has_split_components = (
+            extraction.patient_copay is not None
+            or extraction.non_covered_total is not None
+        )
         payable = extraction.payable_total
         adjustments_present = any(
             value is not None and value != 0
-            for value in (extraction.discount, extraction.tax_and_fees, extraction.insurance_share)
+            for value in (
+                extraction.discount,
+                extraction.tax_and_fees,
+                extraction.insurance_share,
+                extraction.patient_copay,
+                extraction.non_covered_total,
+            )
         )
         document_total = payable if payable is not None else extraction.declared_total
         document_source = (
@@ -402,14 +416,58 @@ def audit(
                                 },
                             )
                         )
+                component_count = sum(
+                    value is not None
+                    for value in (
+                        extraction.insurance_share,
+                        extraction.patient_copay,
+                        extraction.non_covered_total,
+                    )
+                )
+                if has_split_components and component_count >= 2:
+                    split_expected = insurance + patient_copay + non_covered
+                    split_ok = (
+                        _within_doc_tolerance(subtotal - split_expected, split_expected)
+                        or _within_doc_tolerance(
+                            (subtotal - discount) - split_expected, split_expected
+                        )
+                    )
+                    if not split_ok:
+                        math_problem = True
+                        if total_diff is None:
+                            total_diff = split_expected - subtotal
+                        findings.append(
+                            _finding(
+                                "L4_TOTAL_MISMATCH",
+                                Severity.HIGH,
+                                "ناسازگاری تجزیه جمع اقلام",
+                                "جمع اقلام با مجموع سهم بیمه، سهم بیمار و مبلغ غیر بیمه‌ای "
+                                f"برابر نیست؛ {TAMPERING_LABEL_FA} است.",
+                                {
+                                    "computed": str(split_expected),
+                                    "declared": str(subtotal),
+                                    "diff": str(split_expected - subtotal),
+                                    "source": "extraction.subtotal_split",
+                                    "insurance_share": str(insurance),
+                                    "patient_copay": str(patient_copay),
+                                    "non_covered_total": str(non_covered),
+                                    **_tampering_evidence(),
+                                },
+                            )
+                        )
                 if payable is not None:
-                    expected_payable = subtotal - discount + tax - insurance
-                    alt_payable = subtotal + tax
+                    payable_candidates = [
+                        subtotal - discount + tax - insurance,
+                        subtotal - discount + tax,
+                        subtotal + tax,
+                    ]
+                    if has_split_components:
+                        payable_candidates.append(patient_copay + non_covered + tax)
+                    expected_payable = payable_candidates[0]
                     diff_payable = payable - expected_payable
-                    formula_ok = (
-                        diff_payable == 0
-                        or _within_doc_tolerance(diff_payable, expected_payable)
-                        or _within_doc_tolerance(payable - alt_payable, alt_payable)
+                    formula_ok = any(
+                        _within_doc_tolerance(payable - candidate, candidate)
+                        for candidate in payable_candidates
                     )
                     if not formula_ok:
                         math_problem = True
@@ -420,8 +478,8 @@ def audit(
                                 "L4_TOTAL_MISMATCH",
                                 Severity.HIGH,
                                 "ناسازگاری مبلغ قابل پرداخت",
-                                "مبلغ قابل پرداخت با جمع اقلام، تخفیف، مالیات و سهم بیمه برابر "
-                                f"نیست؛ {TAMPERING_LABEL_FA} است.",
+                                "مبلغ قابل پرداخت با جمع اقلام، تخفیف، مالیات و اجزای سهم "
+                                f"بیمه/بیمار/غیر بیمه‌ای برابر نیست؛ {TAMPERING_LABEL_FA} است.",
                                 {
                                     "computed": str(expected_payable),
                                     "declared": str(payable),
@@ -431,6 +489,9 @@ def audit(
                                     "discount": str(discount),
                                     "tax_and_fees": str(tax),
                                     "insurance_share": str(insurance),
+                                    "patient_copay": str(patient_copay),
+                                    "non_covered_total": str(non_covered),
+                                    "candidates": [str(item) for item in payable_candidates],
                                     **_tampering_evidence(),
                                 },
                             )
@@ -467,6 +528,32 @@ def audit(
                                 },
                             )
                         )
+            elif has_split_components and payable is not None:
+                split_payable = patient_copay + non_covered + tax
+                diff_split = payable - split_payable
+                if not _within_doc_tolerance(diff_split, split_payable):
+                    math_problem = True
+                    if total_diff is None:
+                        total_diff = diff_split
+                    findings.append(
+                        _finding(
+                            "L4_TOTAL_MISMATCH",
+                            Severity.HIGH,
+                            "ناسازگاری مبلغ قابل پرداخت",
+                            "مبلغ قابل پرداخت با مجموع سهم بیمار، مبلغ غیر بیمه‌ای و "
+                            f"مالیات/تعرفه برابر نیست؛ {TAMPERING_LABEL_FA} است.",
+                            {
+                                "computed": str(split_payable),
+                                "declared": str(payable),
+                                "diff": str(diff_split),
+                                "source": "extraction.payable_total",
+                                "tax_and_fees": str(tax),
+                                "patient_copay": str(patient_copay),
+                                "non_covered_total": str(non_covered),
+                                **_tampering_evidence(),
+                            },
+                        )
+                    )
             if (
                 document_total is not None
                 and declared_total is not None

@@ -146,6 +146,8 @@ def test_mock_client_totals_are_consistent() -> None:
     }
     assert Decimal(str(raw["subtotal"])) == Decimal(str(raw["declared_total"]))
     assert Decimal(str(raw["payable_total"])) == Decimal(str(raw["declared_total"]))
+    assert raw["patient_copay"] is None
+    assert raw["non_covered_total"] is None
     assert all(item.insurance_share is None and item.patient_share is None for item in items)
     assert payload["visual_anomalies"] == []
 

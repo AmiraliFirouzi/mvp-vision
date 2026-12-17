@@ -537,6 +537,115 @@ def test_invalid_iranian_national_id_is_medium_finding(raw_id: str) -> None:
     assert finding.evidence["raw"] == raw_id
 
 
+def _multi_component_extraction(
+    *,
+    document_type: DocumentType = DocumentType.GENERAL_INVOICE,
+    subtotal: str | None = "1900",
+    payable_total: str | None = "1290",
+    tax_and_fees: str | None = "90",
+    patient_copay: str | None = "200",
+    non_covered_total: str | None = "1000",
+) -> InvoiceExtraction:
+    return InvoiceExtraction(
+        document_type=document_type,
+        holder_name="نمونه",
+        items=[
+            InvoiceItem(
+                description="قلم اول",
+                quantity=Decimal("2"),
+                insurance_share=Decimal("400"),
+                patient_share=Decimal("600"),
+            ),
+            InvoiceItem(
+                description="قلم دوم",
+                quantity=Decimal("1"),
+                insurance_share=Decimal("500"),
+                patient_share=Decimal("400"),
+            ),
+        ],
+        subtotal=Decimal(subtotal) if subtotal is not None else None,
+        insurance_share=Decimal("700"),
+        patient_copay=Decimal(patient_copay) if patient_copay is not None else None,
+        non_covered_total=(
+            Decimal(non_covered_total) if non_covered_total is not None else None
+        ),
+        tax_and_fees=Decimal(tax_and_fees) if tax_and_fees is not None else None,
+        payable_total=Decimal(payable_total) if payable_total is not None else None,
+    )
+
+
+@pytest.mark.parametrize(
+    "document_type",
+    [
+        DocumentType.GENERAL_INVOICE,
+        DocumentType.AUTO_REPAIR,
+        DocumentType.HOSPITAL_BILL,
+        DocumentType.MEDICAL_PRESCRIPTION,
+        DocumentType.UNKNOWN,
+    ],
+)
+def test_generic_multi_component_payment_passes_for_all_document_types(
+    document_type: DocumentType,
+) -> None:
+    report = layer4_audit.audit(
+        _multi_component_extraction(document_type=document_type), today=TODAY
+    )
+
+    assert report.status is LayerStatus.OK
+    assert report.math_ok is True
+    assert report.findings == []
+
+
+def test_multi_component_tampered_payable_is_total_mismatch() -> None:
+    report = layer4_audit.audit(
+        _multi_component_extraction(payable_total="1590"), today=TODAY
+    )
+
+    assert report.math_ok is False
+    finding = next(f for f in report.findings if f.code == "L4_TOTAL_MISMATCH")
+    assert finding.severity is Severity.HIGH
+    assert layer4_audit.TAMPERING_LABEL_FA in finding.detail_fa
+    assert finding.evidence["computed"] == "1290"
+    assert finding.evidence["declared"] == "1590"
+    assert finding.evidence["diff"] == "300"
+    assert finding.evidence["patient_copay"] == "200"
+    assert finding.evidence["non_covered_total"] == "1000"
+
+
+def test_multi_component_split_mismatch_is_total_mismatch() -> None:
+    extraction = _multi_component_extraction(
+        subtotal="2100", payable_total="1490"
+    )
+    report = layer4_audit.audit(extraction, today=TODAY)
+
+    assert report.math_ok is False
+    findings = [f for f in report.findings if f.code == "L4_TOTAL_MISMATCH"]
+    split_finding = next(
+        f for f in findings if f.evidence.get("source") == "extraction.subtotal_split"
+    )
+    assert split_finding.severity is Severity.HIGH
+    assert split_finding.evidence["computed"] == "1900"
+    assert split_finding.evidence["declared"] == "2100"
+    assert split_finding.evidence["diff"] == "-200"
+
+
+def test_components_without_subtotal_check_payable_formula() -> None:
+    ok = layer4_audit.audit(
+        _multi_component_extraction(subtotal=None), today=TODAY
+    )
+    assert ok.math_ok is True
+    assert ok.findings == []
+
+    tampered = layer4_audit.audit(
+        _multi_component_extraction(subtotal=None, payable_total="1490"), today=TODAY
+    )
+    assert tampered.math_ok is False
+    finding = next(f for f in tampered.findings if f.code == "L4_TOTAL_MISMATCH")
+    assert finding.evidence["computed"] == "1290"
+    assert finding.evidence["declared"] == "1490"
+    assert finding.evidence["diff"] == "200"
+
+
 def test_police_report_without_money_is_non_financial_info() -> None:
     extraction = InvoiceExtraction(
         document_type=DocumentType.POLICE_REPORT,
