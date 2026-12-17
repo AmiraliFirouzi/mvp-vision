@@ -14,6 +14,7 @@ import time
 
 from pydantic import Field
 
+from fraudguard.layers.typography import inspect_identity_typography
 from fraudguard.persian import parse_money
 from fraudguard.schemas import (
     Finding,
@@ -187,6 +188,7 @@ def analyze(
     client: VLMClient,
     context: str | None = None,
     mime_type: str = "image/jpeg",
+    typography_check: bool = False,
 ) -> Layer3Report:
     """Ask the VLM for JSON extraction/narrative; soft-fail to ERROR after one repair."""
     if not image_bytes:
@@ -230,8 +232,8 @@ def analyze(
                         "VLM repair response still invalid (%s): %s", client.model, retry_exc
                     )
 
-    latency_ms = max(0, int(round((time.monotonic() - started) * 1000.0)))
     if parsed is None:
+        latency_ms = max(0, int(round((time.monotonic() - started) * 1000.0)))
         return Layer3Report(
             status=LayerStatus.ERROR,
             extraction=None,
@@ -241,6 +243,23 @@ def analyze(
             latency_ms=latency_ms,
             findings=[],
         )
+    findings = _visual_findings(parsed.visual_anomalies)
+    holder_name = parsed.extraction.holder_name
+    if (
+        typography_check
+        and isinstance(holder_name, str)
+        and holder_name.strip()
+        and all(finding.code != "L3_NAME_FONT_MISMATCH" for finding in findings)
+    ):
+        try:
+            extra_findings = inspect_identity_typography(image_bytes, client=client)
+        except Exception:
+            logger.exception("typography inspection failed; continuing without it")
+            extra_findings = []
+        for finding in extra_findings:
+            if all(existing.code != finding.code for existing in findings):
+                findings.append(finding)
+    latency_ms = max(0, int(round((time.monotonic() - started) * 1000.0)))
     return Layer3Report(
         status=LayerStatus.OK,
         extraction=parsed.extraction,
@@ -248,7 +267,7 @@ def analyze(
         model=client.model,
         mock=client.is_mock,
         latency_ms=latency_ms,
-        findings=_visual_findings(parsed.visual_anomalies),
+        findings=findings,
     )
 
 

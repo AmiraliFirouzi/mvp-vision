@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| نسخه سند | `0.14` — همگام با ADR-036 (برنامه ۶ فازی کامل + گام ۱ و ۲ ارتقای هویت/ارقام/فونت) |
+| نسخه سند | `0.15` — همگام با ADR-037 (برنامه ۶ فازی کامل + گام ۱ تا ۳ ارتقای هویت/ارقام/تایپوگرافی) |
 | آخرین به‌روزرسانی | 2026-12-17 |
 | وضعیت پیاده‌سازی | [`PROGRESS.md`](./PROGRESS.md) |
 | تصمیم‌های معماری | [`DECISIONS.md`](./DECISIONS.md) |
@@ -110,7 +110,8 @@ insurance-fraud-mvp/
 │   │   ├── layer0_quality.py       # ✅
 │   │   ├── layer1_metadata.py      # ✅
 │   │   ├── layer2_pixel.py         # ✅ analyze(): ELA+SRM+fusion کالیبره‌شده (ADR-028)، آرتیفکت‌ها، یافته L2_SUSPICIOUS_REGION
-│   │   ├── layer3_vlm.py           # ✅ analyze(): prompt فارسی، نرمال‌سازی مبالغ با parse_money (ADR-028)، حذف code fence، ترمیم یک‌باره JSON، شکست نرم
+│   │   ├── layer3_vlm.py           # ✅ analyze(): prompt فارسی، نرمال‌سازی مبالغ با parse_money (ADR-028)، حذف code fence، ترمیم یک‌باره JSON، شکست نرم + پاس اختیاری تایپوگرافی (ADR-037)
+│   │   ├── typography.py           # ✅ ADR-037: segment_text_lines، build_line_contact_sheet، build_pair_image هم‌مقیاس، inspect_identity_typography
 │   │   └── layer4_audit.py         # ✅ I3 + ADR-028: audit() ممیزی Decimal + تاریخ شمسی/میلادی، یافته‌های L4_* + برچسب صریح دست‌کاری
 │   ├── pixel/
 │   │   ├── __init__.py             # ✅
@@ -145,7 +146,8 @@ insurance-fraud-mvp/
     ├── test_scoring.py             # ✅ I4: وزن‌ها، بازنرمال‌سازی، پنالتی، آستانه‌ها، تصمیم
     ├── test_report.py              # ✅ I5: بخش‌ها، ترتیب یافته‌ها، قالب اعداد، روایت VLM، خطای لایه
     ├── test_pipeline_e2e.py        # ✅ I6: E2E با mock/scripted، خطای نرم هر لایه، آرشیو/آرتیفکت، دوباره‌کاری، وزن‌ها
-    └── test_demo_samples.py        # ✅ J4/ADR-034: بازتولیدپذیری اسکریپت + E2E چهار نمونه دمو با sidecar mock
+    ├── test_demo_samples.py        # ✅ J4/ADR-034: بازتولیدپذیری اسکریپت + E2E چهار نمونه دمو با sidecar mock
+    └── test_typography.py          # ✅ ADR-037: سگمنت خطوط، شیت/جفت PNG، پاس تایپوگرافی نام با client اسکریپت‌شده و pipeline
 ```
 
 ## ۵. لایه‌ها
@@ -242,6 +244,7 @@ class BasePixelForensicsDetector(ABC):
 
 - **کلاینت:** قرارداد `VLMClient(ABC)` با `complete()` و `VLMError` ✅؛ `OpenAICompatibleVLMClient` ✅ با `base_url`, `api_key`, `model`, `timeout=60.0`, `max_retries=1`, `max_tokens=2048` (SDK `openai`، `response_format={"type":"json_object"}`، `temperature=0`، ارسال `max_tokens`) برای OpenAI، Groq (`https://api.groq.com/openai/v1`، مدل بینایی رایگان `qwen/qwen3.8-27b`)، Gemini (endpoint سازگار OpenAI: `https://generativelanguage.googleapis.com/v1beta/openai/`)، OpenRouter و vLLM/Ollama محلی؛ خطای SDK/محتوای خالی → `VLMError`. حالت پیش‌فرض `vlm_mock_mode=True` (کلیدهای `FRAUDGUARD_VLM_*` در `config.py` یا فایل محلی `.env` که gitignore است). پیکربندی محلی فعلی Groq با مدل `qwen/qwen3.8-27b` است (کلید Gemini به‌صورت کامنت در `.env`) و تست واقعی لایه ۳ با هر دو provider موفق شد. نمونه متغیرها در `.env.example` است.
 - **خروجی ساختاریافته:** ✅ درخواست با `response_format={"type": "json_object"}` و طرح JSON در prompt؛ حذف code fence اختیاری، `json.loads`؛ نرمال‌سازی مبالغ پیش از اعتبارسنجی (ADR-028): رشته خالی → `None` و رشته‌های قالب‌دار مانند `"17,000,000"` یا ارقام فارسی/واحددار با `parse_money` → `Decimal` در فیلدهای `declared_total` و `quantity`/`unit_price`/`line_total` هر ردیف؛ رشته نامعتبر دست‌نخورده می‌ماند؛ سپس اعتبارسنجی با مدل خصوصی `_VLMResponse(StrictModel)` (`extraction`, `narrative_fa`)؛ در صورت خرابی (`ValueError` شامل JSON/اعتبارسنجی) حداکثر یک تلاش ترمیم با prompt + خلاصه خطا + پاسخ قبلی؛ `VLMError` بدون ترمیم؛ در نهایت شکست نرم (`status=ERROR`، `extraction=None`، `narrative_fa=None`)؛ `latency_ms >= 0` با `time.monotonic()`.
+- **پاس دوم بازرسی متمرکز تایپوگرافی (ADR-037):** ✅ ماژول `layers/typography.py`: `segment_text_lines(rgb, max_lines=24)` با حذف خطوط جدول مورفولوژیک (عمودی ۱×۳۵، افقی ۱۲۰×۱)، آستانه ۱۶۵ و باندبندی سطری، خطوط متن (ارتفاع ۸..۱۴۰، حداقل ۲۵ پیکسل جوهر) را برمی‌گرداند؛ `build_line_contact_sheet` شیت PNG با برچسب `L1..Ln` برای انتخاب شماره خط مقدار نام و خط مرجع می‌سازد؛ `build_pair_image` دو خط را با مقیاس مشترک (۲..۴×، سقف عرض ۱۶۰۰) روی هم قرار می‌دهد؛ `inspect_identity_typography(image_bytes, client)` با دو فراخوانی VLM (locator + comparator) تفاوت فونت/اندازه/ضخامت را می‌سنجد و در صورت تفاوت با اطمینان ≥۰٫۵ یافته `L3_NAME_FONT_MISMATCH` (`layer=3`، `HIGH` اگر اطمینان ≥۰٫۶ وگرنه `MEDIUM`) با evidence شامل `source="typography_pass"`، شماره خط‌ها، `same_font`/`same_size`/`same_weight`، `difference`، `confidence` و `location_hint` می‌سازد؛ هر خطا (تصویر خراب، کمتر از دو خط، JSON/locator نامعتبر، `VLMError`) نرم و `[]` است. در `layer3_vlm.analyze(..., typography_check=False)` فقط وقتی `holder_name` غیرخالی است و یافته `L3_NAME_FONT_MISMATCH` از قبل نیست اجرا می‌شود؛ `pipeline.run_analysis` مقدار `Settings.vlm_typography_check` (پیش‌فرض `True`، env `FRAUDGUARD_VLM_TYPOGRAPHY_CHECK`) را پاس می‌دهد. محدودیت: تفاوت‌های بسیار ظریف فونت روی اسکن کم‌کیفیت/هم‌متریک ممکن است مدل‌های فعلی را قانع نکند (وضعیت بلاک‌شده در `PROGRESS.md` رجیستر وضعیت).
 - **بازرس بصری و یافته‌های L3 (ADR-031/036):** `VisualAnomaly` در `schemas.py` (۹ کد `DIGIT_TAMPERING`, `WHITE_OUT_ERASE`, `FONT_MISMATCH`, `NAME_FONT_MISMATCH`, `NUMERAL_SCRIPT_INCONSISTENCY`, `ALIGNMENT_ANOMALY`, `HANDWRITTEN_ALTERATION`, `STAMP_SIGNATURE_SUSPICIOUS`, `PRICE_UNREALISTIC`؛ شدت فقط `low|medium|high`)؛ پاسخ VLM شامل `visual_anomalies` است و هر مورد به `Finding` با کد `L3_<CODE>`، `layer=3` و `evidence` شامل `anomaly_code`/`location_hint` تبدیل می‌شود. یافته HIGH با هر یک از کدهای `L3_DIGIT_TAMPERING`، `L3_WHITE_OUT_ERASE`، `L3_FONT_MISMATCH`، `L3_NAME_FONT_MISMATCH` یا `L3_NUMERAL_SCRIPT_INCONSISTENCY` در `scoring.py` کف حکم `manual_review` می‌سازد. چک‌لیست بصری (ADR-036) شامل بررسی ناهمگونی فونت/وزن/اندازه/تراز نام صاحب سند/بیمه‌شده/کد ملی (`NAME_FONT_MISMATCH`) و یکدستی خط ارقام در کل سند شامل مبالغ/تعدادها (`NUMERAL_SCRIPT_INCONSISTENCY` با `location_hint` دقیق) است.
 - **قواعد prompt:** ✅ `SYSTEM_PROMPT` فارسی، VLM را صریحاً از جمع/ضرب/تفریق/تقسیم و هر محاسبه‌ای منع می‌کند، خروجی فقط `declared_total` چاپ‌شده روی سند را می‌خواند، قاعده ضدِ تصحیح خودکار ارقام دست‌کاری‌شده را الزامی می‌کند و فهرست بازرسی بصری اجباری (لکه سفید Paint، اختلاف فونت/تراز، دست‌نویس، قیمت نامعقول، مهر/امضای مشکوک) را برای `visual_anomalies` تعریف می‌کند. هر عدد محاسبه‌شده در گزارش نهایی از لایه ۴ می‌آید. مدل مطلع می‌شود که تاریخ ممکن است شمسی یا میلادی و اعداد/زبان سند فارسی یا انگلیسی باشد؛ `issue_date_raw` عیناً ثبت می‌شود و فیلدهای عددی با ارقام انگلیسی و بدون جداکننده هزارگان نوشته می‌شوند.
 - **روایت فارسی:** VLM فقط دربارهٔ مشاهدات بصری/سندی می‌نویسد (مهر نامرتب، بازنویسی تاریخ، تناقض نام فروشنده). گزارش عددی نهایی با قالب قطعی در `ReportComposer` ساخته می‌شود.

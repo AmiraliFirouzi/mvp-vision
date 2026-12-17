@@ -323,7 +323,11 @@ def run_analysis(
     started = time.perf_counter()
     try:
         layer3 = layer3_vlm.analyze(
-            raw, client=vlm_client, context=context, mime_type=mime_type
+            raw,
+            client=vlm_client,
+            context=context,
+            mime_type=mime_type,
+            typography_check=settings.vlm_typography_check,
         )
     except Exception:
         logger.exception("layer3 failed run_id=%s; using error fallback", run_id)
