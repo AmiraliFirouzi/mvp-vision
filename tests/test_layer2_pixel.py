@@ -99,7 +99,12 @@ def test_layer2_detector_evidence_records_limitations_and_applicability(
     report = analyze(_clean_rgb(), settings, run_id="evidence-links")
 
     items = {item.source: item for item in report.detector_evidence}
-    assert set(items) == {"pixel_ela", "pixel_srm", "pixel_erasure"}
+    assert set(items) == {
+        "pixel_ela",
+        "pixel_srm",
+        "pixel_erasure",
+        "pixel_residual_stats",
+    }
     for method, item in items.items():
         short = method.removeprefix("pixel_")
         assert item.evidence_id == f"ev-pixel-{short}"
@@ -108,6 +113,20 @@ def test_layer2_detector_evidence_records_limitations_and_applicability(
         assert item.limitations_fa
         assert item.applicable is True
         assert item.status in {CheckStatus.PASSED, CheckStatus.FOUND}
+    residual_stats = items["pixel_residual_stats"]
+    assert residual_stats.status is CheckStatus.PASSED
+    assert residual_stats.severity is Severity.INFO
+    assert residual_stats.image_artifact_path is None
+    assert residual_stats.raw_metrics["blocks_valid"] > 0
+    assert set(residual_stats.raw_metrics["kurtosis"]) == {
+        "mean",
+        "std",
+        "p50",
+        "p95",
+        "min",
+        "max",
+    }
+    assert "آستانهٔ جعل نیست" in residual_stats.summary_fa
 
 
 def test_layer2_flat_digital_image_marks_srm_and_erasure_not_applicable(
@@ -119,7 +138,7 @@ def test_layer2_flat_digital_image_marks_srm_and_erasure_not_applicable(
     report = analyze(flat_rgb, settings, run_id="flat-digital")
 
     items = {item.source: item for item in report.detector_evidence}
-    for source in ("pixel_srm", "pixel_erasure"):
+    for source in ("pixel_srm", "pixel_erasure", "pixel_residual_stats"):
         item = items[source]
         assert item.status is CheckStatus.NOT_APPLICABLE
         assert item.applicable is False
@@ -130,8 +149,10 @@ def test_layer2_flat_digital_image_marks_srm_and_erasure_not_applicable(
     assert items["pixel_ela"].limitations_fa
     assert items["pixel_srm"].raw_metrics["tail_score"] == 0.0
     assert len(items["pixel_srm"].raw_metrics["kernels"]) == 5
+    assert items["pixel_residual_stats"].raw_metrics["blocks_valid"] == 0
     assert report.detector_scores["srm"] == 0.0
     assert report.detector_scores["erasure"] == 0.0
+    assert report.detector_scores["residual_stats"] == 0.0
     assert report.hotspots == []
 
 
@@ -223,8 +244,9 @@ def test_layer2_clean_image_produces_no_hotspots(tmp_path: Path) -> None:
     assert report.hotspots == []
     assert report.findings == []
     assert report.pixel_risk == 0.0
-    assert set(report.detector_scores) == {"ela", "srm", "erasure"}
+    assert set(report.detector_scores) == {"ela", "srm", "erasure", "residual_stats"}
     assert all(0.0 <= score <= 100.0 for score in report.detector_scores.values())
+    assert report.detector_scores["residual_stats"] == 0.0
     assert report.heatmap_path == "artifacts/clean_run/heatmap.png"
     assert report.overlay_path == "artifacts/clean_run/overlay.png"
     assert not Path(report.heatmap_path).is_absolute()

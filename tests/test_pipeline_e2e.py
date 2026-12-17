@@ -254,7 +254,13 @@ def test_clean_analysis_builds_evidence_package_and_persists_masked_copy(
     assert package.image_quality["is_blurry"] is False
     assert package.image_quality["pixel_risk"] == report.layer2.pixel_risk
     assert package.image_quality["detector_scores"] == report.layer2.detector_scores
-    assert set(report.layer2.detector_scores) == {"ela", "srm", "erasure"}
+    assert set(report.layer2.detector_scores) == {
+        "ela",
+        "srm",
+        "erasure",
+        "residual_stats",
+    }
+    assert report.layer2.detector_scores["residual_stats"] == 0.0
     assert package.image_quality["heatmap_path"] == report.layer2.heatmap_path
     assert package.image_quality["overlay_path"] == report.layer2.overlay_path
     assert package.image_quality["width"] == 360
@@ -272,6 +278,7 @@ def test_clean_analysis_builds_evidence_package_and_persists_masked_copy(
         "pixel_ela",
         "pixel_srm",
         "pixel_erasure",
+        "pixel_residual_stats",
     }
     for item in pixel_items:
         assert item.limitations_fa

@@ -15,6 +15,7 @@ from fraudguard.pixel.ela import ELADetector
 from fraudguard.pixel.fusion import fuse
 from fraudguard.pixel.inpaint import DocumentErasureDetector
 from fraudguard.pixel.srm import SRMDetector
+from fraudguard.pixel.statistics import LocalResidualStatisticsDetector
 from fraudguard.schemas import (
     CheckStatus,
     EvidenceItem,
@@ -62,8 +63,12 @@ def analyze(
             ELADetector(qualities=settings.ela_qualities),
             SRMDetector(),
             DocumentErasureDetector(),
+            LocalResidualStatisticsDetector(),
         ]
     )
+    auxiliary_methods = {
+        detector.name for detector in active if getattr(detector, "auxiliary", False)
+    }
     normalized_format = (
         image_format.strip().upper()
         if isinstance(image_format, str) and image_format.strip()
@@ -89,6 +94,7 @@ def analyze(
             hotspots=hotspots,
             overlay_path=overlay_path,
             image_format=normalized_format,
+            auxiliary=method in auxiliary_methods,
         )
         for method, result in results.items()
     ]
@@ -146,6 +152,7 @@ def _detector_evidence_item(
     hotspots: list[Hotspot],
     overlay_path: str,
     image_format: str | None,
+    auxiliary: bool = False,
 ) -> EvidenceItem:
     """Convert one detector result into a standard EvidenceItem."""
     score = float(result.score)
@@ -167,6 +174,26 @@ def _detector_evidence_item(
             image_artifact_path=None,
             applicable=False,
             applicability_reason_fa=reason,
+            limitations_fa=limitations,
+        )
+    if auxiliary:
+        valid_blocks = result.raw_metrics.get("blocks_valid", 0)
+        total_blocks = result.raw_metrics.get("blocks_total", 0)
+        return EvidenceItem(
+            evidence_id=f"ev-pixel-{method}",
+            source=f"pixel_{method}",
+            code=f"L2_DETECTOR_{method.upper()}",
+            status=CheckStatus.PASSED,
+            severity=Severity.INFO,
+            summary_fa=(
+                f"روش {method} آمار کمکی شکل توزیع باقی‌مانده را ثبت کرد "
+                f"(بلوک‌های معتبر: {valid_blocks} از {total_blocks})؛ "
+                "این ویژگی آستانهٔ جعل نیست."
+            ),
+            raw_metrics=raw_metrics,
+            image_artifact_path=None,
+            applicable=True,
+            applicability_reason_fa=None,
             limitations_fa=limitations,
         )
     matching = [
