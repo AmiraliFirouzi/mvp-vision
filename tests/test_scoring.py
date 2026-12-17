@@ -382,12 +382,22 @@ def test_non_financial_document_floors_to_manual_review() -> None:
     assert result.decision is Decision.MANUAL_REVIEW
 
 
-def test_non_financial_document_with_high_forgery_is_rejected() -> None:
+@pytest.mark.parametrize(
+    "finding",
+    [
+        _finding(Severity.HIGH, layer=1, code="L1_EDITOR_MARKERS"),
+        _finding(Severity.HIGH, layer=3, code="L3_NAME_FONT_MISMATCH"),
+        _finding(Severity.HIGH, layer=3, code="L3_NUMERAL_SCRIPT_INCONSISTENCY"),
+    ],
+)
+def test_non_financial_document_with_high_forgery_is_rejected(
+    finding: Finding,
+) -> None:
     result = scoring.score(
         _layer0(),
-        _layer1(findings=[_finding(Severity.HIGH, layer=1, code="L1_EDITOR_MARKERS")]),
+        _layer1(findings=[finding] if finding.layer == 1 else []),
         _layer2(),
-        _layer3(),
+        _layer3(findings=[finding] if finding.layer == 3 else []),
         _layer4(
             findings=[_finding(Severity.INFO, layer=4, code="L4_NON_FINANCIAL_DOCUMENT")]
         ),
@@ -415,7 +425,16 @@ def test_layer3_visual_finding_directly_affects_weighted_score() -> None:
     assert result.decision is Decision.MANUAL_REVIEW
 
 
-@pytest.mark.parametrize("code", ["L3_DIGIT_TAMPERING", "L3_WHITE_OUT_ERASE"])
+@pytest.mark.parametrize(
+    "code",
+    [
+        "L3_DIGIT_TAMPERING",
+        "L3_WHITE_OUT_ERASE",
+        "L3_FONT_MISMATCH",
+        "L3_NAME_FONT_MISMATCH",
+        "L3_NUMERAL_SCRIPT_INCONSISTENCY",
+    ],
+)
 def test_high_l3_tampering_floors_decision_to_manual_review(code: str) -> None:
     result = scoring.score(
         _layer0(),

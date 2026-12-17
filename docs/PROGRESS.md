@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | آخرین به‌روزرسانی | 2026-12-17 |
-| قدم فعال | Phase 1 تا Phase 6 (ADR-029..034) + **گام ۱ ارتقای هویت/ارقام (ADR-035، WIP=1) کامل**؛ ۴۷۰ تست سبز (+۱ integration deselected)، `ruff check .` پاک |
-| وضعیت کلی | ۴۷۰ تست سبز: Phase 1..6 (ADR-029..034) + گام ۱ ارتقا: فیلدهای خام `holder_name`/`national_id_raw`، تشخیص قطعی خط ارقام (`detect_digit_scripts`)، یافته‌های `L4_NUMERAL_SCRIPT_MISMATCH` (HIGH) و `L4_NATIONAL_ID_INVALID` (MEDIUM) با کف `manual_review`، به‌روزرسانی prompt برای حفظ ارقام خام؛ `.env` محلی روی Gemini (`gemini-3.1-flash-lite`) و تست integration و probe واقعی سبز؛ ریپوی عمومی GitHub: `AmiraliFirouzi/mvp-vision` |
+| قدم فعال | Phase 1 تا Phase 6 (ADR-029..034) + **گام ۱ (ADR-035) و گام ۲ (ADR-036) ارتقا (WIP=1)** کامل؛ ۴۷۹ تست سبز (+۱ integration deselected)، `ruff check .` پاک |
+| وضعیت کلی | ۴۷۹ تست سبز: Phase 1..6 (ADR-029..034) + گام ۱ (فیلدهای خام `holder_name`/`national_id_raw`، تشخیص قطعی خط ارقام `detect_digit_scripts`، یافته‌های `L4_NUMERAL_SCRIPT_MISMATCH` HIGH و `L4_NATIONAL_ID_INVALID` MEDIUM با کف `manual_review`) + گام ۲ (کدهای `VisualAnomaly`: `NAME_FONT_MISMATCH` و `NUMERAL_SCRIPT_INCONSISTENCY`، چک‌لیست بصری نام/کد ملی/یکدستی ارقام کل سند، کف `manual_review` برای ۵ کد HIGH لایه ۳ و رد سند غیرمالی با جعل HIGH)؛ `.env` محلی روی Gemini (`gemini-3.1-flash-lite`) و تست integration و probe واقعی سبز؛ ریپوی عمومی GitHub: `AmiraliFirouzi/mvp-vision` |
 
 راهنما: ✅ Done · 🟡 In Progress · ⬜ Todo · ⛔ Blocked
 
@@ -134,8 +134,8 @@
 | گام | عنوان | فایل‌ها و روش‌ها | تست | وضعیت |
 |---|---|---|---|---|
 | گام ۱ | فیلدهای خام هویت + تشخیص قطعی ناهمگونی خط ارقام + اعتبارسنجی کد ملی ایران (ADR-035) | `schemas.py` (`holder_name`, `national_id_raw`)؛ `persian.py` (`DigitScript`, `detect_digit_scripts`)؛ `layers/layer4_audit.py` (`is_valid_iranian_national_id`, `_identity_findings` → `L4_NUMERAL_SCRIPT_MISMATCH`/`L4_NATIONAL_ID_INVALID`)؛ `scoring.py` (کف `manual_review`)؛ `layers/layer3_vlm.py` (طرح JSON و قاعده حفظ ارقام خام)؛ `vlm/mock.py` | +۲۱ تست در `test_persian.py`, `test_schemas.py`, `test_layer3_vlm.py`, `test_vlm.py`, `test_layer4_audit.py`, `test_scoring.py`, `test_pipeline_e2e.py` — مجموع ۴۷۰ passed + ۱ integration passed | ✅ Done |
-| گام ۲ | کدهای `VisualAnomaly` برای ناهمگونی خط ارقام (`NUMERAL_SCRIPT_INCONSISTENCY`) و پوشش فونت نام/کد ملی + چک‌لیست prompt | `schemas.py`, `layers/layer3_vlm.py`, `scoring.py` | طبق WIP=1 | ⬜ بعدی |
-| گام ۳ | قرارداد ستون‌های استخراج (null نه صفر) + تریگر بازخوانی/ترمیم الگوهای مشکوک | `layers/layer3_vlm.py`, `vlm/mock.py` | طبق WIP=1 | ⬜ |
+| گام ۲ | کدهای بصری ناهمگونی فونت نام/کد ملی (`NAME_FONT_MISMATCH`) و ناهمگونی خط ارقام کل سند (`NUMERAL_SCRIPT_INCONSISTENCY`) + چک‌لیست prompt + کف `MANUAL_REVIEW` (ADR-036) | `schemas.py` (۲ کد جدید)؛ `layers/layer3_vlm.py` (JSON/code list و بندهای ۶ و ۷ چک‌لیست بصری)؛ `scoring.py` (`_L3_TAMPERING_CODES` و `_NON_FINANCIAL_FORGERY_CODES`) | +۹ تست در `test_schemas.py`, `test_layer3_vlm.py`, `test_scoring.py`, `test_pipeline_e2e.py` — مجموع ۴۷۹ passed + ۱ integration passed | ✅ Done |
+| گام ۳ | قرارداد ستون‌های استخراج (null نه صفر) + تریگر بازخوانی/ترمیم الگوهای مشکوک | `layers/layer3_vlm.py`, `vlm/mock.py` | طبق WIP=1 | ⬜ بعدی |
 | گام ۴ | سیاست آرشیو/تکرار (اجرای ناموفق/ارسال مجدد همان claim) | `layers/layer0_quality.py`, `archive.py`, `pipeline.py` | طبق WIP=1 | ⬜ |
 | گام ۵ | ذخیره پاسخ خام VLM (sanitized) + ابزار مقایسه مدل‌ها/Gemini | `pipeline.py`, `docs/` | طبق WIP=1 | ⬜ |
 
@@ -232,5 +232,8 @@
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | گام ۱ ارتقا (ADR-035) |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest -m integration -v` | **1 passed, 470 deselected** in 4.00s | تست واقعی Gemini پس از سوئیچ `.env` به `gemini-3.1-flash-lite` (کلید افشا نشد)؛ مدل‌های `gemini-4-hydrogen` (timeout/503) و `gemini-2.5-flash` (404) روی این endpoint پاسخ ندادند |
 | 2026-12-17 | probe واقعی `run_analysis` روی `samples/01_pharmacy_clean.jpg` با Gemini | `layer3.status=ok`، `model=gemini-3.1-flash-lite`، `latency_ms=2312`، `decision=approve`، `risk_score=0.0`، `findings=[]` | گام ۱ ارتقا (ADR-035): بخشی از pytest نیست؛ بررسی اتصال واقعی مدل و سلامت طرح JSON جدید |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest -o addopts="-m 'not integration'" -q` | **479 passed, 1 deselected** in 12.72s | گام ۲ ارتقا (ADR-036): پذیرش کدهای `NAME_FONT_MISMATCH`/`NUMERAL_SCRIPT_INCONSISTENCY`، تبدیل به `L3_*` HIGH، کف `MANUAL_REVIEW` برای ۵ کد بالای لایه ۳ و رد سند غیرمالی با جعل HIGH، رگرسیون scripted نام/کد ملی فارسی + دو anomaly بصری + جمع برابر → عدم `approve` |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | گام ۲ ارتقا (ADR-036) |
+| 2026-12-17 | probe واقعی Gemini (`gemini-3.1-flash-lite`) روی `samples/01` و `samples/03` | ۰۱: `layer3 ok`، `approve`، `risk=9.0`، `L3_STAMP_SIGNATURE_SUSPICIOUS` medium؛ ۰۳: `layer3 ok`، `manual_review`، `risk=24.47`، `L2_SUSPICIOUS_REGION` high + `L3_WHITE_OUT_ERASE` high | گام ۲ (ADR-036): بخشی از pytest نیست؛ تأیید سلامت prompt/طرح JSON جدید با مدل واقعی |
 
 > پس از هر قدم، یک ردیف جدید با خروجی خلاصه pytest اضافه شود (تعداد passed/failed و زمان).

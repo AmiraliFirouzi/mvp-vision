@@ -195,6 +195,11 @@ def test_analyze_prompt_contents() -> None:
     assert "HANDWRITTEN_ALTERATION" in system_prompt
     assert "STAMP_SIGNATURE_SUSPICIOUS" in system_prompt
     assert "PRICE_UNREALISTIC" in system_prompt
+    assert "NAME_FONT_MISMATCH" in system_prompt
+    assert "NUMERAL_SCRIPT_INCONSISTENCY" in system_prompt
+    assert "نام صاحب سند، نام بیمه‌شده یا کد ملی" in system_prompt
+    assert "همگی فارسی یا همگی انگلیسی/عربی" in system_prompt
+    assert "کد ملی فارسی ولی بقیه اعداد انگلیسی" in system_prompt
     user_prompt = call["user_prompt"]
     assert isinstance(user_prompt, str)
     assert "خلاصه شواهد لایه‌های ۰، ۱ و ۲" in user_prompt
@@ -343,6 +348,39 @@ def test_analyze_converts_visual_anomalies_to_findings() -> None:
     assert second.severity.value == "medium"
     assert "location_hint" not in second.evidence
     assert Layer3Report.model_validate_json(report.model_dump_json()) == report
+
+
+def test_analyze_converts_name_font_and_numeral_script_anomalies() -> None:
+    base = json.loads(_valid_payload())
+    base["visual_anomalies"] = [
+        {
+            "code": "NAME_FONT_MISMATCH",
+            "severity": "high",
+            "title_fa": "فونت نام بیمه‌شده ناهمگون است",
+            "detail_fa": "نام بیمه‌شده با فونت متفاوت از بقیه متن چاپ شده است.",
+            "location_hint": "بخش نام بیمه‌شده",
+        },
+        {
+            "code": "NUMERAL_SCRIPT_INCONSISTENCY",
+            "severity": "high",
+            "title_fa": "ناهمگونی خط ارقام در سند",
+            "detail_fa": "کد ملی با ارقام فارسی و بقیه اعداد با ارقام انگلیسی نوشته شده‌اند.",
+            "location_hint": "فیلد کد ملی",
+        },
+    ]
+    client = _ScriptedClient([json.dumps(base, ensure_ascii=False)])
+
+    report = analyze(b"img", client=client)
+
+    assert report.status is LayerStatus.OK
+    assert [finding.code for finding in report.findings] == [
+        "L3_NAME_FONT_MISMATCH",
+        "L3_NUMERAL_SCRIPT_INCONSISTENCY",
+    ]
+    assert all(finding.layer == 3 for finding in report.findings)
+    assert all(finding.severity.value == "high" for finding in report.findings)
+    assert report.findings[0].evidence["location_hint"] == "بخش نام بیمه‌شده"
+    assert report.findings[1].evidence["anomaly_code"] == "NUMERAL_SCRIPT_INCONSISTENCY"
 
 
 def test_analyze_visual_anomaly_critical_severity_triggers_repair() -> None:

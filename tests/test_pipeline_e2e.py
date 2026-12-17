@@ -534,6 +534,53 @@ def test_mixed_numeral_script_in_extraction_requires_review(tmp_path: Path) -> N
     assert "ناهمگونی خط ارقام در فیلدهای سند" in report.plain_report_fa
 
 
+def test_scripted_name_font_and_mixed_digit_script_fraud_never_approves(
+    tmp_path: Path,
+) -> None:
+    settings = _settings(tmp_path)
+    payload = json.loads(_payload())
+    payload["extraction"]["holder_name"] = "سارا محمدی"
+    payload["extraction"]["national_id_raw"] = "۰۴۹۹۳۷۰۸۹۹"
+    payload["visual_anomalies"] = [
+        {
+            "code": "NAME_FONT_MISMATCH",
+            "severity": "high",
+            "title_fa": "فونت نام بیمه‌شده ناهمگون است",
+            "detail_fa": "فونت نام بیمه‌شده با بقیه کلمات سند متفاوت است.",
+            "location_hint": "بخش نام بیمه‌شده",
+        },
+        {
+            "code": "NUMERAL_SCRIPT_INCONSISTENCY",
+            "severity": "high",
+            "title_fa": "ناهمگونی خط ارقام در سند",
+            "detail_fa": "کد ملی فارسی است در حالی که بقیه اعداد سند انگلیسی هستند.",
+            "location_hint": "فیلد کد ملی",
+        },
+    ]
+    client = _ScriptedClient(json.dumps(payload, ensure_ascii=False))
+
+    report = run_analysis(
+        _request(),
+        settings=settings,
+        client=client,
+        run_id="run-name-script-fraud",
+        today=TODAY,
+    )
+
+    assert report.layer4.math_ok is True
+    codes = {finding.code for finding in report.findings}
+    assert {
+        "L3_NAME_FONT_MISMATCH",
+        "L3_NUMERAL_SCRIPT_INCONSISTENCY",
+        "L4_NUMERAL_SCRIPT_MISMATCH",
+    } <= codes
+    assert "L3_FONT_MISMATCH" not in codes
+    assert report.decision is Decision.MANUAL_REVIEW
+    assert "- تصمیم پیشنهادی: بررسی دستی" in report.plain_report_fa
+    assert "فونت نام بیمه‌شده ناهمگون است" in report.plain_report_fa
+    assert "ناهمگونی خط ارقام در فیلدهای سند" in report.plain_report_fa
+
+
 def test_second_identical_upload_is_flagged_and_requires_review(tmp_path: Path) -> None:
     settings = _settings(tmp_path)
     request = _request()

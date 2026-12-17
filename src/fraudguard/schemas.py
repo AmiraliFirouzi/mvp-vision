@@ -224,6 +224,8 @@ class VisualAnomaly(StrictModel):
         "DIGIT_TAMPERING",
         "WHITE_OUT_ERASE",
         "FONT_MISMATCH",
+        "NAME_FONT_MISMATCH",
+        "NUMERAL_SCRIPT_INCONSISTENCY",
         "ALIGNMENT_ANOMALY",
         "HANDWRITTEN_ALTERATION",
         "STAMP_SIGNATURE_SUSPICIOUS",

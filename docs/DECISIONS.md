@@ -561,3 +561,30 @@
 7. **تست‌ها:** `tests/test_persian.py` (۹ حالت `detect_digit_scripts`)، `tests/test_schemas.py` (پیش‌فرض و round-trip فیلدهای خام و رد نوع نامعتبر)، `tests/test_layer3_vlm.py` (وجود فیلدها/قاعده در prompt و حفظ ارقام فارسی در extraction)، `tests/test_vlm.py` (کلیدهای جدید mock)، `tests/test_layer4_audit.py` (ناهمگونی خط کد ملی فارسی با تاریخ/شماره فاکتور لاتین، سند یکدست فارسی بدون یافته، اختلاط در یک فیلد، کد ملی معتبر بدون یافته، چهار حالت کد ملی نامعتبر)، `tests/test_scoring.py` (کف `MANUAL_REVIEW` برای هر دو کد حتی با آستانه‌های بالا)، `tests/test_pipeline_e2e.py` (سناریوی scripted کد ملی فارسی → یافته HIGH و `manual_review`). مجموع **۴۷۰ passed + ۱ deselected**، `ruff check .` پاک.
 
 **پیامد:** ناهمگونی خط ارقام و کد ملی نامعتبر حالا مستقل از مدل VLM و به‌صورت قطعی قابل تشخیص و مستند است و هرگز به `approve` خودکار نمی‌رسد. محدودیت: این گام فقط بر داده خام استخراج‌شده توسط VLM تکیه دارد؛ بهبود تشخیص بصری فونت/نام (`VisualAnomaly`)، جلوگیری از خطای ستون‌های استخراج و سیاست آرشیو/تکرار در گام‌های جداگانه `WIP=1` انجام می‌شوند. برای اجرای واقعی روی تصویر آخر، مدل باید فیلد `national_id_raw` را با ارقام فارسی برگرداند (که با prompt جدید و Gemini بررسی می‌شود).
+
+---
+
+## ADR-036 — کدهای بصری ناهمگونی فونت نام/کد ملی و ناهمگونی خط ارقام در VLM (گام ۲ ارتقا، WIP=1)
+
+**وضعیت:** Accepted · 2026-12-17
+
+**زمینه:** گام ۱ ناهمگونی خط ارقام را فقط در فیلدهای خام متنی (`national_id_raw`/`invoice_number`/`issue_date_raw`) به‌صورت قطعی می‌گرفت؛ اما دو نیاز باقی بود: (۱) تشخیص بصری تغییر نام یا کد ملی که با فونت/وزن/اندازه/تراز متفاوت از بقیه سند چاپ یا جای‌گذاری شده (مورد اصلی تقلب بیمه‌ای طبق گزارش کاربر)؛ (۲) بررسی بصری یکدستی خط ارقام در **کل سند** شامل مبالغ/تعدادها که در `parse_money` به `Decimal` و ارقام انگلیسی نرمال می‌شوند و بنابراین در فیلدهای خام قابل ردیابی نیستند. طبق `WIP=1` فقط همین یک ویژگی پیاده‌سازی شد.
+
+**تصمیم:**
+
+1. **قرارداد `VisualAnomaly` (`src/fraudguard/schemas.py`):** دو کد جدید به `Literal` اضافه شد:
+   - `NAME_FONT_MISMATCH` — ناهمگونی فونت/ضخامت/اندازه/رنگ/تراز نام صاحب سند، نام بیمه‌شده یا کد ملی نسبت به بقیه متن سند.
+   - `NUMERAL_SCRIPT_INCONSISTENCY` — ناهمگونی خط ارقام در بخش‌های مختلف سند (مثلاً کد ملی فارسی در برابر مبالغ/تاریخ انگلیسی، یا هر ترکیب فارسی/عربی/لاتین در کل سند).
+   شدت همچنان فقط `low|medium|high` است (بدون `critical`) و `StrictModel`/`extra="forbid"` حفظ شد.
+2. **چک‌لیست بازرسی بصری در `SYSTEM_PROMPT` (`src/fraudguard/layers/layer3_vlm.py`):**
+   - طرح JSON و فهرست کدها به ۹ کد به‌روز شد.
+   - بند ۶ چک‌لیست: بررسی ناهمگونی فونت/وزن/اندازه/رنگ/تراز **نام صاحب سند، نام بیمه‌شده یا کد ملی** → کد `NAME_FONT_MISMATCH` با شدت `high`؛ برای اختلاف تک‌رقم/چند رقم → `FONT_MISMATCH` با شدت `high`.
+   - بند ۷ چک‌لیست: همه اعداد چاپ‌شده (مبالغ، تعداد، تاریخ، کد ملی، شماره فاکتور، تلفن و...) باید همگی فارسی یا همگی انگلیسی/عربی باشند؛ هر اختلاف خط با اکثریت یا ترکیب خطوط → `NUMERAL_SCRIPT_INCONSISTENCY` با شدت `high` و `location_hint` دقیق.
+   - هر دو کد از طریق `_visual_findings` به `Finding` با کد `L3_NAME_FONT_MISMATCH` / `L3_NUMERAL_SCRIPT_INCONSISTENCY`، `layer=3` و `severity=HIGH` (در صورت گزارش مدل با `high`) تبدیل می‌شوند.
+3. **امتیازدهی (`src/fraudguard/scoring.py`):** `_L3_TAMPERING_CODES` به کدهای `L3_FONT_MISMATCH`, `L3_NAME_FONT_MISMATCH`, `L3_NUMERAL_SCRIPT_INCONSISTENCY` گسترش یافت (کنار `L3_DIGIT_TAMPERING` و `L3_WHITE_OUT_ERASE`) تا یافته HIGH آن‌ها کف حکم را حداقل `MANUAL_REVIEW` کند؛ همچنین این دو کد جدید به `_NON_FINANCIAL_FORGERY_CODES` اضافه شدند تا روی اسناد غیرمالی همراه یافته HIGH جعل، حکم `REJECT` شود. شدت `medium`/`low` کف نمی‌سازد و امتیاز/سطح وزنی بدون تغییر می‌ماند.
+4. **تست‌ها:** `tests/test_schemas.py` (پذیرش و round-trip دو کد جدید)، `tests/test_layer3_vlm.py` (حضور کدها و عبارات چک‌لیست در prompt؛ تبدیل `NAME_FONT_MISMATCH` و `NUMERAL_SCRIPT_INCONSISTENCY` به `L3_*` با layer=3/severity=high/evidence)
+   ، `tests/test_scoring.py` (کف `MANUAL_REVIEW` برای هر ۵ کد HIGH لایه ۳؛ رد سند غیرمالی با یافته HIGH جدید)، `tests/test_pipeline_e2e.py` (سناریوی scripted مطابق تصویر واقعی: `holder_name` + `national_id_raw` فارسی + دو anomaly بصری high + جمع‌های برابر → یافته‌های هم‌زمان `L3_NAME_FONT_MISMATCH`، `L3_NUMERAL_SCRIPT_INCONSISTENCY` و `L4_NUMERAL_SCRIPT_MISMATCH`، تصمیم `MANUAL_REVIEW` و عدم `approve`). مجموع **۴۷۹ passed + ۱ deselected**، `ruff check .` پاک.
+5. **probe واقعی Gemini (خارج از pytest):** با `gemini-3.1-flash-lite` روی `samples/01_pharmacy_clean.jpg` (`layer3 ok`، `approve`، `risk=9.0`، یافته `L3_STAMP_SIGNATURE_SUSPICIOUS` medium) و `samples/03_hospital_paint_erased.jpg` (`layer3 ok`، `L2_SUSPICIOUS_REGION` high + `L3_WHITE_OUT_ERASE` high، `manual_review`، `risk=24.47`)؛ اعتبار طرح JSON و چک‌لیست جدید با مدل واقعی تأیید شد.
+6. **مستندات:** ADR-036، نسخه `0.14` معماری، جدول گام‌ها و گزارش تست `PROGRESS.md`، و `HANDOFF.md` به‌روزرسانی شدند.
+
+**پیامد:** VLM اکنون موظف است هم ناهمگونی فونت نام/کد ملی و هم ناهمگونی خط ارقام در کل سند (شامل مبالغ نرمال‌شده) را به‌صورت یافته ساختاریافته HIGH گزارش کند و این یافته‌ها هرگز به `approve` خودکار نمی‌رسند؛ تشخیص قطعی گام ۱ هم مکمل آن است. محدودیت: دقت تشخیص فونت/خط ارقام بصری به مدل و کیفیت تصویر وابسته است؛ برای کاهش خطا/توهم، VLM باید شاهد و `location_hint` بدهد و گام‌های بعدی (قرارداد ستون‌های استخراج، سیاست تکرار/آرشیو، ذخیره پاسخ خام VLM و آزمون انواع سند) جدا انجام می‌شوند.

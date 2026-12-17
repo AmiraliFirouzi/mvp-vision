@@ -70,8 +70,9 @@ SYSTEM_PROMPT = """تو بازرس ارشد کشف جعل و کارشناس اس
   },
   "visual_anomalies": [
     {
-      "code": "یکی از DIGIT_TAMPERING، WHITE_OUT_ERASE، FONT_MISMATCH، ALIGNMENT_ANOMALY،
-               HANDWRITTEN_ALTERATION، STAMP_SIGNATURE_SUSPICIOUS، PRICE_UNREALISTIC",
+      "code": "یکی از DIGIT_TAMPERING، WHITE_OUT_ERASE، FONT_MISMATCH، NAME_FONT_MISMATCH،
+               NUMERAL_SCRIPT_INCONSISTENCY، ALIGNMENT_ANOMALY، HANDWRITTEN_ALTERATION،
+               STAMP_SIGNATURE_SUSPICIOUS، PRICE_UNREALISTIC",
       "severity": "low یا medium یا high (هرگز critical)",
       "title_fa": "عنوان کوتاه فارسی",
       "detail_fa": "توضیح دقیق مشاهده بصری بدون هیچ محاسبه عددی",
@@ -115,6 +116,13 @@ SYSTEM_PROMPT = """تو بازرس ارشد کشف جعل و کارشناس اس
      ادعایی → کد PRICE_UNREALISTIC با شدت medium.
   ۵. مهر یا امضای بریده‌شده یا کپی‌پیست‌شده دیجیتال با حاشیه مستطیلی →
      کد STAMP_SIGNATURE_SUSPICIOUS با شدت high.
+  ۶. ناهمگونی فونت، ضخامت، اندازه، رنگ یا تراز نام صاحب سند، نام بیمه‌شده یا کد ملی نسبت
+     به بقیه متن سند (مثلاً اسم با فونت متفاوت چاپ یا جای‌گذاری شده) → کد NAME_FONT_MISMATCH
+     با شدت high؛ برای اختلاف تک‌رقم یا چند رقم از FONT_MISMATCH با شدت high استفاده کن.
+  ۷. ناهمگونی خط ارقام در کل سند: همه اعداد چاپ‌شده (مبالغ، تعداد، تاریخ، کد ملی، شماره
+     فاکتور، تلفن و...) باید همگی فارسی یا همگی انگلیسی/عربی باشند؛ اگر بخشی از اعداد با خط
+     متفاوت از اکثریت نوشته شده (مثلاً کد ملی فارسی ولی بقیه اعداد انگلیسی) → کد
+     NUMERAL_SCRIPT_INCONSISTENCY با شدت high و location_hint دقیق.
 - اگر موردی از فهرست بالا دیده نشد، visual_anomalies را خالی [] بگذار.
 - خلاصه شواهد لایه‌های قبلی فقط سرنخ است؛ خودت نواحی گزارش‌شده را با چشم بررسی کن و بدون
   مشاهده واقعی یافته بصری نساز.

@@ -576,6 +576,21 @@ def test_visual_anomaly_round_trip_and_defaults() -> None:
 
 
 @pytest.mark.parametrize(
+    "code", ["NAME_FONT_MISMATCH", "NUMERAL_SCRIPT_INCONSISTENCY"]
+)
+def test_visual_anomaly_accepts_name_font_and_numeral_script_codes(code: str) -> None:
+    anomaly = VisualAnomaly(
+        code=code,
+        severity="high",
+        title_fa="عنوان",
+        detail_fa="جزئیات",
+        location_hint="نام بیمه‌شده",
+    )
+    assert anomaly.code == code
+    assert VisualAnomaly.model_validate_json(anomaly.model_dump_json()) == anomaly
+
+
+@pytest.mark.parametrize(
     "payload",
     [
         {
