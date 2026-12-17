@@ -128,6 +128,8 @@ def test_layer2_flat_digital_image_marks_srm_and_erasure_not_applicable(
         assert item.image_artifact_path is None
     assert items["pixel_ela"].status is CheckStatus.PASSED
     assert items["pixel_ela"].limitations_fa
+    assert items["pixel_srm"].raw_metrics["tail_score"] == 0.0
+    assert len(items["pixel_srm"].raw_metrics["kernels"]) == 5
     assert report.detector_scores["srm"] == 0.0
     assert report.detector_scores["erasure"] == 0.0
     assert report.hotspots == []
@@ -154,6 +156,15 @@ def test_layer2_evidence_carries_ela_raw_metrics_and_image_format(
     assert metrics["image_format"] == "JPEG"
     assert ela_item.applicable is True
     assert ela_item.limitations_fa
+    srm_item = next(
+        item for item in report.detector_evidence if item.source == "pixel_srm"
+    )
+    srm_metrics = srm_item.raw_metrics
+    assert srm_metrics["score"] == report.detector_scores["srm"]
+    assert srm_metrics["tail_score"] == pytest.approx(srm_metrics["score"], abs=1e-4)
+    assert len(srm_metrics["kernels"]) == 5
+    assert set(srm_metrics["local_noise"]) == {"32", "64"}
+    assert srm_metrics["image_format"] == "JPEG"
     restored = Layer2Report.model_validate_json(report.model_dump_json())
     assert restored == report
 

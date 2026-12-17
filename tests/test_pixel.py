@@ -249,6 +249,91 @@ def test_srm_flat_image_scores_zero() -> None:
 
     assert result.score == 0.0
     assert float(result.heatmap.max()) == 0.0
+    assert result.applicable is False
+    assert result.applicability_reason_fa
+    assert result.raw_metrics["tail_score"] == 0.0
+    assert result.raw_metrics["normalization"] == {
+        "percentile": 99.0,
+        "value": 0.0,
+    }
+    assert result.raw_metrics["local_noise"]["32"]["block_median"]["max"] == 0.0
+    assert result.raw_metrics["local_deviation"]["high_deviation_fraction"] == 0.0
+
+
+def test_srm_raw_metrics_include_kernels_local_deviation_and_local_noise() -> None:
+    clean = SRMDetector().analyze(_clean_rgb())
+    tampered = SRMDetector().analyze(_tampered_rgb())
+
+    metrics = tampered.raw_metrics
+    assert metrics["tail_score"] == pytest.approx(tampered.score, abs=1e-4)
+    kernels = metrics["kernels"]
+    assert [entry["name"] for entry in kernels] == [
+        "laplacian_3x3",
+        "srm_3x3",
+        "sobel_x_3x3",
+        "sobel_y_3x3",
+        "srm_5x5",
+    ]
+    for entry in kernels:
+        assert set(entry) == {"index", "name", "mean", "std", "p50", "p95", "p99", "p99.5"}
+        assert entry["mean"] > 0.0
+        assert entry["std"] >= 0.0
+        assert entry["p50"] <= entry["p95"] <= entry["p99"] <= entry["p99.5"]
+    response_stats = metrics["response_stats"]
+    assert set(response_stats) == {"mean", "std", "p50", "p95", "p99", "p99.5"}
+    assert metrics["normalization"]["percentile"] == 99.0
+    assert metrics["normalization"]["value"] == pytest.approx(
+        response_stats["p99"], rel=1e-4
+    )
+    assert metrics["response_stats"]["p99.5"] > clean.raw_metrics["response_stats"]["p99.5"]
+    assert set(metrics["coarse_percentiles"]) == {"p50", "p95", "p99", "p99.5"}
+    assert metrics["coarse_percentiles"]["p50"] <= metrics["coarse_percentiles"]["p99.5"]
+
+    deviation = metrics["local_deviation"]
+    assert deviation["method"] == "median_mad"
+    assert deviation["median"] >= 0.0
+    assert deviation["mad"] >= 0.0
+    assert deviation["scale"] == pytest.approx(1.4826 * deviation["mad"], abs=1e-4)
+    assert set(deviation["percentiles"]) == {"p50", "p95", "p99", "p99.5"}
+    assert 0.0 <= deviation["high_deviation_fraction"] <= 1.0
+    assert deviation["max_z"] > 0.0
+    assert deviation["deviation_map"]["cap"] == 6.0
+
+    for block_key, block_size in (("32", 32), ("64", 64)):
+        noise = metrics["local_noise"][block_key]
+        assert noise["block_size"] == block_size
+        assert noise["blocks_total"] >= noise["blocks_used"] > 0
+        assert set(noise["block_median"]) == {"p50", "p95", "max"}
+        assert set(noise["block_mad"]) == {"p50", "p95", "max"}
+        assert 0.0 <= noise["high_noise_fraction"] <= 1.0
+    assert metrics["local_noise"]["32"]["block_median"]["max"] > clean.raw_metrics[
+        "local_noise"
+    ]["32"]["block_median"]["max"]
+    assert metrics["local_noise"]["32"]["high_noise_fraction"] > 0.0
+    assert metrics["local_noise"]["64"]["high_noise_fraction"] > 0.0
+
+
+def test_srm_local_noise_stats_downweight_sparse_table_and_text_edges() -> None:
+    rng = np.random.default_rng(7)
+    base = (220 + rng.normal(0, 2.0, size=(96, 128, 3))).clip(0, 255).astype(np.uint8)
+    lined = base.copy()
+    lined[31:33, :, :] = 30
+    lined[:, 63:65, :] = 30
+    for index in range(4):
+        lined[10 + index * 18 : 13 + index * 18, 15:60] = 20
+
+    base_result = SRMDetector().analyze(base)
+    lined_result = SRMDetector().analyze(lined)
+
+    base_noise = base_result.raw_metrics["local_noise"]["32"]["block_median"]["max"]
+    lined_metrics = lined_result.raw_metrics
+    lined_noise = lined_metrics["local_noise"]["32"]["block_median"]["max"]
+    assert lined_metrics["response_stats"]["p99.5"] > 5 * base_result.raw_metrics[
+        "response_stats"
+    ]["p99.5"]
+    assert lined_noise < 0.1 * lined_metrics["response_stats"]["p99.5"]
+    assert lined_noise < 2 * base_noise
+    assert lined_metrics["local_noise"]["32"]["high_noise_fraction"] == 0.0
 
 
 @pytest.mark.parametrize(
