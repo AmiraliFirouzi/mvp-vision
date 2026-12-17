@@ -406,6 +406,44 @@ def test_non_financial_document_with_high_forgery_is_rejected(
     assert result.decision is Decision.REJECT
 
 
+def test_non_financial_stamp_only_is_manual_review_not_reject() -> None:
+    stamp = _finding(
+        Severity.HIGH, layer=3, code="L3_STAMP_SIGNATURE_SUSPICIOUS"
+    )
+    result = scoring.score(
+        _layer0(),
+        _layer1(),
+        _layer2(),
+        _layer3(findings=[stamp]),
+        _layer4(
+            findings=[_finding(Severity.INFO, layer=4, code="L4_NON_FINANCIAL_DOCUMENT")]
+        ),
+        _settings(),
+    )
+    assert result.risk_score == 15.0
+    assert result.risk_level is RiskLevel.LOW
+    assert result.decision is Decision.MANUAL_REVIEW
+
+
+def test_non_financial_stamp_plus_other_high_forgery_is_rejected() -> None:
+    result = scoring.score(
+        _layer0(),
+        _layer1(),
+        _layer2(),
+        _layer3(
+            findings=[
+                _finding(Severity.HIGH, layer=3, code="L3_STAMP_SIGNATURE_SUSPICIOUS"),
+                _finding(Severity.HIGH, layer=3, code="L3_NAME_FONT_MISMATCH"),
+            ]
+        ),
+        _layer4(
+            findings=[_finding(Severity.INFO, layer=4, code="L4_NON_FINANCIAL_DOCUMENT")]
+        ),
+        _settings(),
+    )
+    assert result.decision is Decision.REJECT
+
+
 def test_layer3_visual_finding_directly_affects_weighted_score() -> None:
     result = scoring.score(
         _layer0(),

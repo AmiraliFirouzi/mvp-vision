@@ -115,6 +115,10 @@ GOLDEN_CASES: tuple[dict[str, Any], ...] = (
             "L3_DIGIT_TAMPERING",
             "L4_TOTAL_MISMATCH",
         ],
+        "real_required_findings": [
+            "L1_METADATA_STRIPPED_MESSENGER",
+            "L4_TOTAL_MISMATCH",
+        ],
         "forbidden_findings": ["L0_DUPLICATE_CANDIDATE"],
     },
     {
@@ -166,8 +170,14 @@ def _evaluate_case(
             archive_path=archive_path,
         )
         client = MockVLMClient(sidecar_dir=samples_dir)
-    required = set(case.get("required_findings", []))
-    forbidden = set(case.get("forbidden_findings", []))
+    if mode == "real" and "real_required_findings" in case:
+        required = set(case["real_required_findings"])
+    else:
+        required = set(case.get("required_findings", []))
+    if mode == "real" and "real_forbidden_findings" in case:
+        forbidden = set(case["real_forbidden_findings"])
+    else:
+        forbidden = set(case.get("forbidden_findings", []))
     expected_flagged = case["expected_decision"] != "approve"
     case_artifacts = (artifacts_dir / case_id).as_posix()
     try:

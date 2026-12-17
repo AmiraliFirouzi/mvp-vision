@@ -64,6 +64,10 @@ _L3_TAMPERING_CODES = frozenset(
         "L3_NUMERAL_SCRIPT_INCONSISTENCY",
     }
 )
+# A lone stamp/signature suspicion on an otherwise non-financial document is a
+# subjective visual signal and floors to MANUAL_REVIEW (ADR-048); reject still
+# applies when it is combined with another high forgery signal or amount/date
+# tampering.
 _NON_FINANCIAL_FORGERY_CODES = frozenset(
     {
         "L1_EDITOR_MARKERS",
@@ -75,7 +79,6 @@ _NON_FINANCIAL_FORGERY_CODES = frozenset(
         "L3_NUMERAL_SCRIPT_INCONSISTENCY",
         "L3_ALIGNMENT_ANOMALY",
         "L3_HANDWRITTEN_ALTERATION",
-        "L3_STAMP_SIGNATURE_SUSPICIOUS",
     }
 )
 

@@ -175,6 +175,72 @@ def test_golden_set_real_mode_uses_real_settings_and_persistent_artifacts(
     assert str(request.file_path).endswith("01_pharmacy_clean.jpg")
 
 
+def test_golden_set_real_mode_uses_real_required_findings_override(
+    tmp_path: Path,
+) -> None:
+    script = _load_script()
+    real_case = next(
+        case
+        for case in script.GOLDEN_CASES
+        if case["id"] == "whatsapp_pharmacy_digit_tamper"
+    )
+
+    def fake_runner(
+        request: object,
+        *,
+        settings: Settings,
+        client: object,
+        run_id: str,
+        today: object,
+    ) -> SimpleNamespace:
+        return SimpleNamespace(
+            decision=Decision.REJECT,
+            risk_level=RiskLevel.MEDIUM,
+            risk_score=39.6,
+            layer4=SimpleNamespace(math_ok=False),
+            layer3=SimpleNamespace(
+                extraction=SimpleNamespace(
+                    document_type=DocumentType.MEDICAL_PRESCRIPTION
+                )
+            ),
+            findings=[
+                SimpleNamespace(code="L1_METADATA_STRIPPED_MESSENGER"),
+                SimpleNamespace(code="L4_TOTAL_MISMATCH"),
+            ],
+        )
+
+    base = Settings(
+        _env_file=None,
+        vlm_mock_mode=False,
+        vlm_base_url="https://example.invalid/v1",
+        vlm_api_key="test-secret-value-12345",
+        vlm_model="gemini-test-model",
+    )
+    real_summary = script.evaluate_golden_set(
+        script.DEFAULT_SAMPLES_DIR,
+        cases=[real_case],
+        mode="real",
+        settings=base,
+        artifacts_dir=tmp_path / "real",
+        runner=fake_runner,
+    )
+    assert real_summary["passed"] == 1
+    assert real_summary["cases"][0]["required_findings"] == [
+        "L1_METADATA_STRIPPED_MESSENGER",
+        "L4_TOTAL_MISMATCH",
+    ]
+
+    mock_summary = script.evaluate_golden_set(
+        script.DEFAULT_SAMPLES_DIR, cases=[real_case], mode="mock"
+    )
+    assert mock_summary["passed"] == 1
+    assert mock_summary["cases"][0]["required_findings"] == [
+        "L1_METADATA_STRIPPED_MESSENGER",
+        "L3_DIGIT_TAMPERING",
+        "L4_TOTAL_MISMATCH",
+    ]
+
+
 def test_golden_set_real_mode_redacts_runner_errors(tmp_path: Path) -> None:
     script = _load_script()
     secret = "custom-secret-value-987654"

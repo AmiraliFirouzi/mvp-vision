@@ -224,9 +224,10 @@
 | ۱۰ | Golden Set نسخه ۲ (۸ نمونه: واتساپ/دست‌کاری رقم + گواهی پزشکی با فونت ناهمگون) + نشانه‌های ویرایشگر Paint.NET و Windows Paint AI (`com.microsoft.invismark.1`) در L1 | ADR-045 | ✅ انجام‌شده |
 | ۱۱ | حالت ارزیابی واقعی VLM (`--real`) در ارزیاب Golden Set + آرتیفکت ماندگار/خطای ماسک‌شده + خط پایه واقعی Gemini روی ۸ نمونه | ADR-046 | ✅ انجام‌شده |
 | ۱۲ | پاس مستقل بازبینی خط ارقام (`digit_scripts`) + جلوگیری از کپی `payable_total` در `patient_copay` (`PAYABLE_COPIED_INTO_PATIENT_COPAY`) | ADR-047 | ✅ انجام‌شده |
-| ۱۳ | کاهش نوسان یافته‌های بصری مدل واقعی (پلیس/واتساپ/گواهی) + تثبیت `DIGIT_TAMPERING`/`NAME_FONT_MISMATCH`/`STAMP` | — | ⬜ بعدی |
+| ۱۳ | کالیبراسیون مهر/امضای سند غیرمالی (مهر تنها → `manual_review`، مهر + جعل HIGH → `reject`) + انتظارات واقعی جدا از mock در Golden Set | ADR-048 | ✅ انجام‌شده |
+| ۱۴ | سنجش پایداری/نوسان خروجی مدل واقعی (چند اجرا/میانگین‌گیری) + سیاست اطمینان/کالیبراسیون یافته‌های بصری | — | ⬜ بعدی |
 
-وضعیت تست جاری: **۵۵۰ passed + ۱ deselected** (`pytest -o addopts="-m 'not integration'" -q`) و `ruff check .` پاک. ارزیاب آفلاین Golden Set: `8/8 passed` با `flagged_precision=flagged_recall=1.0`. ارزیاب واقعی (`gemini-3.1-flash-lite`) پس از گام ۱۲: `5/8 passed`، `flagged_precision=1.0`، `flagged_recall=1.0`. آرشیو محلی `data/archive.json` پیش از probe گام ۸ با پشتیبان `data/archive.backup-20261217.json` خالی شد (هر دو gitignored).
+وضعیت تست جاری: **۵۵۳ passed + ۱ deselected** (`pytest -o addopts="-m 'not integration'" -q`) و `ruff check .` پاک. ارزیاب آفلاین Golden Set: `8/8 passed` با `flagged_precision=flagged_recall=1.0`. ارزیاب واقعی (`gemini-3.1-flash-lite`) پس از گام ۱۳: **`8/8 passed`، `pass_rate=1.0`، `flagged_precision=flagged_recall=1.0`** (exit 0). آرشیو محلی `data/archive.json` پیش از probe گام ۸ با پشتیبان `data/archive.backup-20261217.json` خالی شد (هر دو gitignored).
 
 ---
 
