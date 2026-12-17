@@ -559,6 +559,7 @@ def run_analysis(
             typography_check=settings.vlm_typography_check,
             script_check=settings.vlm_script_check,
             trace=vlm_trace,
+            artifact_dir=settings.artifacts_dir / run_id,
         )
     except Exception:
         logger.exception("layer3 failed run_id=%s; using error fallback", run_id)

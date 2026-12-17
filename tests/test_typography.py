@@ -112,6 +112,13 @@ class _QueueClient(VLMClient):
 
 
 _LOCATOR = json.dumps({"holder_line": "L1", "reference_line": "L2", "confidence": 0.9})
+_MULTI_LOCATOR = json.dumps(
+    {
+        "holder_line": "L1",
+        "reference_lines": ["L2", "L3"],
+        "confidence": 0.9,
+    }
+)
 _MISMATCH = json.dumps(
     {
         "same_font": False,
@@ -175,6 +182,65 @@ def test_contact_sheet_and_pair_image_are_valid_pngs() -> None:
         assert pair.height > 100
 
 
+def test_comparison_image_supports_multiple_reference_lines() -> None:
+    image = _synthetic_doc()
+    rgb = np.asarray(image, dtype=np.uint8)
+    boxes = typography.segment_text_lines(rgb)
+
+    comparison_bytes = typography.build_comparison_image(
+        rgb, boxes[0], [boxes[1], boxes[2]]
+    )
+
+    with Image.open(io.BytesIO(comparison_bytes)) as comparison:
+        assert comparison.format == "PNG"
+        assert comparison.width > 400
+        assert comparison.height > 150
+    try:
+        typography.build_comparison_image(rgb, boxes[0], [])
+    except ValueError:
+        pass
+    else:  # pragma: no cover
+        raise AssertionError("expected ValueError")
+
+
+def test_typography_prompts_request_multiple_references_and_differences() -> None:
+    assert "reference_lines" in typography.LOCATOR_PROMPT
+    assert "differing_lines" in typography.COMPARATOR_PROMPT
+    assert "B و C" in typography.COMPARATOR_PROMPT
+
+
+def test_reference_indices_filters_tall_table_like_lines_and_dedupes() -> None:
+    locator = typography._LocatorResponse(
+        holder_line="L1",
+        reference_line="L2",
+        reference_lines=["L2", "L3", "L4", "L4"],
+    )
+    boxes = [
+        (0, 0, 100, 30),
+        (0, 40, 100, 70),
+        (0, 80, 100, 180),
+        (0, 190, 100, 220),
+    ]
+
+    indices = typography._reference_indices(
+        locator, line_count=len(boxes), holder_index=1, boxes=boxes
+    )
+
+    assert indices == [2, 4]
+
+
+def test_reference_indices_returns_empty_when_only_tall_lines_exist() -> None:
+    locator = typography._LocatorResponse(holder_line="L1", reference_lines=["L2"])
+    boxes = [(0, 0, 100, 30), (0, 40, 100, 150)]
+
+    assert (
+        typography._reference_indices(
+            locator, line_count=len(boxes), holder_index=1, boxes=boxes
+        )
+        == []
+    )
+
+
 def test_inspect_identity_typography_detects_font_mismatch() -> None:
     image_bytes = _png_bytes(_synthetic_doc())
     client = _QueueClient([_LOCATOR, _MISMATCH])
@@ -196,6 +262,113 @@ def test_inspect_identity_typography_detects_font_mismatch() -> None:
     assert finding.evidence["difference"] == "font"
     assert finding.evidence["confidence"] == 0.95
     assert "فونت نام با متن مرجع متفاوت است." in finding.detail_fa
+
+
+def test_inspect_identity_typography_compares_multiple_references_and_metrics() -> None:
+    multi_mismatch = json.dumps(
+        {
+            "same_font": False,
+            "same_size": True,
+            "same_weight": True,
+            "confidence": 0.9,
+            "difference": "font",
+            "differing_lines": ["C"],
+            "evidence_fa": "سبک قلم نوار A با نوار C متفاوت است.",
+        },
+        ensure_ascii=False,
+    )
+    client = _QueueClient([_MULTI_LOCATOR, multi_mismatch])
+
+    status, findings = typography.inspect_identity_typography(
+        _png_bytes(_synthetic_doc()), client=client
+    )
+
+    assert status is CheckStatus.FOUND
+    assert len(client.calls) == 2
+    assert client.calls[1]["user_prompt"] == typography.COMPARATOR_PROMPT
+    finding = findings[0]
+    assert finding.evidence["holder_line"] == 1
+    assert finding.evidence["reference_line"] == 2
+    assert finding.evidence["reference_lines"] == [2, 3]
+    assert finding.evidence["differing_lines"] == ["C"]
+    metrics = finding.evidence["deterministic_metrics"]
+    assert metrics["holder"]["line_height"] > 0
+    assert [entry["line"] for entry in metrics["references"]] == [2, 3]
+    assert len(metrics["comparisons"]) == 2
+    assert "line_height_ratio" in metrics["comparisons"][0]
+    assert "stroke_width_ratio" in metrics["comparisons"][0]
+    assert "edge_energy_ratio" in metrics["comparisons"][0]
+    assert "saturation_delta" in metrics["comparisons"][0]
+    assert "در خطوط 2، 3" in finding.detail_fa
+
+
+def test_inspect_identity_typography_differing_lines_alone_marks_mismatch() -> None:
+    differing_only = json.dumps(
+        {
+            "same_font": True,
+            "same_size": True,
+            "same_weight": True,
+            "confidence": 0.8,
+            "difference": "none",
+            "differing_lines": ["B"],
+            "evidence_fa": "نوار A با نوار B متفاوت است.",
+        },
+        ensure_ascii=False,
+    )
+    client = _QueueClient([_LOCATOR, differing_only])
+
+    status, findings = typography.inspect_identity_typography(
+        _png_bytes(_synthetic_doc()), client=client
+    )
+
+    assert status is CheckStatus.FOUND
+    assert findings[0].evidence["differing_lines"] == ["B"]
+
+
+def test_inspect_identity_typography_writes_debug_artifacts(tmp_path: Path) -> None:
+    debug_dir = tmp_path / "typography"
+    client = _QueueClient([_MULTI_LOCATOR, _MISMATCH])
+
+    status, findings = typography.inspect_identity_typography(
+        _png_bytes(_synthetic_doc()),
+        client=client,
+        artifact_dir=debug_dir,
+    )
+
+    assert status is CheckStatus.FOUND
+    assert findings
+    assert (debug_dir / "contact_sheet.png").is_file()
+    assert (debug_dir / "pair.png").is_file()
+    debug = json.loads((debug_dir / "typography_debug.json").read_text(encoding="utf-8"))
+    assert debug["status"] == "found"
+    assert debug["model"] == "scripted-typography"
+    assert debug["holder_line"] == 1
+    assert debug["reference_lines"] == [2, 3]
+    assert len(debug["boxes"]) >= 4
+    assert debug["locator_response"] == _MULTI_LOCATOR
+    assert debug["comparison_response"] == _MISMATCH
+    assert debug["parsed_locator"]["holder_line"] == "L1"
+    assert debug["parsed_comparison"]["difference"] == "font"
+    assert debug["deterministic_metrics"]["holder"]["line_height"] > 0
+    assert debug["artifact_files"] == ["contact_sheet.png", "pair.png"]
+    for name in ("contact_sheet.png", "pair.png"):
+        with Image.open(debug_dir / name) as artifact:
+            assert artifact.format == "PNG"
+
+
+def test_inspect_identity_typography_debug_write_failure_is_soft(tmp_path: Path) -> None:
+    blocking_file = tmp_path / "not-a-dir"
+    blocking_file.write_text("x", encoding="utf-8")
+    client = _QueueClient([_LOCATOR, _MISMATCH])
+
+    status, findings = typography.inspect_identity_typography(
+        _png_bytes(_synthetic_doc()),
+        client=client,
+        artifact_dir=blocking_file / "typography",
+    )
+
+    assert status is CheckStatus.FOUND
+    assert findings
 
 
 def test_inspect_identity_typography_records_trace() -> None:
@@ -370,3 +543,12 @@ def test_pipeline_runs_typography_pass_and_requires_review(tmp_path: Path) -> No
     assert report.layer3.subcheck_status["typography"] is CheckStatus.FOUND
     assert report.decision is Decision.MANUAL_REVIEW
     assert "ناهمگونی فونت یا اندازه نام/کد ملی" in report.plain_report_fa
+    typography_dir = settings.artifacts_dir / "run-typography-pass" / "typography"
+    assert (typography_dir / "contact_sheet.png").is_file()
+    assert (typography_dir / "pair.png").is_file()
+    debug = json.loads(
+        (typography_dir / "typography_debug.json").read_text(encoding="utf-8")
+    )
+    assert debug["status"] == "found"
+    assert debug["holder_line"] == 1
+    assert debug["reference_lines"] == [2]

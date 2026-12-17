@@ -12,6 +12,7 @@ import logging
 import re
 import time
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 from pydantic import Field
@@ -577,6 +578,7 @@ def analyze(
     typography_check: bool = False,
     script_check: bool = False,
     trace: list[dict[str, object]] | None = None,
+    artifact_dir: Path | str | None = None,
 ) -> Layer3Report:
     """Run the neutral VLM-A extraction/inspection call; soft-fail after one repair.
 
@@ -738,7 +740,14 @@ def analyze(
     else:
         try:
             typography_status, extra_findings = inspect_identity_typography(
-                image_bytes, client=client, trace=trace
+                image_bytes,
+                client=client,
+                trace=trace,
+                artifact_dir=(
+                    Path(artifact_dir) / "typography"
+                    if artifact_dir is not None
+                    else None
+                ),
             )
         except Exception:
             logger.exception("typography inspection failed; continuing without it")
