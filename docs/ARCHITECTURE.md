@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| نسخه سند | `0.23` — همگام با ADR-045 (برنامه ۶ فازی + گام ۱ تا ۱۰؛ Golden Set هشت‌نمونه‌ای، ارزیاب آفلاین و نشانه‌های ویرایشگر Paint.NET/Paint AI) |
+| نسخه سند | `0.24` — همگام با ADR-046 (برنامه ۶ فازی + گام ۱ تا ۱۱؛ ارزیاب Golden Set در حالت mock و real و خط پایه واقعی VLM) |
 | آخرین به‌روزرسانی | 2026-12-17 |
 | وضعیت پیاده‌سازی | [`PROGRESS.md`](./PROGRESS.md) |
 | تصمیم‌های معماری | [`DECISIONS.md`](./DECISIONS.md) |
@@ -96,7 +96,7 @@ insurance-fraud-mvp/
 ├── scripts/
 │   ├── make_demo_samples.py        # ✅ J4/ADR-034 + ADR-044/045: تولید بازتولیدپذیر ۸ نمونه دمو (انگلیسی سالم/جابه‌جایی نقش، واتساپ+دست‌کاری رقم، گواهی پزشکی+فونت ناهمگون) + sidecarهای mock
 │   ├── compare_vlm_models.py       # ✅ ADR-042: ابزار مقایسه provider/مدل روی تصاویر با آرشیو ایزوله و خلاصه sanitized
-│   └── evaluate_golden_set.py      # ✅ ADR-044/045: ارزیاب آفلاین Golden Set هشت‌موردی با precision/recall به‌ازای نوع سند و خروجی JSON
+│   └── evaluate_golden_set.py      # ✅ ADR-044/045/046: ارزیاب Golden Set هشت‌موردی (mock آفلاین یا --real با VLM واقعی/آرتیفکت ماندگار/ماسک خطا) با precision/recall به‌ازای نوع سند و خروجی JSON
 ├── logs/fraudguard.log             # ✅ J3-fix: لاگ چرخشی runtime با redaction سکرت‌ها (gitignore)
 ├── samples/                        # ✅ J4/ADR-034 + ADR-044/045: ۸ نمونه دمو (داروخانه سالم، تعمیرگاه ویرایش‌شده، بیمارستان با وصله Paint، گزارش پلیس، فاکتور عمومی انگلیسی سالم، فاکتور انگلیسی با جابه‌جایی نقش پرداخت، واتساپ+دست‌کاری رقم، گواهی پزشکی+فونت ناهمگون) + ۸ sidecar با نام {sha256}.mock.json
 ├── src/fraudguard/
@@ -152,7 +152,7 @@ insurance-fraud-mvp/
     ├── test_demo_samples.py        # ✅ J4/ADR-034 + ADR-044/045: بازتولیدپذیری اسکریپت + E2E هشت نمونه دمو با sidecar mock (شامل انگلیسی، واتساپ/رقم و گواهی پزشکی/فونت)
     ├── test_typography.py          # ✅ ADR-037: سگمنت خطوط، شیت/جفت PNG، پاس تایپوگرافی نام با client اسکریپت‌شده و pipeline
     ├── test_compare_models.py      # ✅ ADR-042: تست آفلاین ابزار مقایسه مدل‌ها (runner جعلی، آرشیو ایزوله، ماسک کلید/خطا)
-    └── test_golden_set.py          # ✅ ADR-044/045: تست آفلاین ارزیاب Golden Set (۸/۸ پاس، متریک‌های precision/recall، تشخیص انتظار غلط)
+    └── test_golden_set.py          # ✅ ADR-044/045/046: تست آفلاین ارزیاب Golden Set (۸/۸ پاس mock، متریک‌های precision/recall، تشخیص انتظار غلط، حالت real با runner جعلی/ماسک خطا)
 ```
 
 ## ۵. لایه‌ها
@@ -369,7 +369,7 @@ risk = clamp( Σ wᵢ · sᵢ + penalties , 0 , 100 )      Σ wᵢ = 1 , sᵢ �
 
 - `pytest` با تصاویر ساختگی تولیدشده در کد (PIL/numpy) یا `tmp_path`؛ ریپو باینری سنگین ندارد. عکس‌های واقعی `tdata/` gitignored و خصوصی‌اند و تست رگرسیون ADR-028 با fixture مصنوعی/scripted انجام می‌شود.
 - هر لایه تست واحد دارد + تست قرارداد Pydantic + تست End-to-End روی هشت نمونه دمو (`tests/test_demo_samples.py` با `MockVLMClient(sidecar_dir=samples/)` و `today=2026-12-17`) + تست بازتولیدپذیری بایت‌به‌بایت `scripts/make_demo_samples.py`.
-- **Golden Set و ارزیاب آفلاین (ADR-044/045):** `scripts/evaluate_golden_set.py` هشت نمونه دمو را با آرتیفکت/آرشیو موقت ایزوله و `MockVLMClient(sidecar_dir=samples/)` اجرا می‌کند؛ هر مورد انتظار تصمیم، نوع سند، یافته‌های الزامی/ممنوع را می‌سنجد و خلاصه JSON با `pass_rate` و `flagged_precision`/`flagged_recall` (کل و به‌ازای نوع سند) می‌سازد؛ CLI با `--samples/--output/--today` و خروجی پیش‌فرض `artifacts/golden_set_results.json` (gitignored) و کد خروج ۱ در شکست. تست‌های آن در `tests/test_golden_set.py` بدون شبکه اجرا می‌شوند.
+- **Golden Set و ارزیاب (ADR-044/045/046):** `scripts/evaluate_golden_set.py` هشت نمونه دمو را اجرا می‌کند؛ `mode="mock"` (پیش‌فرض/CI، بدون شبکه) با `MockVLMClient(sidecar_dir=samples/)` و آرتیفکت موقت؛ `mode="real"` (`--real`) با `Settings()` واقعی، `client=None` (کلاینت OpenAI-compatible در pipeline ساخته می‌شود)، `artifacts_dir` ماندگار زیر `<output dir>/golden_set_artifacts/<case_id>/golden-<case_id>/` (`report.json`/`vlm_raw.json`) و `archive_path` ایزوله. هر مورد انتظار تصمیم، نوع سند، یافته‌های الزامی/ممنوع را می‌سنجد و خلاصه JSON با `mode`، `model`، `pass_rate`، `flagged_precision`/`flagged_recall` (کل و به‌ازای نوع سند)، `artifacts_dir` هر مورد و `cases` می‌سازد. خطای runner در حالت real با `redact_secrets` به‌صورت `runner_error: ...` ثبت می‌شود و کلید هرگز در خروجی نمی‌آید. CLI: `--samples/--output/--today` و در حالت real `--model/--artifacts`؛ خروجی پیش‌فرض mock `artifacts/golden_set_results.json` و خروجی خط پایه واقعی `artifacts/golden_set_real_results.json` (هر دو gitignored)؛ کد خروج ۰ فقط وقتی `passed == total`. خط پایه واقعی `gemini-3.1-flash-lite`: ۵/۸ پاس، precision ۰٫۸۵۷۱، recall ۱٫۰ (جزئیات شکاف‌ها در ADR-046/PROGRESS). تست‌های آن در `tests/test_golden_set.py` بدون شبکه اجرا می‌شوند (حالت real با runner جعلی تست می‌شود).
 - رابط کاربری با `streamlit.testing.v1.AppTest` در `tests/test_app.py`/`test_smoke.py` تست می‌شود (chdir به `tmp_path` و حذف موقت `FRAUDGUARD_*` تا `.env`/`data/`/`artifacts/`/`logs/` پروژه دست نخورند) و هیچ درخواست شبکه‌ای ندارد؛ سناریوهای J3-fix شامل تصویر با EXIF ویرایش + کلاینت VLM اسکریپت‌شده واقعی (ناسازگاری جمع)، آپلود تکراری و تشخیص آرشیو، `.env` واقعی/ناقص، و بررسی عدم درز کلید در HTML/JSON/لاگ است.
 - لاگ‌گیری در `tests/test_logs.py` تست می‌شود: idempotence، ماسک‌شدن سکرت ثبت‌شده و الگوها در پیام و traceback، خواندن tail، و ثبت traceback خطای لایه در pipeline.
 - هیچ تستی شبکه نمی‌زند: VLM همیشه mock؛ تست اختیاری provider واقعی با marker `integration` و `skipif` بدون کلید.

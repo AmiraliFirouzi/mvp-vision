@@ -222,9 +222,10 @@
 | ۸ | مدیریت نقش‌محور جابه‌جایی `insurance_share`/`patient_copay` (بازخوانی L3 + ابهام‌سنجی L4 بدون تصحیح پنهان) | ADR-043 | ✅ انجام‌شده |
 | ۹ | Golden Set چندنوعی/چندزبانه + ارزیاب آفلاین با precision/recall به‌ازای نوع سند | ADR-044 | ✅ انجام‌شده |
 | ۱۰ | Golden Set نسخه ۲ (۸ نمونه: واتساپ/دست‌کاری رقم + گواهی پزشکی با فونت ناهمگون) + نشانه‌های ویرایشگر Paint.NET و Windows Paint AI (`com.microsoft.invismark.1`) در L1 | ADR-045 | ✅ انجام‌شده |
-| ۱۱ | ارزیابی واقعی VLM/مقایسه مدل‌ها روی کل Golden Set ۸ نمونه‌ای + انتخاب/بهبود مدل نقش‌خوان | — | ⬜ بعدی |
+| ۱۱ | حالت ارزیابی واقعی VLM (`--real`) در ارزیاب Golden Set + آرتیفکت ماندگار/خطای ماسک‌شده + خط پایه واقعی Gemini روی ۸ نمونه | ADR-046 | ✅ انجام‌شده |
+| ۱۲ | بهبود نقش‌خوانی/کیفیت استخراج بر اساس خط پایه واقعی (جلوگیری از کپی `payable_total` در `patient_copay` + بازخوانی) و ارزیابی مجدد `--real` | — | ⬜ بعدی |
 
-وضعیت تست جاری: **۵۳۸ passed + ۱ deselected** (`pytest -o addopts="-m 'not integration'" -q`) و `ruff check .` پاک. ارزیاب آفلاین Golden Set: `8/8 passed` با `flagged_precision=flagged_recall=1.0`. آرشیو محلی `data/archive.json` پیش از probe گام ۸ با پشتیبان `data/archive.backup-20261217.json` خالی شد (هر دو gitignored).
+وضعیت تست جاری: **۵۴۰ passed + ۱ deselected** (`pytest -o addopts="-m 'not integration'" -q`) و `ruff check .` پاک. ارزیاب آفلاین Golden Set: `8/8 passed` با `flagged_precision=flagged_recall=1.0`. خط پایه واقعی (`gemini-3.1-flash-lite`): `5/8 passed`، `flagged_precision=0.8571`، `flagged_recall=1.0`. آرشیو محلی `data/archive.json` پیش از probe گام ۸ با پشتیبان `data/archive.backup-20261217.json` خالی شد (هر دو gitignored).
 
 ---
 

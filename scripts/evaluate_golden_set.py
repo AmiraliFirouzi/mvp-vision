@@ -1,14 +1,19 @@
-"""Evaluate the reproducible multi-type Golden Set offline with mock sidecars (ADR-044).
+"""Evaluate the reproducible multi-type Golden Set with mock sidecars or a real VLM.
 
-Run from the repository root:
+Run offline (default, no network):
     .\\.venv\\Scripts\\python.exe scripts\\evaluate_golden_set.py
 
-The evaluator runs every case with an isolated archive/artifacts directory and
-the deterministic ``MockVLMClient(sidecar_dir=samples)`` (no network). It checks
-the expected decision, document type, required findings and forbidden findings,
-and writes a JSON summary with overall/per-document-type precision and recall
-for the "flagged" (anything except approve) decision. Exit code is 0 only when
-all cases pass.
+Run against the real VLM configured in .env (diagnostic, needs network):
+    .\\.venv\\Scripts\\python.exe scripts\\evaluate_golden_set.py --real
+
+The evaluator runs every case with an isolated archive and checks the expected
+decision, document type, required findings and forbidden findings. It writes a
+JSON summary with overall/per-document-type precision and recall for the
+"flagged" (anything except approve) decision. In mock mode it uses the
+deterministic ``MockVLMClient(sidecar_dir=samples)`` (no network) and temporary
+artifacts; in real mode it uses ``Settings()`` (or ``--model`` override) and
+keeps ``report.json``/``vlm_raw.json`` under ``--artifacts`` for inspection.
+Exit code is 0 only when all cases pass.
 """
 
 from __future__ import annotations
@@ -22,7 +27,8 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
-from fraudguard.config import Settings
+from fraudguard.config import Settings, missing_vlm_fields
+from fraudguard.logs import redact_secrets, register_secret
 from fraudguard.pipeline import run_analysis
 from fraudguard.schemas import AnalysisReport, AnalysisRequest
 from fraudguard.vlm.mock import MockVLMClient
@@ -132,33 +138,71 @@ def _evaluate_case(
     case: dict[str, Any],
     samples_dir: Path,
     *,
+    mode: str,
+    base_settings: Settings | None,
+    artifacts_dir: Path,
     runner: Callable[..., AnalysisReport],
     today: date,
     workdir: Path,
 ) -> dict[str, Any]:
     case_id = str(case["id"])
     image_path = samples_dir / str(case["file"])
-    settings = Settings(
-        _env_file=None,
-        vlm_mock_mode=True,
-        artifacts_dir=workdir / "artifacts" / case_id,
-        archive_path=workdir / "archives" / f"{case_id}.json",
-    )
-    report = runner(
-        AnalysisRequest(file_path=image_path, claim_id=f"GOLD-{case_id}"),
-        settings=settings,
-        client=MockVLMClient(sidecar_dir=samples_dir),
-        run_id=f"golden-{case_id}",
-        today=today,
-    )
+    archive_path = workdir / "archives" / f"{case_id}.json"
+    if mode == "real":
+        assert base_settings is not None
+        settings = base_settings.model_copy(
+            update={
+                "vlm_mock_mode": False,
+                "artifacts_dir": artifacts_dir / case_id,
+                "archive_path": archive_path,
+            }
+        )
+        client = None
+    else:
+        settings = Settings(
+            _env_file=None,
+            vlm_mock_mode=True,
+            artifacts_dir=artifacts_dir / case_id,
+            archive_path=archive_path,
+        )
+        client = MockVLMClient(sidecar_dir=samples_dir)
+    required = set(case.get("required_findings", []))
+    forbidden = set(case.get("forbidden_findings", []))
+    expected_flagged = case["expected_decision"] != "approve"
+    case_artifacts = (artifacts_dir / case_id).as_posix()
+    try:
+        report = runner(
+            AnalysisRequest(file_path=image_path, claim_id=f"GOLD-{case_id}"),
+            settings=settings,
+            client=client,
+            run_id=f"golden-{case_id}",
+            today=today,
+        )
+    except Exception as exc:  # noqa: BLE001
+        return {
+            "id": case_id,
+            "file": str(case["file"]),
+            "document_type": None,
+            "expected_decision": case["expected_decision"],
+            "actual_decision": None,
+            "risk_level": None,
+            "risk_score": None,
+            "math_ok": None,
+            "found_findings": [],
+            "required_findings": sorted(required),
+            "forbidden_findings": sorted(forbidden),
+            "expected_flagged": expected_flagged,
+            "actual_flagged": False,
+            "artifacts_dir": case_artifacts,
+            "passed": False,
+            "failures": [f"runner_error: {redact_secrets(str(exc))}"],
+        }
     extraction = report.layer3.extraction
     actual_document_type = (
         extraction.document_type.value if extraction is not None else None
     )
     actual_decision = report.decision.value
     found = sorted({finding.code for finding in report.findings})
-    required = set(case.get("required_findings", []))
-    forbidden = set(case.get("forbidden_findings", []))
     failures: list[str] = []
     if actual_decision != case["expected_decision"]:
         failures.append(
@@ -189,8 +233,9 @@ def _evaluate_case(
         "found_findings": found,
         "required_findings": sorted(required),
         "forbidden_findings": sorted(forbidden),
-        "expected_flagged": case["expected_decision"] != "approve",
+        "expected_flagged": expected_flagged,
         "actual_flagged": actual_decision != "approve",
+        "artifacts_dir": case_artifacts,
         "passed": not failures,
         "failures": failures,
     }
@@ -223,18 +268,40 @@ def evaluate_golden_set(
     cases: Sequence[dict[str, Any]] | None = None,
     today: date = DEFAULT_TODAY,
     runner: Callable[..., AnalysisReport] = run_analysis,
+    mode: str = "mock",
+    settings: Settings | None = None,
+    artifacts_dir: Path | str | None = None,
 ) -> dict[str, Any]:
-    """Run all Golden Set cases offline and return a JSON-serializable summary."""
+    """Run all Golden Set cases and return a JSON-serializable summary.
+
+    ``mode="mock"`` runs offline with mock sidecars and temporary artifacts.
+    ``mode="real"`` uses ``settings`` (default ``Settings()``) with the real VLM
+    and persists artifacts under ``artifacts_dir`` when provided.
+    """
+    if mode not in {"mock", "real"}:
+        raise ValueError("mode must be 'mock' or 'real'")
     samples_path = Path(samples_dir)
     selected = tuple(cases) if cases is not None else GOLDEN_CASES
+    base_settings: Settings | None = None
+    if mode == "real":
+        base_settings = settings if settings is not None else Settings()
+        register_secret(base_settings.vlm_api_key or "")
     results: list[dict[str, Any]] = []
     with tempfile.TemporaryDirectory() as tmp:
         workdir = Path(tmp)
+        if mode == "real" and artifacts_dir is not None:
+            artifacts_root = Path(artifacts_dir)
+            artifacts_root.mkdir(parents=True, exist_ok=True)
+        else:
+            artifacts_root = workdir / "artifacts"
         for case in selected:
             results.append(
                 _evaluate_case(
                     case,
                     samples_path,
+                    mode=mode,
+                    base_settings=base_settings,
+                    artifacts_dir=artifacts_root,
                     runner=runner,
                     today=today,
                     workdir=workdir,
@@ -247,7 +314,8 @@ def evaluate_golden_set(
     return {
         "generated_at": datetime.now(UTC).isoformat(),
         "today": today.isoformat(),
-        "mode": "mock",
+        "mode": mode,
+        "model": "mock-vlm" if mode == "mock" else base_settings.vlm_model,
         **overall,
         "by_document_type": {
             doc_type: _metrics(items) for doc_type, items in sorted(by_type.items())
@@ -258,15 +326,60 @@ def evaluate_golden_set(
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Evaluate the offline Golden Set (mock sidecars, no network)."
+        description=(
+            "Evaluate the Golden Set offline with mock sidecars, or with --real "
+            "against the VLM configured in .env."
+        )
     )
     parser.add_argument("--samples", default=str(DEFAULT_SAMPLES_DIR))
     parser.add_argument("--output", default=str(DEFAULT_OUTPUT_PATH))
     parser.add_argument("--today", default=None, help="Optional ISO date (YYYY-MM-DD)")
+    parser.add_argument(
+        "--real",
+        action="store_true",
+        help="Use the configured real VLM from .env instead of mock sidecars",
+    )
+    parser.add_argument(
+        "--model",
+        default=None,
+        help="Override FRAUDGUARD_VLM_MODEL when --real is set",
+    )
+    parser.add_argument(
+        "--artifacts",
+        default=None,
+        help="Persistent artifacts dir for --real (default: <output dir>/golden_set_artifacts)",
+    )
     args = parser.parse_args(argv)
     today = date.fromisoformat(args.today) if args.today else DEFAULT_TODAY
-    summary = evaluate_golden_set(args.samples, today=today)
     output_path = Path(args.output)
+    if args.real:
+        base_settings = Settings()
+        if args.model and args.model.strip():
+            base_settings = base_settings.model_copy(
+                update={"vlm_model": args.model.strip()}
+            )
+        missing = missing_vlm_fields(
+            base_url=base_settings.vlm_base_url,
+            api_key=base_settings.vlm_api_key,
+            model=base_settings.vlm_model,
+        )
+        if missing:
+            parser.error("--real requires configured VLM settings: " + ", ".join(missing))
+        register_secret(base_settings.vlm_api_key or "")
+        artifacts_root = (
+            Path(args.artifacts)
+            if args.artifacts
+            else output_path.parent / "golden_set_artifacts"
+        )
+        summary = evaluate_golden_set(
+            args.samples,
+            today=today,
+            mode="real",
+            settings=base_settings,
+            artifacts_dir=artifacts_root,
+        )
+    else:
+        summary = evaluate_golden_set(args.samples, today=today)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(
         json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
@@ -274,6 +387,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     print(
         json.dumps(
             {
+                "mode": summary["mode"],
+                "model": summary["model"],
                 "total": summary["total"],
                 "passed": summary["passed"],
                 "pass_rate": summary["pass_rate"],

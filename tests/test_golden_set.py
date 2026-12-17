@@ -5,7 +5,10 @@ from __future__ import annotations
 import importlib.util
 import json
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
+
+from fraudguard.config import Settings
+from fraudguard.schemas import Decision, DocumentType, RiskLevel
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -109,3 +112,97 @@ def test_golden_set_reports_failures_and_metrics_for_wrong_expectation() -> None
     assert any(
         failure.startswith("missing_findings:") for failure in case["failures"]
     )
+
+
+def test_golden_set_real_mode_uses_real_settings_and_persistent_artifacts(
+    tmp_path: Path,
+) -> None:
+    script = _load_script()
+    base = Settings(
+        _env_file=None,
+        vlm_mock_mode=True,
+        vlm_base_url="https://example.invalid/v1",
+        vlm_api_key="test-secret-value-12345",
+        vlm_model="gemini-test-model",
+    )
+    captured: list[tuple[Settings, object, object]] = []
+
+    def fake_runner(
+        request: object,
+        *,
+        settings: Settings,
+        client: object,
+        run_id: str,
+        today: object,
+    ) -> SimpleNamespace:
+        captured.append((settings, client, request))
+        return SimpleNamespace(
+            decision=Decision.APPROVE,
+            risk_level=RiskLevel.LOW,
+            risk_score=0.0,
+            layer4=SimpleNamespace(math_ok=True),
+            layer3=SimpleNamespace(
+                extraction=SimpleNamespace(
+                    document_type=DocumentType.MEDICAL_PRESCRIPTION
+                )
+            ),
+            findings=[],
+        )
+
+    artifacts = tmp_path / "real_artifacts"
+    summary = script.evaluate_golden_set(
+        script.DEFAULT_SAMPLES_DIR,
+        cases=[script.GOLDEN_CASES[0]],
+        mode="real",
+        settings=base,
+        artifacts_dir=artifacts,
+        runner=fake_runner,
+    )
+
+    assert summary["mode"] == "real"
+    assert summary["model"] == "gemini-test-model"
+    assert summary["total"] == 1
+    assert summary["passed"] == 1
+    assert summary["cases"][0]["artifacts_dir"] == (
+        artifacts / "pharmacy_clean_fa"
+    ).as_posix()
+    settings, client, request = captured[0]
+    assert settings.vlm_mock_mode is False
+    assert settings.vlm_model == "gemini-test-model"
+    assert settings.artifacts_dir == artifacts / "pharmacy_clean_fa"
+    assert settings.archive_path != base.archive_path
+    assert client is None
+    assert str(request.file_path).endswith("01_pharmacy_clean.jpg")
+
+
+def test_golden_set_real_mode_redacts_runner_errors(tmp_path: Path) -> None:
+    script = _load_script()
+    secret = "custom-secret-value-987654"
+    base = Settings(
+        _env_file=None,
+        vlm_mock_mode=False,
+        vlm_base_url="https://example.invalid/v1",
+        vlm_api_key=secret,
+        vlm_model="gemini-test-model",
+    )
+
+    def failing_runner(*args: object, **kwargs: object) -> object:
+        raise RuntimeError(f"provider rejected {secret}")
+
+    summary = script.evaluate_golden_set(
+        script.DEFAULT_SAMPLES_DIR,
+        cases=[script.GOLDEN_CASES[0]],
+        mode="real",
+        settings=base,
+        artifacts_dir=tmp_path / "real",
+        runner=failing_runner,
+    )
+
+    assert summary["total"] == 1
+    assert summary["passed"] == 0
+    case = summary["cases"][0]
+    assert case["passed"] is False
+    assert case["actual_decision"] is None
+    assert any(failure.startswith("runner_error:") for failure in case["failures"])
+    assert secret not in json.dumps(summary, ensure_ascii=False)
+    assert "***" in case["failures"][0]
