@@ -91,7 +91,9 @@ def _layer4(
     *,
     status: LayerStatus = LayerStatus.OK,
     math_ok: bool | None = True,
-    total_diff: Decimal | None = Decimal("0"),
+    items_subtotal_diff: Decimal | None = None,
+    subtotal_payable_diff: Decimal | None = None,
+    claim_document_diff: Decimal | None = None,
     date_valid: bool | None = True,
     risk_score: float = 0.0,
     risk_level: RiskLevel = RiskLevel.LOW,
@@ -101,7 +103,9 @@ def _layer4(
     return Layer4Report(
         status=status,
         math_ok=math_ok,
-        total_diff=total_diff,
+        items_subtotal_diff=items_subtotal_diff,
+        subtotal_payable_diff=subtotal_payable_diff,
+        claim_document_diff=claim_document_diff,
         date_valid=date_valid,
         weights_used={"l1": 0.2, "l2": 0.25, "l3": 0.2, "l4": 0.35},
         risk_score=risk_score,
@@ -139,7 +143,8 @@ def test_clean_approved_report() -> None:
     assert "- سطح ریسک: کم" in report
     assert "- امتیاز ریسک: ۰ از ۱۰۰" in report
     assert "- جمع‌های فاکتور: جمع‌های فاکتور درست است." in report
-    assert "- اختلاف جمع کل: ۰" in report
+    assert not any(line.startswith("- اختلاف ") for line in report.splitlines())
+    assert "اختلاف جمع کل" not in report
     assert "- تاریخ سند: تاریخ سند معتبر است." in report
     assert "- وضعیت متادیتا: سالم" in report
     assert "یافته‌ای ثبت نشد." in report
@@ -188,7 +193,7 @@ def test_mismatch_dates_and_persian_number_formatting() -> None:
     report = _compose(
         layer4=_layer4(
             math_ok=False,
-            total_diff=Decimal("-50000"),
+            subtotal_payable_diff=Decimal("-50000"),
             date_valid=False,
             risk_score=32.81,
             risk_level=RiskLevel.MEDIUM,
@@ -196,7 +201,8 @@ def test_mismatch_dates_and_persian_number_formatting() -> None:
         )
     )
     assert "- جمع‌های فاکتور: جمع‌های فاکتور ناسازگار است." in report
-    assert "- اختلاف جمع کل: -۵۰٬۰۰۰" in report
+    assert "- اختلاف مبلغ قابل پرداخت: -۵۰٬۰۰۰" in report
+    assert "اختلاف جمع کل" not in report
     assert "- تاریخ سند: تاریخ سند نامعتبر یا مشکوک است." in report
     assert "- امتیاز ریسک: ۳۲٫۸۱ از ۱۰۰" in report
     assert "32.81" not in report
@@ -209,7 +215,6 @@ def test_missing_audit_values_and_vlm_error_noted() -> None:
         layer4=_layer4(
             status=LayerStatus.SKIPPED,
             math_ok=None,
-            total_diff=None,
             date_valid=None,
             risk_score=0.0,
             risk_level=RiskLevel.LOW,
@@ -218,7 +223,7 @@ def test_missing_audit_values_and_vlm_error_noted() -> None:
     )
     assert "- جمع‌های فاکتور: ممیزی جمع فاکتور انجام نشد." in report
     assert "- تاریخ سند: بررسی تاریخ انجام نشد." in report
-    assert "اختلاف جمع کل" not in report
+    assert "اختلاف" not in report
     assert "روایت مشاهدات سند" not in report
     assert report.endswith("توجه: این بررسی‌ها با خطا مواجه شدند: استخراج VLM")
 
@@ -234,7 +239,7 @@ def test_zero_value_only_does_not_print_mismatch_phrase() -> None:
     report = _compose(
         layer4=_layer4(
             math_ok=False,
-            total_diff=Decimal("0"),
+            items_subtotal_diff=Decimal("0"),
             findings=[zero_finding],
             risk_score=15.75,
             risk_level=RiskLevel.LOW,
@@ -242,6 +247,7 @@ def test_zero_value_only_does_not_print_mismatch_phrase() -> None:
         )
     )
     assert "جمع‌های فاکتور ناسازگار است." not in report
+    assert not any(line.startswith("- اختلاف ") for line in report.splitlines())
     assert (
         "- جمع‌های فاکتور: بررسی ریاضی نیازمند بازبینی است "
         "(مقدار غیرمثبت یا اطلاعات ناقص در اقلام)."
@@ -259,7 +265,6 @@ def test_incomplete_extraction_shows_review_text() -> None:
     report = _compose(
         layer4=_layer4(
             math_ok=False,
-            total_diff=None,
             findings=[incomplete],
             risk_score=15.75,
             risk_level=RiskLevel.LOW,
@@ -268,6 +273,41 @@ def test_incomplete_extraction_shows_review_text() -> None:
     )
     assert "جمع‌های فاکتور ناسازگار است." not in report
     assert "بررسی ریاضی نیازمند بازبینی است (مقدار غیرمثبت یا اطلاعات ناقص در اقلام)." in report
+
+
+def test_hospital_payable_diff_minus_850000_shows_only_the_real_difference() -> None:
+    from datetime import date
+
+    from fraudguard.layers import layer4_audit
+    from fraudguard.schemas import DocumentType, InvoiceItem
+
+    extraction = InvoiceExtraction(
+        document_type=DocumentType.HOSPITAL_BILL,
+        items=[
+            InvoiceItem(
+                description="خدمات بیمارستانی",
+                quantity=Decimal("1"),
+                unit_price=Decimal("1850000"),
+                line_total=Decimal("1850000"),
+            )
+        ],
+        subtotal=Decimal("1850000"),
+        insurance_share=Decimal("1000000"),
+        payable_total=Decimal("0"),
+        issue_date_raw="1405/09/26",
+    )
+    layer4 = layer4_audit.audit(extraction, today=date(2026, 12, 22))
+
+    assert layer4.items_subtotal_diff is None
+    assert layer4.subtotal_payable_diff == Decimal("-850000")
+    assert layer4.claim_document_diff is None
+    report = _compose(layer4=layer4)
+
+    assert "- جمع‌های فاکتور: جمع‌های فاکتور ناسازگار است." in report
+    assert "- اختلاف مبلغ قابل پرداخت: -۸۵۰٬۰۰۰" in report
+    assert "- اختلاف جمع اقلام" not in report
+    assert "- اختلاف جمع کل" not in report
+    assert "- اختلاف جمع سند با مبلغ ادعاشده" not in report
 
 
 def test_error_layers_are_listed_but_skipped_layers_are_not() -> None:

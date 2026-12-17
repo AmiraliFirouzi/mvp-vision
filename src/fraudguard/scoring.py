@@ -192,7 +192,9 @@ def score(
     return Layer4Report(
         status=layer4.status,
         math_ok=layer4.math_ok,
-        total_diff=layer4.total_diff,
+        items_subtotal_diff=layer4.items_subtotal_diff,
+        subtotal_payable_diff=layer4.subtotal_payable_diff,
+        claim_document_diff=layer4.claim_document_diff,
         date_valid=layer4.date_valid,
         weights_used=weights_used,
         risk_score=risk_score,

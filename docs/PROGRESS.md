@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | آخرین به‌روزرسانی | 2026-12-18 |
-| قدم فعال | **طرح جدید بدون آموزش (`insurance-fraud-zero-training-mvp-plan.md`، ADR-050)**: مرحلهٔ ۱.۲ (یکسان‌سازی Mock با Client Factory و Mock فقط‌سایدکار، ADR-051) ✅ — ۵۶۱ تست سبز (+۱ integration deselected)، `ruff check .` پاک؛ قدم بعدی: ۱.۳ جداسازی اختلاف‌های مالی |
+| قدم فعال | **طرح جدید بدون آموزش (`insurance-fraud-zero-training-mvp-plan.md`، ADR-050)**: مرحلهٔ ۱.۲ (یکسان‌سازی Mock، ADR-051) ✅ + مرحلهٔ ۱.۳ (جداسازی اختلاف‌های مالی، ADR-052) ✅ — ۵۶۳ تست سبز (+۱ integration deselected)، `ruff check .` پاک؛ قدم بعدی: ۱.۴ حفظ شواهد در ترمیم VLM-A |
 | وضعیت کلی | ۵۵۶ تست سبز: Phase 1..6 (ADR-029..034) + گام ۱ (هویت خام/خط ارقام، ADR-035) + گام ۲ (کدهای بصری، ADR-036) + گام ۳ (تایپوگرافی نام، ADR-037) + گام ۴ (قرارداد ستون‌ها/ترمیم کیفیت، ADR-038) + گام ۵ (ممیزی پرداخت چندجزئی عمومی، ADR-039/040) + گام ۶ (آرشیو/تکرار claim-aware، ADR-041) + گام ۷ (پاسخ خام VLM + ابزار مقایسه مدل‌ها؛ ADR-042) + گام ۸ (جابه‌جایی نقش‌های پرداخت؛ ADR-043) + گام ۹ (Golden Set + ارزیاب آفلاین؛ ADR-044) + گام ۱۰ (Golden Set ۸ نمونه‌ای + Paint؛ ADR-045) + گام ۱۱ (`--real`؛ ADR-046) + گام ۱۲ (پاس خط ارقام + payable؛ ADR-047) + گام ۱۳ (کالیبراسیون مهر/غیرمالی + انتظار real؛ ADR-048) + گام ۱۴ (سنجش پایداری `--repeat` و متریک‌های stability؛ ADR-049)؛ `.env` محلی روی Gemini (`gemini-3.1-flash-lite`)؛ ارزیاب واقعی تک‌اجرا: ۸/۸؛ repeat=2: ۷/۸ strict با decision_stability=1.0 و precision/recall=1.0؛ رجیستر کامل پیشنهادها و وضعیت‌ها در همین سند |
 
 راهنما: ✅ Done · 🟡 In Progress · ⬜ Todo · ⛔ Blocked
@@ -18,8 +18,8 @@
 |---|---|---|---|---|
 | 1.1 | رفع خطای ادعایی ابزار مقایسهٔ مدل‌ها (`settings.vlm_model.strip = [...]`) | `scripts/compare_vlm_models.py` | بررسی شد: این خطا در کد فعلی وجود ندارد (فقط `settings.vlm_model.strip()` صحیح در خطوط ۱۴۰–۱۴۱)؛ طبق تأیید کاربر به لیست بررسی بعدی منتقل شد | ⬜ در لیست بررسی بعدی |
 | 1.2 | یکسان‌سازی Mock: Client Factory مشترک + عدم تولید دادهٔ مالی ساختگی در نبود Sidecar (ADR-051) | `vlm/factory.py` (جدید)، `config.py` (`vlm_mock_sidecar_dir=samples`)، `vlm/mock.py` (حذف payload تصادفی؛ `VLMError` در نبود سایدکار)، `pipeline.py`، `scripts/evaluate_golden_set.py`، `.env.example` | +۵ تست جدید/به‌روزرسانی (`test_vlm.py`, `test_config.py`, `test_layer3_vlm.py`, `test_pipeline_e2e.py`, `test_golden_set.py`, `test_app.py`) — مجموع **۵۶۱ passed + ۱ deselected**، `ruff` پاک | ✅ انجام‌شده |
-| 1.3 | جداسازی اختلاف‌های مالی: `items_subtotal_diff`، `subtotal_payable_diff`، `claim_document_diff` + Regression نمونهٔ بیمارستان با `-850000` (عدم نمایش صفر کنار اختلاف واقعی) | `schemas.py`, `layers/layer4_audit.py`, `report.py`, `tests/` | — | ⬜ **بعدی** |
-| 1.4 | حفظ شواهد بصری در ترمیم VLM-A (پاسخ ترمیم نباید یافته‌های بصری قبلی را حذف کند) | `layers/layer3_vlm.py` | — | ⬜ |
+| 1.3 | جداسازی اختلاف‌های مالی: حذف `total_diff` عمومی و افزودن `items_subtotal_diff`، `subtotal_payable_diff`، `claim_document_diff` (فقط در نقض تلورانس پر می‌شوند؛ گزارش فقط اختلاف غیرصفر را با برچسب همان بررسی چاپ می‌کند) + Regression نمونهٔ بیمارستان با `-850000` (ADR-052) | `schemas.py`, `layers/layer4_audit.py`, `report.py`, `scoring.py`, `tests/` | +۲ تست Regression بیمارستان (audit + report) و به‌روزرسانی تست‌های `test_layer4_audit.py`, `test_report.py`, `test_scoring.py`, `test_schemas.py`, `test_pipeline_e2e.py` — مجموع **۵۶۳ passed + ۱ deselected**، `ruff` پاک | ✅ انجام‌شده |
+| 1.4 | حفظ شواهد بصری در ترمیم VLM-A (پاسخ ترمیم نباید یافته‌های بصری قبلی را حذف کند) | `layers/layer3_vlm.py` | — | ⬜ **بعدی** |
 | 1.5 | ثبت وضعیت مستقل زیربررسی‌ها (تایپوگرافی/خط ارقام: خطا با «یافته‌ای نیست» اشتباه نشود) | `layers/layer3_vlm.py`, `layers/typography.py`, `schemas.py` | — | ⬜ |
 | 1.6 | کاهش ذخیرهٔ اطلاعات حساس: `store_raw_vlm=false` پیش‌فرض، عدم نمایش عمومی پاسخ خام، ماسک کد ملی/نام/اطلاعات پزشکی، عدم ثبت API Key، سیاست نگهداری آرتیفکت‌ها | `config.py`, `pipeline.py`, `logs.py`, `scripts/compare_vlm_models.py`, `app.py` | — | ⬜ |
 

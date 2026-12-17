@@ -76,6 +76,20 @@ _MISMATCH_CODES = frozenset(
     {"L4_LINE_TOTAL_MISMATCH", "L4_TOTAL_MISMATCH", "L4_CLAIM_TOTAL_MISMATCH"}
 )
 _REVIEW_MATH_TEXT = "بررسی ریاضی نیازمند بازبینی است (مقدار غیرمثبت یا اطلاعات ناقص در اقلام)."
+_DIFF_LINES: tuple[tuple[str, str], ...] = (
+    ("items_subtotal_diff", "اختلاف جمع اقلام"),
+    ("subtotal_payable_diff", "اختلاف مبلغ قابل پرداخت"),
+    ("claim_document_diff", "اختلاف جمع سند با مبلغ ادعاشده"),
+)
+
+
+def _mismatch_diffs(layer4: Layer4Report) -> list[str]:
+    lines: list[str] = []
+    for field_name, label in _DIFF_LINES:
+        value = getattr(layer4, field_name)
+        if value is not None and value != 0:
+            lines.append(f"- {label}: {_decimal_fa(value)}")
+    return lines
 
 
 def _math_status(layer4: Layer4Report) -> str:
@@ -84,7 +98,7 @@ def _math_status(layer4: Layer4Report) -> str:
     if layer4.math_ok:
         return "جمع‌های فاکتور درست است."
     has_mismatch = any(finding.code in _MISMATCH_CODES for finding in layer4.findings)
-    if layer4.total_diff is not None and layer4.total_diff != 0:
+    if _mismatch_diffs(layer4):
         has_mismatch = True
     if has_mismatch:
         return "جمع‌های فاکتور ناسازگار است."
@@ -133,8 +147,7 @@ class ReportComposer:
                 f"- جمع‌های فاکتور: {_math_status(layer4)}",
             ]
         )
-        if layer4.total_diff is not None:
-            lines.append(f"- اختلاف جمع کل: {_decimal_fa(layer4.total_diff)}")
+        lines.extend(_mismatch_diffs(layer4))
         metadata_label = (
             "نامشخص (خطا در بررسی متادیتا)"
             if layer1.status is LayerStatus.ERROR

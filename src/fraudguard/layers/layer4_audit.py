@@ -223,7 +223,9 @@ def audit(
     findings: list[Finding] = []
     math_problem = False
     computed_total: Decimal | None = None
-    total_diff: Decimal | None = None
+    items_subtotal_diff: Decimal | None = None
+    subtotal_payable_diff: Decimal | None = None
+    claim_document_diff: Decimal | None = None
 
     if declared_total is not None and declared_total <= 0:
         math_problem = True
@@ -452,8 +454,9 @@ def audit(
         if not non_financial_without_money:
             if subtotal is not None:
                 if computed_total is not None:
-                    total_diff = computed_total - subtotal
-                    if total_diff != 0 and not _within_doc_tolerance(total_diff, subtotal):
+                    diff_items = computed_total - subtotal
+                    if diff_items != 0 and not _within_doc_tolerance(diff_items, subtotal):
+                        items_subtotal_diff = diff_items
                         math_problem = True
                         findings.append(
                             _finding(
@@ -465,7 +468,7 @@ def audit(
                                 {
                                     "computed": str(computed_total),
                                     "declared": str(subtotal),
-                                    "diff": str(total_diff),
+                                    "diff": str(diff_items),
                                     "source": "extraction.subtotal",
                                     **(
                                         {"non_financial_indices": descriptive_indices}
@@ -494,8 +497,8 @@ def audit(
                     )
                     if not split_ok:
                         math_problem = True
-                        if total_diff is None:
-                            total_diff = split_expected - subtotal
+                        if items_subtotal_diff is None:
+                            items_subtotal_diff = split_expected - subtotal
                         findings.append(
                             _finding(
                                 "L4_TOTAL_MISMATCH",
@@ -533,8 +536,7 @@ def audit(
                         findings.append(_payment_role_swap_finding(extraction, payable))
                     elif not formula_ok:
                         math_problem = True
-                        if total_diff is None:
-                            total_diff = diff_payable
+                        subtotal_payable_diff = diff_payable
                         findings.append(
                             _finding(
                                 "L4_TOTAL_MISMATCH",
@@ -566,8 +568,9 @@ def audit(
                     document_source if document_total is not None else "declared_total"
                 )
                 if computed_total is not None and reference_total is not None:
-                    total_diff = computed_total - reference_total
-                    if total_diff != 0 and not _within_tolerance(total_diff, reference_total):
+                    diff_total = computed_total - reference_total
+                    if diff_total != 0 and not _within_tolerance(diff_total, reference_total):
+                        items_subtotal_diff = diff_total
                         math_problem = True
                         findings.append(
                             _finding(
@@ -579,7 +582,7 @@ def audit(
                                 {
                                     "computed": str(computed_total),
                                     "declared": str(reference_total),
-                                    "diff": str(total_diff),
+                                    "diff": str(diff_total),
                                     "source": reference_source,
                                     **(
                                         {"non_financial_indices": descriptive_indices}
@@ -598,8 +601,7 @@ def audit(
                         findings.append(_payment_role_swap_finding(extraction, payable))
                     else:
                         math_problem = True
-                        if total_diff is None:
-                            total_diff = diff_split
+                        subtotal_payable_diff = diff_split
                         findings.append(
                             _finding(
                                 "L4_TOTAL_MISMATCH",
@@ -625,6 +627,7 @@ def audit(
                 and document_total != declared_total
                 and not _within_tolerance(document_total - declared_total, declared_total)
             ):
+                claim_document_diff = document_total - declared_total
                 math_problem = True
                 findings.append(
                     _finding(
@@ -637,6 +640,7 @@ def audit(
                             "extraction_total": str(document_total),
                             "extraction_source": document_source,
                             "claimed_total": str(declared_total),
+                            "diff": str(claim_document_diff),
                             **_tampering_evidence(),
                         },
                     )
@@ -737,7 +741,9 @@ def audit(
     return Layer4Report(
         status=status,
         math_ok=math_ok,
-        total_diff=total_diff,
+        items_subtotal_diff=items_subtotal_diff,
+        subtotal_payable_diff=subtotal_payable_diff,
+        claim_document_diff=claim_document_diff,
         date_valid=date_valid,
         findings=findings,
     )

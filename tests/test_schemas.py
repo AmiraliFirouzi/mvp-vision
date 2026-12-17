@@ -432,7 +432,7 @@ def _analysis_report(**overrides: object) -> AnalysisReport:
         ),
         "layer4": Layer4Report(
             math_ok=True,
-            total_diff=Decimal("0"),
+            subtotal_payable_diff=Decimal("-850000"),
             date_valid=True,
             weights_used={"l1": 0.2, "l2": 0.25, "l3": 0.2, "l4": 0.35},
             risk_score=18.5,
@@ -454,7 +454,9 @@ def test_layer4_report_defaults() -> None:
     report = Layer4Report()
     assert report.status is LayerStatus.OK
     assert report.math_ok is None
-    assert report.total_diff is None
+    assert report.items_subtotal_diff is None
+    assert report.subtotal_payable_diff is None
+    assert report.claim_document_diff is None
     assert report.date_valid is None
     assert report.weights_used == {}
     assert report.risk_score == 0.0
@@ -631,7 +633,9 @@ def test_analysis_report_round_trip() -> None:
     report = _analysis_report()
     restored = AnalysisReport.model_validate_json(report.model_dump_json(indent=2))
     assert restored == report
-    assert restored.layer4.total_diff == Decimal("0")
+    assert restored.layer4.subtotal_payable_diff == Decimal("-850000")
+    assert restored.layer4.items_subtotal_diff is None
+    assert restored.layer4.claim_document_diff is None
     assert restored.created_at == datetime(2026, 12, 17, 10, 0, tzinfo=UTC)
     assert restored.durations_ms["layer3"] == 15
 

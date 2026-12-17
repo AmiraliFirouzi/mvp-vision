@@ -178,7 +178,9 @@ def test_full_pipeline_with_scripted_vlm_approves_clean_invoice(tmp_path: Path) 
     assert report.layer2.pixel_risk == 0.0
     assert report.layer4.status is LayerStatus.OK
     assert report.layer4.math_ok is True
-    assert report.layer4.total_diff == Decimal("0")
+    assert report.layer4.items_subtotal_diff is None
+    assert report.layer4.subtotal_payable_diff is None
+    assert report.layer4.claim_document_diff is None
     assert report.layer4.date_valid is True
     assert report.layer4.findings == []
     assert report.risk_level is RiskLevel.LOW
@@ -257,7 +259,9 @@ def test_mismatched_invoice_is_rejected_by_strict_floor(tmp_path: Path) -> None:
 
     assert report.layer4.status is LayerStatus.WARNING
     assert report.layer4.math_ok is False
-    assert report.layer4.total_diff == Decimal("50.00")
+    assert report.layer4.items_subtotal_diff == Decimal("50.00")
+    assert report.layer4.subtotal_payable_diff is None
+    assert report.layer4.claim_document_diff is None
     codes = {finding.code for finding in report.layer4.findings}
     assert {"L4_LINE_TOTAL_MISMATCH", "L4_TOTAL_MISMATCH"} <= codes
     assert report.risk_level is RiskLevel.MEDIUM
@@ -265,7 +269,7 @@ def test_mismatched_invoice_is_rejected_by_strict_floor(tmp_path: Path) -> None:
     assert 25 <= report.risk_score < 50
     assert "- تصمیم پیشنهادی: رد" in report.plain_report_fa
     assert "- جمع‌های فاکتور: جمع‌های فاکتور ناسازگار است." in report.plain_report_fa
-    assert "- اختلاف جمع کل: ۵۰" in report.plain_report_fa
+    assert "- اختلاف جمع اقلام: ۵۰" in report.plain_report_fa
     for finding in report.layer4.findings:
         if finding.code in {"L4_LINE_TOTAL_MISMATCH", "L4_TOTAL_MISMATCH"}:
             assert "نشانه احتمال دست‌کاری مبلغ در سند" in finding.detail_fa
@@ -846,7 +850,9 @@ def test_vlm_failure_degrades_to_error_and_renormalizes_weights(tmp_path: Path) 
     assert report.layer3.findings == []
     assert report.layer4.status is LayerStatus.OK
     assert report.layer4.math_ok is None
-    assert report.layer4.total_diff is None
+    assert report.layer4.items_subtotal_diff is None
+    assert report.layer4.subtotal_payable_diff is None
+    assert report.layer4.claim_document_diff is None
     assert report.layer4.date_valid is True
     assert "l3" not in report.layer4.weights_used
     assert set(report.layer4.weights_used) == {"l1", "l2", "l4"}

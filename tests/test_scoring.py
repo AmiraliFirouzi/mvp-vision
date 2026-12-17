@@ -98,13 +98,17 @@ def _layer4(
     status: LayerStatus = LayerStatus.OK,
     findings: list[Finding] | None = None,
     math_ok: bool | None = True,
-    total_diff: Decimal | None = Decimal("0"),
+    items_subtotal_diff: Decimal | None = None,
+    subtotal_payable_diff: Decimal | None = None,
+    claim_document_diff: Decimal | None = None,
     date_valid: bool | None = True,
 ) -> Layer4Report:
     return Layer4Report(
         status=status,
         math_ok=math_ok,
-        total_diff=total_diff,
+        items_subtotal_diff=items_subtotal_diff,
+        subtotal_payable_diff=subtotal_payable_diff,
+        claim_document_diff=claim_document_diff,
         date_valid=date_valid,
         findings=findings or [],
     )
@@ -285,7 +289,7 @@ def test_math_not_ok_below_threshold_floors_to_manual_review() -> None:
         _layer1(),
         _layer2(),
         _layer3(),
-        _layer4(math_ok=False, total_diff=Decimal("0"), findings=[]),
+        _layer4(math_ok=False, findings=[]),
         _settings(),
     )
     assert result.risk_score == 0.0
@@ -311,7 +315,7 @@ def test_layer4_error_floors_to_manual_review() -> None:
         _layer1(),
         _layer2(),
         _layer3(),
-        _layer4(status=LayerStatus.ERROR, math_ok=None, total_diff=None, date_valid=None),
+        _layer4(status=LayerStatus.ERROR, math_ok=None, date_valid=None),
         _settings(),
     )
     assert result.risk_score == 0.0
@@ -697,7 +701,7 @@ def test_score_preserves_audit_fields_without_mutating_input() -> None:
     layer4 = _layer4(
         status=LayerStatus.WARNING,
         math_ok=False,
-        total_diff=Decimal("-50000"),
+        subtotal_payable_diff=Decimal("-50000"),
         date_valid=True,
         findings=[_finding(Severity.HIGH, layer=4, code="L4_TOTAL_MISMATCH")],
     )
@@ -714,7 +718,9 @@ def test_score_preserves_audit_fields_without_mutating_input() -> None:
     assert layer4.risk_score == 0.0
     assert result.status is LayerStatus.WARNING
     assert result.math_ok is False
-    assert result.total_diff == Decimal("-50000")
+    assert result.subtotal_payable_diff == Decimal("-50000")
+    assert result.items_subtotal_diff is None
+    assert result.claim_document_diff is None
     assert result.date_valid is True
     assert [f.code for f in result.findings] == ["L4_TOTAL_MISMATCH"]
     assert result.risk_score == 26.25

@@ -258,9 +258,20 @@ class Layer3Report(StrictModel):
 
 
 class Layer4Report(StrictModel):
+    """Layer-4 audit/scoring result with one difference field per money check.
+
+    Only checks that exceed tolerance populate a difference (otherwise ``None``),
+    so a zero field never masks or accompanies a real mismatch:
+    ``items_subtotal_diff`` = sum(items) vs subtotal/document reference total,
+    ``subtotal_payable_diff`` = payable_total vs expected from subtotal/components,
+    ``claim_document_diff`` = document total vs claimed total.
+    """
+
     status: LayerStatus = LayerStatus.OK
     math_ok: bool | None = None
-    total_diff: Decimal | None = None
+    items_subtotal_diff: Decimal | None = None
+    subtotal_payable_diff: Decimal | None = None
+    claim_document_diff: Decimal | None = None
     date_valid: bool | None = None
     weights_used: dict[str, float] = Field(default_factory=dict)
     risk_score: float = Field(default=0.0, ge=0, le=100)
