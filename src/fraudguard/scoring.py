@@ -1,0 +1,127 @@
+"""Adaptive risk scoring: weighted layer scores, penalties, decision thresholds."""
+
+from __future__ import annotations
+
+from fraudguard.config import Settings
+from fraudguard.schemas import (
+    Decision,
+    Finding,
+    Layer0Report,
+    Layer1Report,
+    Layer2Report,
+    Layer3Report,
+    Layer4Report,
+    LayerStatus,
+    MetadataState,
+    RiskLevel,
+    Severity,
+)
+
+_SEVERITY_SCORES: dict[Severity, float] = {
+    Severity.INFO: 0.0,
+    Severity.LOW: 15.0,
+    Severity.MEDIUM: 45.0,
+    Severity.HIGH: 75.0,
+    Severity.CRITICAL: 100.0,
+}
+_LEVEL_DECISIONS: dict[RiskLevel, Decision] = {
+    RiskLevel.LOW: Decision.APPROVE,
+    RiskLevel.MEDIUM: Decision.MANUAL_REVIEW,
+    RiskLevel.HIGH: Decision.REJECT,
+    RiskLevel.CRITICAL: Decision.REFER_INSPECTION,
+}
+_DECISION_ORDER: dict[Decision, int] = {
+    Decision.APPROVE: 0,
+    Decision.MANUAL_REVIEW: 1,
+    Decision.REJECT: 2,
+    Decision.REFER_INSPECTION: 3,
+}
+_UNAVAILABLE = (LayerStatus.ERROR, LayerStatus.SKIPPED)
+
+
+def _findings_score(findings: list[Finding]) -> float:
+    return max((_SEVERITY_SCORES[finding.severity] for finding in findings), default=0.0)
+
+
+def _select_weights(layer1: Layer1Report, settings: Settings) -> dict[str, float]:
+    if layer1.status in _UNAVAILABLE:
+        return settings.weights_base
+    if layer1.metadata_state is MetadataState.EDITED:
+        return settings.weights_edited
+    if layer1.metadata_state in (
+        MetadataState.STRIPPED_MESSENGER,
+        MetadataState.STRIPPED_UNKNOWN,
+    ):
+        return settings.weights_stripped
+    return settings.weights_base
+
+
+def risk_level_for_score(score: float, settings: Settings) -> RiskLevel:
+    """Map a 0-100 risk score to a risk level using configured thresholds."""
+    if score >= settings.risk_threshold_critical:
+        return RiskLevel.CRITICAL
+    if score >= settings.risk_threshold_high:
+        return RiskLevel.HIGH
+    if score >= settings.risk_threshold_medium:
+        return RiskLevel.MEDIUM
+    return RiskLevel.LOW
+
+
+def score(
+    layer0: Layer0Report,
+    layer1: Layer1Report,
+    layer2: Layer2Report,
+    layer3: Layer3Report,
+    layer4: Layer4Report,
+    settings: Settings,
+) -> Layer4Report:
+    """Fill scoring fields of ``Layer4Report`` from all layer reports and settings."""
+    scores: dict[str, float] = {
+        "l1": _findings_score(layer1.findings),
+        "l2": layer2.pixel_risk,
+        "l3": _findings_score(layer3.findings),
+        "l4": _findings_score(layer4.findings),
+    }
+    available = {
+        "l1": layer1.status not in _UNAVAILABLE,
+        "l2": layer2.status not in _UNAVAILABLE,
+        "l3": layer3.status not in _UNAVAILABLE,
+        "l4": layer4.status not in _UNAVAILABLE,
+    }
+    selected = _select_weights(layer1, settings)
+    available_weights: dict[str, float] = {}
+    for key in scores:
+        weight = float(selected.get(key, 0.0))
+        if available[key] and weight > 0:
+            available_weights[key] = weight
+    total_weight = sum(available_weights.values())
+
+    weights_used: dict[str, float] = {}
+    weighted_sum = 0.0
+    if total_weight > 0:
+        for key, weight in available_weights.items():
+            normalized = weight / total_weight
+            weights_used[key] = round(normalized, 6)
+            weighted_sum += normalized * scores[key]
+
+    penalty = settings.duplicate_penalty if layer0.duplicate_candidates else 0.0
+    risk_score = round(min(100.0, max(0.0, weighted_sum + penalty)), 2)
+    risk_level = risk_level_for_score(risk_score, settings)
+    decision = _LEVEL_DECISIONS[risk_level]
+
+    needs_review = layer0.is_blurry or bool(layer0.duplicate_candidates)
+    if total_weight <= 0 or needs_review:
+        if _DECISION_ORDER[decision] < _DECISION_ORDER[Decision.MANUAL_REVIEW]:
+            decision = Decision.MANUAL_REVIEW
+
+    return Layer4Report(
+        status=layer4.status,
+        math_ok=layer4.math_ok,
+        total_diff=layer4.total_diff,
+        date_valid=layer4.date_valid,
+        weights_used=weights_used,
+        risk_score=risk_score,
+        risk_level=risk_level,
+        decision=decision,
+        findings=list(layer4.findings),
+    )

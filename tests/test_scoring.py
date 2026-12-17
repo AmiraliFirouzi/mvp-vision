@@ -1,0 +1,416 @@
+"""Tests for adaptive scoring: weights, renormalization, penalties, levels, decisions."""
+
+from datetime import UTC, datetime
+from decimal import Decimal
+
+import pytest
+
+from fraudguard import scoring
+from fraudguard.config import Settings
+from fraudguard.schemas import (
+    Decision,
+    DuplicateCandidate,
+    Finding,
+    Layer0Report,
+    Layer1Report,
+    Layer2Report,
+    Layer3Report,
+    Layer4Report,
+    LayerStatus,
+    MetadataState,
+    RiskLevel,
+    Severity,
+)
+
+PHASH = "0123456789abcdef"
+
+
+def _settings(**overrides: object) -> Settings:
+    return Settings(_env_file=None, **overrides)
+
+
+def _finding(severity: Severity, layer: int = 1, code: str = "TEST") -> Finding:
+    return Finding(
+        code=code,
+        severity=severity,
+        title_fa="یافته آزمایشی",
+        detail_fa="جزئیات آزمایشی",
+        layer=layer,
+    )
+
+
+def _layer0(
+    *,
+    is_blurry: bool = False,
+    duplicate_candidates: list[DuplicateCandidate] | None = None,
+) -> Layer0Report:
+    return Layer0Report(
+        blur_score=200.0 if not is_blurry else 0.0,
+        is_blurry=is_blurry,
+        phash_hex=PHASH,
+        duplicate_candidates=duplicate_candidates or [],
+    )
+
+
+def _duplicate() -> DuplicateCandidate:
+    return DuplicateCandidate(
+        doc_id="doc-0",
+        filename="old.jpg",
+        hamming_distance=2,
+        created_at=datetime(2026, 12, 17, tzinfo=UTC),
+    )
+
+
+def _layer1(
+    *,
+    metadata_state: MetadataState = MetadataState.INTACT,
+    status: LayerStatus = LayerStatus.OK,
+    findings: list[Finding] | None = None,
+) -> Layer1Report:
+    return Layer1Report(
+        status=status,
+        metadata_state=metadata_state,
+        findings=findings or [],
+    )
+
+
+def _layer2(
+    *, pixel_risk: float = 0.0, status: LayerStatus = LayerStatus.OK
+) -> Layer2Report:
+    return Layer2Report(status=status, pixel_risk=pixel_risk)
+
+
+def _layer3(
+    *,
+    status: LayerStatus = LayerStatus.OK,
+    findings: list[Finding] | None = None,
+) -> Layer3Report:
+    return Layer3Report(
+        status=status,
+        model="mock-vlm",
+        mock=True,
+        findings=findings or [],
+    )
+
+
+def _layer4(
+    *,
+    status: LayerStatus = LayerStatus.OK,
+    findings: list[Finding] | None = None,
+    math_ok: bool | None = True,
+    total_diff: Decimal | None = Decimal("0"),
+    date_valid: bool | None = True,
+) -> Layer4Report:
+    return Layer4Report(
+        status=status,
+        math_ok=math_ok,
+        total_diff=total_diff,
+        date_valid=date_valid,
+        findings=findings or [],
+    )
+
+
+def test_clean_document_is_low_and_approved() -> None:
+    result = scoring.score(
+        _layer0(),
+        _layer1(),
+        _layer2(),
+        _layer3(),
+        _layer4(),
+        _settings(),
+    )
+    assert result.risk_score == 0.0
+    assert result.risk_level is RiskLevel.LOW
+    assert result.decision is Decision.APPROVE
+    assert result.weights_used == {"l1": 0.2, "l2": 0.25, "l3": 0.2, "l4": 0.35}
+    assert sum(result.weights_used.values()) == pytest.approx(1.0)
+
+
+def test_base_weights_weighted_sum_reaches_critical() -> None:
+    result = scoring.score(
+        _layer0(),
+        _layer1(findings=[_finding(Severity.HIGH, layer=1)]),
+        _layer2(pixel_risk=100.0),
+        _layer3(findings=[_finding(Severity.MEDIUM, layer=3)]),
+        _layer4(findings=[_finding(Severity.CRITICAL, layer=4)]),
+        _settings(),
+    )
+    # 0.20*75 + 0.25*100 + 0.20*45 + 0.35*100 = 84.0
+    assert result.risk_score == 84.0
+    assert result.risk_level is RiskLevel.CRITICAL
+    assert result.decision is Decision.REFER_INSPECTION
+
+
+@pytest.mark.parametrize(
+    ("severity", "expected_score"),
+    [
+        (Severity.INFO, 0.0),
+        (Severity.LOW, 5.25),
+        (Severity.MEDIUM, 15.75),
+        (Severity.HIGH, 26.25),
+        (Severity.CRITICAL, 35.0),
+    ],
+)
+def test_single_finding_severity_maps_to_layer_score(
+    severity: Severity, expected_score: float
+) -> None:
+    result = scoring.score(
+        _layer0(),
+        _layer1(),
+        _layer2(),
+        _layer3(),
+        _layer4(findings=[_finding(severity, layer=4)]),
+        _settings(),
+    )
+    assert result.risk_score == expected_score
+
+
+def test_layer_score_uses_worst_finding_severity() -> None:
+    result = scoring.score(
+        _layer0(),
+        _layer1(),
+        _layer2(),
+        _layer3(),
+        _layer4(
+            findings=[
+                _finding(Severity.LOW, layer=4),
+                _finding(Severity.CRITICAL, layer=4),
+                _finding(Severity.MEDIUM, layer=4),
+            ]
+        ),
+        _settings(),
+    )
+    # max(15, 100, 45) * 0.35 = 35.0, not the sum
+    assert result.risk_score == 35.0
+
+
+def test_high_risk_maps_to_reject() -> None:
+    result = scoring.score(
+        _layer0(),
+        _layer1(),
+        _layer2(pixel_risk=100.0),
+        _layer3(),
+        _layer4(findings=[_finding(Severity.HIGH, layer=4)]),
+        _settings(),
+    )
+    # 0.25*100 + 0.35*75 = 51.25
+    assert result.risk_score == 51.25
+    assert result.risk_level is RiskLevel.HIGH
+    assert result.decision is Decision.REJECT
+
+
+def test_edited_metadata_uses_edited_weights() -> None:
+    result = scoring.score(
+        _layer0(),
+        _layer1(metadata_state=MetadataState.EDITED, findings=[_finding(Severity.HIGH)]),
+        _layer2(),
+        _layer3(),
+        _layer4(),
+        _settings(),
+    )
+    assert result.weights_used == {"l1": 0.22, "l2": 0.22, "l3": 0.2, "l4": 0.36}
+    assert result.risk_score == 16.5
+    assert result.decision is Decision.APPROVE
+
+
+@pytest.mark.parametrize(
+    "state", [MetadataState.STRIPPED_MESSENGER, MetadataState.STRIPPED_UNKNOWN]
+)
+def test_stripped_metadata_uses_stripped_weights(state: MetadataState) -> None:
+    result = scoring.score(
+        _layer0(),
+        _layer1(metadata_state=state),
+        _layer2(pixel_risk=100.0),
+        _layer3(),
+        _layer4(),
+        _settings(),
+    )
+    assert result.weights_used == {"l1": 0.06, "l2": 0.32, "l3": 0.26, "l4": 0.36}
+    assert result.risk_score == 32.0
+    assert result.risk_level is RiskLevel.MEDIUM
+    assert result.decision is Decision.MANUAL_REVIEW
+
+
+def test_error_layer_is_dropped_and_remaining_weights_renormalized() -> None:
+    result = scoring.score(
+        _layer0(),
+        _layer1(),
+        _layer2(),
+        _layer3(status=LayerStatus.ERROR),
+        _layer4(findings=[_finding(Severity.HIGH, layer=4)]),
+        _settings(),
+    )
+    assert "l3" not in result.weights_used
+    assert result.weights_used == pytest.approx(
+        {"l1": 0.25, "l2": 0.3125, "l4": 0.4375}
+    )
+    assert sum(result.weights_used.values()) == pytest.approx(1.0)
+    assert result.risk_score == 32.81
+
+
+def test_skipped_layer_is_excluded_from_weights() -> None:
+    result = scoring.score(
+        _layer0(),
+        _layer1(),
+        _layer2(),
+        _layer3(),
+        _layer4(status=LayerStatus.SKIPPED),
+        _settings(),
+    )
+    assert result.weights_used == pytest.approx(
+        {"l1": 0.307692, "l2": 0.384615, "l3": 0.307692}
+    )
+    assert result.risk_score == 0.0
+    assert result.decision is Decision.APPROVE
+
+
+def test_unavailable_layer1_falls_back_to_base_weights() -> None:
+    result = scoring.score(
+        _layer0(),
+        _layer1(metadata_state=MetadataState.EDITED, status=LayerStatus.ERROR),
+        _layer2(),
+        _layer3(),
+        _layer4(findings=[_finding(Severity.HIGH, layer=4)]),
+        _settings(),
+    )
+    assert "l1" not in result.weights_used
+    assert result.weights_used == pytest.approx(
+        {"l2": 0.3125, "l3": 0.25, "l4": 0.4375}
+    )
+    assert result.risk_score == 32.81
+
+
+def test_duplicate_adds_penalty_and_floor_decision_to_manual_review() -> None:
+    result = scoring.score(
+        _layer0(duplicate_candidates=[_duplicate()]),
+        _layer1(),
+        _layer2(),
+        _layer3(),
+        _layer4(),
+        _settings(),
+    )
+    assert result.risk_score == 12.0
+    assert result.risk_level is RiskLevel.LOW
+    assert result.decision is Decision.MANUAL_REVIEW
+
+
+def test_duplicate_penalty_does_not_downgrade_higher_decision() -> None:
+    result = scoring.score(
+        _layer0(duplicate_candidates=[_duplicate()]),
+        _layer1(),
+        _layer2(pixel_risk=100.0),
+        _layer3(),
+        _layer4(findings=[_finding(Severity.HIGH, layer=4)]),
+        _settings(),
+    )
+    assert result.risk_score == 63.25
+    assert result.decision is Decision.REJECT
+
+
+def test_blur_forces_manual_review_without_raising_score() -> None:
+    result = scoring.score(
+        _layer0(is_blurry=True),
+        _layer1(),
+        _layer2(),
+        _layer3(),
+        _layer4(),
+        _settings(),
+    )
+    assert result.risk_score == 0.0
+    assert result.risk_level is RiskLevel.LOW
+    assert result.decision is Decision.MANUAL_REVIEW
+
+
+def test_all_layers_unavailable_still_requires_manual_review() -> None:
+    result = scoring.score(
+        _layer0(),
+        _layer1(status=LayerStatus.ERROR),
+        _layer2(status=LayerStatus.ERROR),
+        _layer3(status=LayerStatus.ERROR),
+        _layer4(status=LayerStatus.SKIPPED),
+        _settings(),
+    )
+    assert result.weights_used == {}
+    assert result.risk_score == 0.0
+    assert result.decision is Decision.MANUAL_REVIEW
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (0.0, RiskLevel.LOW),
+        (24.99, RiskLevel.LOW),
+        (25.0, RiskLevel.MEDIUM),
+        (49.99, RiskLevel.MEDIUM),
+        (50.0, RiskLevel.HIGH),
+        (74.99, RiskLevel.HIGH),
+        (75.0, RiskLevel.CRITICAL),
+        (100.0, RiskLevel.CRITICAL),
+    ],
+)
+def test_risk_level_threshold_boundaries(value: float, expected: RiskLevel) -> None:
+    assert scoring.risk_level_for_score(value, _settings()) is expected
+
+
+def test_custom_thresholds_penalty_and_weights_are_applied() -> None:
+    settings = _settings(
+        risk_threshold_medium=30.0,
+        risk_threshold_high=55.0,
+        risk_threshold_critical=80.0,
+        duplicate_penalty=15.5,
+        weights_base={"l1": 0.1, "l2": 0.2, "l3": 0.3, "l4": 0.4},
+    )
+    result = scoring.score(
+        _layer0(duplicate_candidates=[_duplicate()]),
+        _layer1(),
+        _layer2(),
+        _layer3(),
+        _layer4(findings=[_finding(Severity.MEDIUM, layer=4)]),
+        settings,
+    )
+    # 0.40*45 + 15.5 = 33.5
+    assert result.weights_used == {"l1": 0.1, "l2": 0.2, "l3": 0.3, "l4": 0.4}
+    assert result.risk_score == 33.5
+    assert result.risk_level is RiskLevel.MEDIUM
+    assert result.decision is Decision.MANUAL_REVIEW
+
+
+def test_risk_score_is_clamped_to_100() -> None:
+    result = scoring.score(
+        _layer0(duplicate_candidates=[_duplicate()]),
+        _layer1(findings=[_finding(Severity.CRITICAL)]),
+        _layer2(pixel_risk=100.0),
+        _layer3(findings=[_finding(Severity.CRITICAL, layer=3)]),
+        _layer4(findings=[_finding(Severity.CRITICAL, layer=4)]),
+        _settings(),
+    )
+    assert result.risk_score == 100.0
+    assert result.risk_level is RiskLevel.CRITICAL
+    assert result.decision is Decision.REFER_INSPECTION
+
+
+def test_score_preserves_audit_fields_without_mutating_input() -> None:
+    layer4 = _layer4(
+        status=LayerStatus.WARNING,
+        math_ok=False,
+        total_diff=Decimal("-50000"),
+        date_valid=True,
+        findings=[_finding(Severity.HIGH, layer=4, code="L4_TOTAL_MISMATCH")],
+    )
+    result = scoring.score(
+        _layer0(),
+        _layer1(),
+        _layer2(),
+        _layer3(),
+        layer4,
+        _settings(),
+    )
+    assert result is not layer4
+    assert layer4.weights_used == {}
+    assert layer4.risk_score == 0.0
+    assert result.status is LayerStatus.WARNING
+    assert result.math_ok is False
+    assert result.total_diff == Decimal("-50000")
+    assert result.date_valid is True
+    assert [f.code for f in result.findings] == ["L4_TOTAL_MISMATCH"]
+    assert result.risk_score == 26.25
