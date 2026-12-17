@@ -31,6 +31,14 @@ _KERNELS: tuple[np.ndarray, ...] = (
     ),
 )
 _NORM_PERCENTILE = 99.0
+LIMITATIONS_FA = (
+    "SRM پاسخ فرکانس‌بالای نویز و لبه‌ها را می‌سنجد و به لبه‌های متن و جدول‌های چاپی "
+    "حساس است؛ ناهنجاری آن به‌تنهایی نشانه دست‌کاری نیست."
+)
+FLAT_IMAGE_REASON_FA = (
+    "پاسخ فیلترهای SRM روی تصویر تخت/بدون بافت صفر شد؛ تصویر برای تحلیل نویز SRM "
+    "اطلاعات کافی ندارد."
+)
 
 
 class SRMDetector(BasePixelForensicsDetector):
@@ -50,10 +58,19 @@ class SRMDetector(BasePixelForensicsDetector):
         residual = np.mean(responses, axis=0).astype(np.float32)
         p99 = float(np.percentile(residual, _NORM_PERCENTILE))
         if p99 <= 1e-6:
-            heatmap = np.zeros(gray.shape, dtype=np.float32)
-        else:
-            heatmap = np.clip(residual / p99, 0.0, 1.0).astype(np.float32)
+            return PixelForensicsResult(
+                method=self.name,
+                score=0.0,
+                heatmap=np.zeros(gray.shape, dtype=np.float32),
+                applicable=False,
+                applicability_reason_fa=FLAT_IMAGE_REASON_FA,
+                limitations_fa=LIMITATIONS_FA,
+            )
+        heatmap = np.clip(residual / p99, 0.0, 1.0).astype(np.float32)
         coarse = block_mean(heatmap, BLOCK_SIZE)
         return PixelForensicsResult(
-            method=self.name, score=tail_score(coarse), heatmap=heatmap
+            method=self.name,
+            score=tail_score(coarse),
+            heatmap=heatmap,
+            limitations_fa=LIMITATIONS_FA,
         )

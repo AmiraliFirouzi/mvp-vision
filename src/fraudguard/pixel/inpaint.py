@@ -26,6 +26,15 @@ _BACKGROUND_KERNEL = 51
 _FLAT_VARIANCE_EPS = 0.05
 _MIN_BACKGROUND_MEDIAN_VARIANCE = 0.15
 _COLOR_DIFF_SCALE = 24.0
+LIMITATIONS_FA = (
+    "این روش فقط وصله‌های تخت دیجیتال روی کاغذ نویزدار (مثل Paint یا لاک‌غلط‌گیر) را "
+    "می‌بیند؛ روی اسناد تمام‌دیجیتال، اسکن تخت یا دست‌کاری‌های غیرتخت کاربردی ندارد."
+)
+DIGITAL_FLAT_REASON_FA = (
+    "پس‌زمینه تصویر تخت و دیجیتال است (واریانس محلی نزدیک صفر)؛ آشکارساز وصله/پاک‌کن "
+    "روی کاغذ عکس‌دار کاربرد دارد و برای این تصویر قابل اجرا نیست."
+)
+TOO_SMALL_REASON_FA = "ابعاد تصویر برای برآورد پس‌زمینه محلی کافی نیست."
 
 
 class DocumentErasureDetector(BasePixelForensicsDetector):
@@ -60,6 +69,9 @@ class DocumentErasureDetector(BasePixelForensicsDetector):
                 method=self.name,
                 score=0.0,
                 heatmap=np.zeros((height, width), dtype=np.float32),
+                applicable=False,
+                applicability_reason_fa=DIGITAL_FLAT_REASON_FA,
+                limitations_fa=LIMITATIONS_FA,
             )
 
         ksize = min(_BACKGROUND_KERNEL, min(height, width))
@@ -70,6 +82,9 @@ class DocumentErasureDetector(BasePixelForensicsDetector):
                 method=self.name,
                 score=0.0,
                 heatmap=np.zeros((height, width), dtype=np.float32),
+                applicable=False,
+                applicability_reason_fa=TOO_SMALL_REASON_FA,
+                limitations_fa=LIMITATIONS_FA,
             )
 
         flat_mask = variance < _FLAT_VARIANCE_EPS
@@ -84,5 +99,8 @@ class DocumentErasureDetector(BasePixelForensicsDetector):
         heatmap = np.where(flat_mask, normalized, 0.0).astype(np.float32)
         coarse = block_mean(heatmap, BLOCK_SIZE)
         return PixelForensicsResult(
-            method=self.name, score=tail_score(coarse), heatmap=heatmap
+            method=self.name,
+            score=tail_score(coarse),
+            heatmap=heatmap,
+            limitations_fa=LIMITATIONS_FA,
         )

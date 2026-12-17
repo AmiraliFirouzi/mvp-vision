@@ -376,7 +376,7 @@ def build_evidence_package(
     claim_id: str | None = None,
 ) -> EvidencePackage:
     """Assemble the standard EvidencePackage consumed by VLM-B/policy (plan §5.5)."""
-    classical_evidence: list[EvidenceItem] = []
+    classical_evidence: list[EvidenceItem] = list(layer2.detector_evidence)
     index = 0
     for layer_report in (layer0, layer1, layer2):
         for finding in layer_report.findings:

@@ -259,6 +259,20 @@ def test_clean_analysis_builds_evidence_package_and_persists_masked_copy(
     assert package.missing_checks == []
     assert package.analysis_coverage == 1.0
     assert package.archive_matches == []
+    pixel_items = [
+        item
+        for item in package.classical_evidence
+        if item.evidence_id.startswith("ev-pixel-")
+    ]
+    assert {item.source for item in pixel_items} == {
+        "pixel_ela",
+        "pixel_srm",
+        "pixel_erasure",
+    }
+    for item in pixel_items:
+        assert item.limitations_fa
+        short = item.source.removeprefix("pixel_")
+        assert item.raw_metrics["score"] == report.layer2.detector_scores[short]
     metadata_item = next(
         item
         for item in package.classical_evidence

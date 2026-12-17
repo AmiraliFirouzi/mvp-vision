@@ -12,7 +12,13 @@ from PIL import Image
 from fraudguard.config import Settings
 from fraudguard.layers.layer2_pixel import analyze
 from fraudguard.pixel.base import BasePixelForensicsDetector
-from fraudguard.schemas import Layer2Report, LayerStatus, PixelForensicsResult, Severity
+from fraudguard.schemas import (
+    CheckStatus,
+    Layer2Report,
+    LayerStatus,
+    PixelForensicsResult,
+    Severity,
+)
 
 PATCH = (70, 40, 48, 32)  # x, y, w, h of the pasted noisy patch
 
@@ -76,8 +82,72 @@ def test_layer2_records_each_detector_raw_score(tmp_path: Path) -> None:
     report = analyze(rgb, settings, run_id="scores", detectors=detectors)
 
     assert report.detector_scores == {"ela": 12.5, "srm": 34.25, "erasure": 56.75}
+    evidence = {item.source: item for item in report.detector_evidence}
+    assert set(evidence) == {"pixel_ela", "pixel_srm", "pixel_erasure"}
+    assert evidence["pixel_ela"].raw_metrics["score"] == 12.5
+    assert evidence["pixel_erasure"].raw_metrics["score"] == 56.75
     restored = Layer2Report.model_validate_json(report.model_dump_json())
     assert restored.detector_scores == report.detector_scores
+    assert restored.detector_evidence == report.detector_evidence
+
+
+def test_layer2_detector_evidence_records_limitations_and_applicability(
+    tmp_path: Path,
+) -> None:
+    settings = Settings(artifacts_dir=tmp_path / "artifacts")
+
+    report = analyze(_clean_rgb(), settings, run_id="evidence-links")
+
+    items = {item.source: item for item in report.detector_evidence}
+    assert set(items) == {"pixel_ela", "pixel_srm", "pixel_erasure"}
+    for method, item in items.items():
+        short = method.removeprefix("pixel_")
+        assert item.evidence_id == f"ev-pixel-{short}"
+        assert item.code == f"L2_DETECTOR_{short.upper()}"
+        assert item.raw_metrics["score"] == report.detector_scores[short]
+        assert item.limitations_fa
+        assert item.applicable is True
+        assert item.status in {CheckStatus.PASSED, CheckStatus.FOUND}
+
+
+def test_layer2_flat_digital_image_marks_srm_and_erasure_not_applicable(
+    tmp_path: Path,
+) -> None:
+    settings = Settings(artifacts_dir=tmp_path / "artifacts")
+    flat_rgb = np.full((64, 64, 3), 255, dtype=np.uint8)
+
+    report = analyze(flat_rgb, settings, run_id="flat-digital")
+
+    items = {item.source: item for item in report.detector_evidence}
+    for source in ("pixel_srm", "pixel_erasure"):
+        item = items[source]
+        assert item.status is CheckStatus.NOT_APPLICABLE
+        assert item.applicable is False
+        assert item.applicability_reason_fa
+        assert item.limitations_fa
+        assert item.image_artifact_path is None
+    assert items["pixel_ela"].status is CheckStatus.PASSED
+    assert items["pixel_ela"].limitations_fa
+    assert report.detector_scores["srm"] == 0.0
+    assert report.detector_scores["erasure"] == 0.0
+    assert report.hotspots == []
+
+
+def test_layer2_found_detector_evidence_carries_hotspot_bbox(tmp_path: Path) -> None:
+    settings = Settings(artifacts_dir=tmp_path / "artifacts")
+
+    report = analyze(_tampered_rgb(), settings, run_id="tamper-evidence")
+
+    found = [
+        item for item in report.detector_evidence if item.status is CheckStatus.FOUND
+    ]
+    assert found
+    hotspot_boxes = {hotspot.bbox for hotspot in report.hotspots}
+    for item in found:
+        assert item.bbox in hotspot_boxes
+        assert item.image_artifact_path == report.overlay_path
+        assert item.severity in {Severity.HIGH, Severity.MEDIUM}
+        assert item.limitations_fa
 
 
 def test_layer2_clean_image_produces_no_hotspots(tmp_path: Path) -> None:

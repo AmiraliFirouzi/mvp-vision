@@ -269,6 +269,9 @@ class PixelForensicsResult(StrictModel):
     method: str
     score: float = Field(ge=0, le=100)
     heatmap: np.ndarray = Field(exclude=True, repr=False)
+    applicable: bool = True
+    applicability_reason_fa: str | None = None
+    limitations_fa: str | None = None
 
     @field_validator("heatmap")
     @classmethod
@@ -281,9 +284,17 @@ class PixelForensicsResult(StrictModel):
             raise ValueError("heatmap values must be within [0, 1]")
         return value
 
+    @model_validator(mode="after")
+    def _applicability_reason_required(self) -> Self:
+        if not self.applicable and not (self.applicability_reason_fa or "").strip():
+            raise ValueError(
+                "applicability_reason_fa is required when applicable is False"
+            )
+        return self
+
 
 class Layer2Report(StrictModel):
-    """Layer-2 pixel result including each detector's raw score (ADR-059)."""
+    """Layer-2 pixel result including each detector's raw score and evidence."""
 
     status: LayerStatus = LayerStatus.OK
     heatmap_path: str | None = None
@@ -291,6 +302,7 @@ class Layer2Report(StrictModel):
     hotspots: list[Hotspot] = Field(default_factory=list)
     pixel_risk: float = Field(default=0.0, ge=0, le=100)
     detector_scores: dict[str, float] = Field(default_factory=dict)
+    detector_evidence: list[EvidenceItem] = Field(default_factory=list)
     findings: list[Finding] = Field(default_factory=list)
 
     @field_validator("detector_scores")

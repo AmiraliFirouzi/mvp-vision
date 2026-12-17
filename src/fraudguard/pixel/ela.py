@@ -19,6 +19,10 @@ from fraudguard.schemas import PixelForensicsResult
 
 _JPEG_QUALITY = 90
 _AMPLIFY = 20.0
+LIMITATIONS_FA = (
+    "ELA اختلاف فشرده‌سازی را نشان می‌دهد، نه قصد تقلب را؛ روی PNG، چاپ و اسکن مجدد، "
+    "پیام‌رسان و ویرایش یکسان کل تصویر ممکن است ضعیف یا گمراه‌کننده باشد."
+)
 
 
 class ELADetector(BasePixelForensicsDetector):
@@ -43,7 +47,10 @@ class ELADetector(BasePixelForensicsDetector):
         heatmap = cv2.resize(coarse, (width, height), interpolation=cv2.INTER_LINEAR)
         heatmap = np.clip(heatmap, 0.0, 1.0).astype(np.float32)
         return PixelForensicsResult(
-            method=self.name, score=tail_score(coarse), heatmap=heatmap
+            method=self.name,
+            score=tail_score(coarse),
+            heatmap=heatmap,
+            limitations_fa=LIMITATIONS_FA,
         )
 
 

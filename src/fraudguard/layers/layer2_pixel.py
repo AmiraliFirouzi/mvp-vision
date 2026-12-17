@@ -15,7 +15,16 @@ from fraudguard.pixel.ela import ELADetector
 from fraudguard.pixel.fusion import fuse
 from fraudguard.pixel.inpaint import DocumentErasureDetector
 from fraudguard.pixel.srm import SRMDetector
-from fraudguard.schemas import Finding, Hotspot, Layer2Report, LayerStatus, Severity
+from fraudguard.schemas import (
+    CheckStatus,
+    EvidenceItem,
+    Finding,
+    Hotspot,
+    Layer2Report,
+    LayerStatus,
+    PixelForensicsResult,
+    Severity,
+)
 
 _RUN_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
 _HIGH_SCORE = 60.0
@@ -61,7 +70,14 @@ def analyze(
     run_dir.mkdir(parents=True, exist_ok=True)
     _write_heatmap(heat, run_dir / "heatmap.png")
     _write_overlay(rgb, hotspots, run_dir / "overlay.png")
+    overlay_path = _display_path(settings.artifacts_dir, run_id, "overlay.png")
 
+    detector_evidence = [
+        _detector_evidence_item(
+            method, result, hotspots=hotspots, overlay_path=overlay_path
+        )
+        for method, result in results.items()
+    ]
     findings = [
         Finding(
             code="L2_SUSPICIOUS_REGION",
@@ -84,13 +100,85 @@ def analyze(
     return Layer2Report(
         status=LayerStatus.WARNING if findings else LayerStatus.OK,
         heatmap_path=_display_path(settings.artifacts_dir, run_id, "heatmap.png"),
-        overlay_path=_display_path(settings.artifacts_dir, run_id, "overlay.png"),
+        overlay_path=overlay_path,
         hotspots=hotspots,
         pixel_risk=pixel_risk,
         detector_scores={
             method: float(result.score) for method, result in results.items()
         },
+        detector_evidence=detector_evidence,
         findings=findings,
+    )
+
+
+def _detector_evidence_item(
+    method: str,
+    result: PixelForensicsResult,
+    *,
+    hotspots: list[Hotspot],
+    overlay_path: str,
+) -> EvidenceItem:
+    """Convert one detector result into a standard EvidenceItem."""
+    score = float(result.score)
+    applicable = result.applicable
+    reason = result.applicability_reason_fa
+    limitations = result.limitations_fa
+    if not applicable:
+        return EvidenceItem(
+            evidence_id=f"ev-pixel-{method}",
+            source=f"pixel_{method}",
+            code=f"L2_DETECTOR_{method.upper()}",
+            status=CheckStatus.NOT_APPLICABLE,
+            severity=Severity.INFO,
+            summary_fa=(
+                f"روش {method} برای این تصویر قابل اجرا نبود: {reason or 'دلیل نامشخص'}"
+            ),
+            raw_metrics={"score": score},
+            image_artifact_path=None,
+            applicable=False,
+            applicability_reason_fa=reason,
+            limitations_fa=limitations,
+        )
+    matching = [
+        hotspot
+        for hotspot in hotspots
+        if hotspot.method == method
+        or (hotspot.method == "fusion" and method in ("ela", "srm"))
+    ]
+    if matching:
+        top = max(matching, key=lambda hotspot: hotspot.score)
+        return EvidenceItem(
+            evidence_id=f"ev-pixel-{method}",
+            source=f"pixel_{method}",
+            code=f"L2_DETECTOR_{method.upper()}",
+            status=CheckStatus.FOUND,
+            severity=Severity.HIGH if top.score >= _HIGH_SCORE else Severity.MEDIUM,
+            summary_fa=(
+                f"روش {method} ناحیه مشکوک با امتیاز {top.score:.1f} یافت "
+                f"(امتیاز خام detector: {score:.2f})."
+            ),
+            raw_metrics={"score": score},
+            bbox=top.bbox,
+            image_artifact_path=overlay_path,
+            applicable=True,
+            applicability_reason_fa=None,
+            limitations_fa=limitations,
+        )
+    return EvidenceItem(
+        evidence_id=f"ev-pixel-{method}",
+        source=f"pixel_{method}",
+        code=f"L2_DETECTOR_{method.upper()}",
+        status=CheckStatus.PASSED,
+        severity=Severity.INFO,
+        summary_fa=(
+            f"روش {method} ناحیه مشکوکی پیدا نکرد "
+            f"(امتیاز خام detector: {score:.2f})."
+        ),
+        raw_metrics={"score": score},
+        image_artifact_path=overlay_path,
+        applicable=True,
+        applicability_reason_fa=None,
+        limitations_fa=limitations,
     )
 
 

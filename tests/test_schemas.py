@@ -682,6 +682,41 @@ def test_evidence_package_round_trip_defaults_and_validation() -> None:
         EvidencePackage(analysis_id="x", unknown_field="y")
 
 
+def test_pixel_result_applicability_and_layer2_detector_evidence_validation() -> None:
+    heat = np.zeros((4, 4), dtype=np.float32)
+    default = PixelForensicsResult(method="ela", score=10.0, heatmap=heat)
+    assert default.applicable is True
+    assert default.applicability_reason_fa is None
+    assert default.limitations_fa is None
+
+    with pytest.raises(ValidationError, match="applicability_reason_fa"):
+        PixelForensicsResult(
+            method="erasure", score=0.0, heatmap=heat, applicable=False
+        )
+    not_applicable = PixelForensicsResult(
+        method="erasure",
+        score=0.0,
+        heatmap=heat,
+        applicable=False,
+        applicability_reason_fa="تصویر تخت دیجیتال است",
+        limitations_fa="محدودیت روش",
+    )
+    assert not_applicable.applicable is False
+    assert not_applicable.applicability_reason_fa == "تصویر تخت دیجیتال است"
+    assert not_applicable.limitations_fa == "محدودیت روش"
+
+    assert Layer2Report().detector_evidence == []
+    evidence = EvidenceItem.model_validate(
+        _evidence_payload(
+            status=CheckStatus.NOT_APPLICABLE,
+            applicable=False,
+            applicability_reason_fa="تصویر تخت دیجیتال است",
+        )
+    )
+    report = Layer2Report(detector_evidence=[evidence])
+    assert Layer2Report.model_validate_json(report.model_dump_json()) == report
+
+
 def test_layer2_report_detector_scores_defaults_and_validation() -> None:
     report = Layer2Report()
     assert report.detector_scores == {}

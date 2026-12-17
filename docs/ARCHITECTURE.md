@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| نسخه سند | `0.36` — مهاجرت به طرح جدید بدون آموزش (ADR-050..059: Mock فقط‌سایدکار + اختلاف‌های مالی تفکیک‌شده + حفظ شواهد در ترمیم VLM + `CheckStatus` + ماسک PII/نگهداری آرتیفکت + `EvidenceItem` + `AuditCheck` + `EvidencePackage` + `detector_scores`)؛ تاریخچهٔ معماری پیاده‌شده تا گام ۱۴ (ADR-049) |
+| نسخه سند | `0.37` — مهاجرت به طرح جدید بدون آموزش (ADR-050..060: … + `detector_scores` + قابلیت اجرا/محدودیت Detectorها و `detector_evidence`)؛ تاریخچهٔ معماری پیاده‌شده تا گام ۱۴ (ADR-049) |
 | آخرین به‌روزرسانی | 2026-12-18 |
 | وضعیت پیاده‌سازی | [`PROGRESS.md`](./PROGRESS.md) |
 | تصمیم‌های معماری | [`DECISIONS.md`](./DECISIONS.md) |
@@ -309,8 +309,8 @@ class BasePixelForensicsDetector(ABC):
 | `AuditCheck` | `check_name`, `actual_value`, `expected_value`, `difference`, `tolerance`, `source_fields`, `status`, `formula` | ✅ ADR-057؛ قرارداد رکورد هر ممیزی عددی L4 (بخش ۵.۴ + `formula` اختیاری)؛ `difference = actual_value - expected_value` (اگر سه مقدار موجود باشند اعتبارسنجی می‌شود)؛ `status` از `CheckStatus` (`passed`/`found`) |
 | `Layer0Report` | `status`, `blur_score`, `is_blurry`, `phash_hex`, `duplicate_candidates`, `findings` | ✅ پیاده‌شده |
 | `Layer1Report` | `status`, `metadata_state`, `exif`, `xmp`, `editor_markers`, `messenger_markers`, `timestamp_anomalies`, `findings` | ✅ پیاده‌شده؛ `exif` دیکشنری نام‌تگ→مقدار رشته‌ای |
-| `Layer2Report` | `status`, `heatmap_path`, `overlay_path`, `hotspots`, `pixel_risk`, `detector_scores`, `findings` | ✅ G1 + ADR-059؛ `hotspots: list[Hotspot]` با `bbox=(x,y,w,h)`؛ `detector_scores` نگاشت نام Detector (`ela`/`srm`/`erasure`) به امتیاز خام finite در `[0,100]` |
-| `PixelForensicsResult` | `method`, `score`, `heatmap` | ✅ G1؛ قرارداد خروجی detectorها؛ `heatmap` آرایه `float32` دوبعدی در `[0,1]` است و در JSON نمی‌آید (`exclude`) |
+| `Layer2Report` | `status`, `heatmap_path`, `overlay_path`, `hotspots`, `pixel_risk`, `detector_scores`, `detector_evidence`, `findings` | ✅ G1 + ADR-059/060؛ `hotspots: list[Hotspot]` با `bbox=(x,y,w,h)`؛ `detector_scores` نگاشت نام Detector (`ela`/`srm`/`erasure`) به امتیاز خام finite در `[0,100]`؛ `detector_evidence` یک `EvidenceItem` استاندارد برای هر Detector (شامل `applicable`/`applicability_reason_fa`/`limitations_fa`/score/bbox/overlay) |
+| `PixelForensicsResult` | `method`, `score`, `heatmap`, `applicable`, `applicability_reason_fa`, `limitations_fa` | ✅ G1 + ADR-060؛ قرارداد خروجی detectorها؛ `heatmap` آرایه `float32` دوبعدی در `[0,1]` است و در JSON نمی‌آید (`exclude`)؛ اگر `applicable=False` باشد دلیل غیرخالی الزامی است |
 | `Layer3Report` | `status`, `extraction`, `narrative_fa`, `model`, `mock`, `latency_ms`, `findings`, `subcheck_status` | ✅ H1 + ADR-054؛ `latency_ms >= 0`؛ `subcheck_status` نگاشت نام زیربررسی (`typography`/`digit_scripts`) به `CheckStatus` (در گزارش‌های OK؛ در خطای کامل پیش از زیربررسی‌ها خالی) |
 | `DocumentType` (enum) | `medical_prescription`, `hospital_bill`, `medical_certificate`, `auto_repair`, `police_report`, `general_invoice`, `unknown` | ✅ ADR-030؛ تشخیص نوع سند توسط L3 |
 | `InvoiceExtraction` | `document_type`, `vendor_name`, `holder_name`, `national_id_raw`, `invoice_number`, `issue_date_raw`, `items`, `subtotal`, `discount`, `tax_and_fees`, `insurance_share`, `patient_copay`, `non_covered_total`, `payable_total`, `declared_total`, `stamps`, `handwritten` | ✅ H1 + ADR-030 + ADR-035 + ADR-040؛ ادعا، نه حقیقت؛ فیلدهای مالی جدید پیش‌فرض `None`؛ `holder_name`/`national_id_raw` متن خام هویت را با خط ارقام اصلی نگه می‌دارند؛ اجزای پرداخت عمومی برای هر نوع سند |
