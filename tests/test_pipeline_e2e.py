@@ -41,12 +41,13 @@ _SEVERITY_RANK = {"info": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
 
 
 def _settings(tmp_path: Path, **overrides: object) -> Settings:
-    return Settings(
-        _env_file=None,
-        artifacts_dir=tmp_path / "artifacts",
-        archive_path=tmp_path / "archive.json",
-        **overrides,
-    )
+    values: dict[str, object] = {
+        "vlm_script_check": False,
+        "artifacts_dir": tmp_path / "artifacts",
+        "archive_path": tmp_path / "archive.json",
+    }
+    values.update(overrides)
+    return Settings(_env_file=None, **values)
 
 
 def _invoice_image(fmt: str = "JPEG", *, lines: bool = True) -> bytes:
@@ -659,6 +660,65 @@ def test_reupload_without_claim_id_flags_duplicate_but_does_not_accumulate(
     entries = PhashArchive(settings.archive_path).entries()
     assert [entry.doc_id for entry in entries] == ["run-1"]
     assert entries[0].claim_id is None
+
+
+class _QueueClient(VLMClient):
+    is_mock = False
+    model = "queue-vlm"
+
+    def __init__(self, responses: list[str | Exception]) -> None:
+        self._responses = list(responses)
+        self.calls = 0
+
+    def complete(
+        self,
+        *,
+        image_bytes: bytes,
+        mime_type: str,
+        system_prompt: str,
+        user_prompt: str,
+    ) -> str:
+        item = self._responses[min(self.calls, len(self._responses) - 1)]
+        self.calls += 1
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+
+def test_pipeline_script_check_adds_finding_and_trace(tmp_path: Path) -> None:
+    settings = _settings(
+        tmp_path, vlm_script_check=True, vlm_typography_check=False
+    )
+    main_payload = json.loads(_payload())
+    main_payload["extraction"]["holder_name"] = "سارا محمدی"
+    main_payload["extraction"]["national_id_raw"] = "۰۴۹۹۳۷۰۸۹۹"
+    script_payload = json.dumps(
+        {
+            "national_id_raw": "۰۴۹۹۳۷۰۸۹۹",
+            "invoice_number": "A-123",
+            "issue_date_raw": "1405/09/26",
+        },
+        ensure_ascii=False,
+    )
+    client = _QueueClient(
+        [json.dumps(main_payload, ensure_ascii=False), script_payload]
+    )
+
+    report = run_analysis(
+        _request(claim_id="CLM-SCRIPT"),
+        settings=settings,
+        client=client,
+        run_id="run-script",
+        today=TODAY,
+    )
+
+    assert client.calls == 2
+    assert "L3_NUMERAL_SCRIPT_INCONSISTENCY" in {
+        finding.code for finding in report.findings
+    }
+    raw_path = settings.artifacts_dir / "run-script" / "vlm_raw.json"
+    raw = json.loads(raw_path.read_text(encoding="utf-8"))
+    assert [call["stage"] for call in raw["calls"]] == ["main", "digit_scripts"]
 
 
 def test_vlm_raw_artifact_is_written_and_sanitized(tmp_path: Path) -> None:

@@ -17,7 +17,7 @@ from typing import Any
 from pydantic import Field
 
 from fraudguard.layers.typography import inspect_identity_typography
-from fraudguard.persian import parse_money
+from fraudguard.persian import detect_digit_scripts, parse_money
 from fraudguard.schemas import (
     Finding,
     InvoiceExtraction,
@@ -120,6 +120,8 @@ SYSTEM_PROMPT = """تو بازرس ارشد کشف جعل و کارشناس اس
   «سهم بیمار/بیمه‌شده» → patient_copay؛ «غیر بیمه‌ای/خارج از تعهد/آزاد» → non_covered_total؛
   «مبلغ کل/قابل پرداخت» → payable_total. این دو را جابه‌جا نکن: «سهم بیمار» هرگز
   insurance_share نیست و «سهم سازمان» هرگز patient_copay نیست. اگر هرکدام روی سند نیست null بگذار.
+  مبلغ payable_total («مبلغ قابل پرداخت/مبلغ کل») را هرگز در patient_copay کپی نکن؛ patient_copay
+  فقط سهم بیمار از ردیف برچسب‌دار «سهم بیمار/بیمه‌شده» است و اگر چنین ردیفی روی سند نیست null بماند.
 - unit_price و line_total را فقط از ستون‌های صریح قیمت واحد یا جمع ردیف بخوان؛ هرگز ستون سهم
   بیمه/بیمار یا مبلغ کلی را در unit_price/line_total کپی نکن و هیچ محاسبه‌ای انجام نده.
 - نام صاحب سند یا بیمار را در holder_name و کد ملی یا شناسه ملی را در national_id_raw
@@ -188,6 +190,35 @@ class _VLMResponse(StrictModel):
     extraction: InvoiceExtraction
     narrative_fa: str
     visual_anomalies: list[VisualAnomaly] = Field(default_factory=list)
+
+
+class _ScriptCheckResponse(StrictModel):
+    national_id_raw: str | None = None
+    invoice_number: str | None = None
+    issue_date_raw: str | None = None
+
+
+_SCRIPT_SYSTEM_PROMPT = (
+    "تو بازرس دقیق اسناد هستی. فقط یک شیء JSON معتبر برگردان؛ هیچ متن دیگری ننویس و "
+    "هیچ رقمی را به خط دیگری تبدیل نکن."
+)
+_SCRIPT_CHECK_PROMPT = """روی تصویر سند، این سه فیلد را پیدا کن و دقیقاً همان رشته‌ای را که با
+همان خط ارقام روی سند چاپ شده (فارسی/عربی/انگلیسی) بنویس. هیچ رقمی را به خط دیگری تبدیل نکن
+و هیچ عددی را حدس نزن؛ اگر فیلدی روی سند نیست یا خوانا نیست null بگذار.
+- کد ملی یا شناسه ملی → national_id_raw
+- شماره فاکتور، نسخه، قبض یا برگه → invoice_number
+- تاریخ درج‌شده روی سند → issue_date_raw
+خروجی فقط یک شیء JSON معتبر:
+{
+  "national_id_raw": "عین رشته چاپ‌شده یا null",
+  "invoice_number": "عین رشته چاپ‌شده یا null",
+  "issue_date_raw": "عین رشته چاپ‌شده یا null"
+}"""
+_SCRIPT_LABELS_FA: dict[str, str] = {
+    "persian": "فارسی",
+    "arabic": "عربی",
+    "latin": "لاتین",
+}
 
 
 _SEVERITY_BY_NAME: dict[str, Severity] = {
@@ -300,6 +331,28 @@ def _extraction_issues(extraction: InvoiceExtraction) -> list[dict[str, Any]]:
                 "item_indices": share_copy_indices,
             }
         )
+    if (
+        extraction.patient_copay is not None
+        and extraction.payable_total is not None
+        and extraction.patient_copay == extraction.payable_total
+        and extraction.insurance_share is not None
+        and extraction.insurance_share > 0
+        and extraction.subtotal is not None
+        and extraction.insurance_share + extraction.patient_copay > extraction.subtotal
+    ):
+        issues.append(
+            {
+                "code": "PAYABLE_COPIED_INTO_PATIENT_COPAY",
+                "detail_fa": (
+                    "مقدار patient_copay با payable_total برابر است و جمع آن با insurance_share "
+                    "از subtotal بیشتر می‌شود؛ احتمالاً مبلغ قابل پرداخت به‌جای سهم بیمار در "
+                    "patient_copay کپی شده است. اگر ردیف مستقل «سهم بیمار/بیمه‌شده» روی سند "
+                    "نیست patient_copay را null بگذار و payable_total را فقط در payable_total "
+                    "ثبت کن."
+                ),
+                "item_indices": [],
+            }
+        )
     if _payment_roles_appear_swapped(extraction):
         issues.append(
             {
@@ -345,7 +398,8 @@ def _build_quality_repair_prompt(
         "نکن؛ ستون‌های سهم بیمه/سهم بیمار را در insurance_share/patient_share بگذار نه unit_price/"
         "line_total؛ نقش‌های سطح کل سند را دقیقاً از روی برچسب‌های چاپ‌شده بخوان و سهم بیمه‌گر را "
         "با سهم بیمار جابه‌جا نکن؛ اگر خود سند برچسب‌ها را جابه‌جا چاپ کرده، همان را عیناً ثبت کن؛ "
-        "فقط مقادیری را ثبت کن که واقعاً روی سند چاپ شده‌اند.\n"
+        "مبلغ payable_total را در patient_copay کپی نکن و اگر ردیف مستقل «سهم بیمار» روی سند نیست "
+        "patient_copay را null بگذار؛ فقط مقادیری را ثبت کن که واقعاً روی سند چاپ شده‌اند.\n"
         f"پاسخ قبلی:\n{previous}"
     )
 
@@ -391,6 +445,79 @@ def _trace_call(
     trace.append(entry)
 
 
+def _parse_script_check(text: str) -> _ScriptCheckResponse:
+    return _ScriptCheckResponse.model_validate(json.loads(_strip_code_fence(text)))
+
+
+def _digit_script_finding(
+    image_bytes: bytes,
+    *,
+    client: VLMClient,
+    mime_type: str,
+    trace: list[dict[str, object]] | None = None,
+) -> Finding | None:
+    """Independent focused check of raw digit scripts on the document image.
+
+    Guards against the main extraction silently normalizing all raw fields to
+    one digit script (e.g. converting Latin invoice/date digits to Persian).
+    """
+    try:
+        raw = client.complete(
+            image_bytes=image_bytes,
+            mime_type=mime_type,
+            system_prompt=_SCRIPT_SYSTEM_PROMPT,
+            user_prompt=_SCRIPT_CHECK_PROMPT,
+        )
+    except Exception as exc:
+        _trace_call(trace, "digit_scripts", client, error=exc)
+        logger.warning("digit script pass skipped (%s): %s", client.model, exc)
+        return None
+    _trace_call(trace, "digit_scripts", client, response=raw)
+    try:
+        parsed = _parse_script_check(raw)
+    except (ValueError, TypeError) as exc:
+        logger.warning("digit script pass response invalid (%s): %s", client.model, exc)
+        return None
+    fields: dict[str, str] = {}
+    field_scripts: dict[str, list[str]] = {}
+    for field_name in ("national_id_raw", "invoice_number", "issue_date_raw"):
+        value = getattr(parsed, field_name)
+        if not isinstance(value, str) or not value.strip():
+            continue
+        scripts = detect_digit_scripts(value)
+        if not scripts:
+            continue
+        fields[field_name] = value.strip()
+        field_scripts[field_name] = sorted(scripts)
+    all_scripts = sorted(
+        {script for scripts in field_scripts.values() for script in scripts}
+    )
+    if len(all_scripts) <= 1:
+        return None
+    description = "، ".join(
+        f"{field_name}={_SCRIPT_LABELS_FA[script]}"
+        for field_name, scripts in field_scripts.items()
+        for script in scripts
+    )
+    return Finding(
+        code="L3_NUMERAL_SCRIPT_INCONSISTENCY",
+        severity=Severity.HIGH,
+        title_fa="ناهمگونی خط ارقام در فیلدهای سند",
+        detail_fa=(
+            "در پاس مستقل بررسی خط ارقام، ارقام فیلدهای خام سند یکدست نیستند "
+            f"({description})؛ استفاده هم‌زمان از خطوط مختلف ارقام می‌تواند نشانه "
+            "دست‌کاری یا جای‌گذاری ناسازگار باشد."
+        ),
+        evidence={
+            "source": "digit_script_pass",
+            "field_scripts": field_scripts,
+            "fields": fields,
+            "scripts": all_scripts,
+        },
+        layer=3,
+    )
+
+
 def analyze(
     image_bytes: bytes,
     *,
@@ -398,6 +525,7 @@ def analyze(
     context: str | None = None,
     mime_type: str = "image/jpeg",
     typography_check: bool = False,
+    script_check: bool = False,
     trace: list[dict[str, object]] | None = None,
 ) -> Layer3Report:
     """Ask the VLM for JSON extraction/narrative; soft-fail to ERROR after one repair."""
@@ -499,6 +627,31 @@ def analyze(
     findings = _visual_findings(parsed.visual_anomalies)
     if unresolved_issues:
         findings.append(_quality_finding(unresolved_issues))
+    if script_check and all(
+        finding.code != "L3_NUMERAL_SCRIPT_INCONSISTENCY" for finding in findings
+    ):
+        raw_field_count = sum(
+            1
+            for value in (
+                parsed.extraction.national_id_raw,
+                parsed.extraction.invoice_number,
+                parsed.extraction.issue_date_raw,
+            )
+            if isinstance(value, str) and value.strip()
+        )
+        if raw_field_count >= 2:
+            try:
+                script_finding = _digit_script_finding(
+                    image_bytes,
+                    client=client,
+                    mime_type=mime_type,
+                    trace=trace,
+                )
+            except Exception:
+                logger.exception("digit script inspection failed; continuing without it")
+                script_finding = None
+            if script_finding is not None:
+                findings.append(script_finding)
     holder_name = parsed.extraction.holder_name
     if (
         typography_check

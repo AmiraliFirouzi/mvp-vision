@@ -33,6 +33,7 @@ class Settings(BaseSettings):
     vlm_max_retries: int = 1
     vlm_max_tokens: int = 2048
     vlm_typography_check: bool = True
+    vlm_script_check: bool = True
     weights_base: dict[str, float] = Field(
         default_factory=lambda: {"l1": 0.20, "l2": 0.25, "l3": 0.20, "l4": 0.35}
     )

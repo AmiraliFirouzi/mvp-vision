@@ -405,6 +405,7 @@ def run_analysis(
             context=context,
             mime_type=mime_type,
             typography_check=settings.vlm_typography_check,
+            script_check=settings.vlm_script_check,
             trace=vlm_trace,
         )
     except Exception:

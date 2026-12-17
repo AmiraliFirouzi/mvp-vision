@@ -671,6 +671,178 @@ def test_analyze_unresolved_role_swap_is_flagged_not_silently_swapped() -> None:
     assert codes == ["PAYMENT_ROLE_SWAP_SUSPECTED"]
 
 
+def _mixed_script_payload() -> str:
+    payload = json.loads(_valid_payload())
+    payload["extraction"]["holder_name"] = "سارا محمدی"
+    payload["extraction"]["national_id_raw"] = "۰۴۹۹۳۷۰۸۹۹"
+    payload["extraction"]["invoice_number"] = "A-123"
+    payload["extraction"]["issue_date_raw"] = "1405/09/26"
+    return json.dumps(payload, ensure_ascii=False)
+
+
+_SCRIPT_MIXED = json.dumps(
+    {
+        "national_id_raw": "۰۴۹۹۳۷۰۸۹۹",
+        "invoice_number": "A-123",
+        "issue_date_raw": "1405/09/26",
+    },
+    ensure_ascii=False,
+)
+_SCRIPT_UNIFORM = json.dumps(
+    {
+        "national_id_raw": "0499370899",
+        "invoice_number": "A-123",
+        "issue_date_raw": "1405/09/26",
+    },
+    ensure_ascii=False,
+)
+
+
+def test_analyze_script_check_detects_mixed_digit_scripts_from_focused_pass() -> None:
+    client = _ScriptedClient([_mixed_script_payload(), _SCRIPT_MIXED])
+    trace: list[dict[str, object]] = []
+
+    report = analyze(b"img", client=client, script_check=True, trace=trace)
+
+    assert report.status is LayerStatus.OK
+    assert len(client.calls) == 2
+    assert [entry["stage"] for entry in trace] == ["main", "digit_scripts"]
+    second_system = client.calls[1]["system_prompt"]
+    second_user = client.calls[1]["user_prompt"]
+    assert isinstance(second_system, str)
+    assert isinstance(second_user, str)
+    assert "تبدیل نکن" in second_system
+    assert "national_id_raw" in second_user
+    finding = next(
+        f for f in report.findings if f.code == "L3_NUMERAL_SCRIPT_INCONSISTENCY"
+    )
+    assert finding.severity.value == "high"
+    assert finding.layer == 3
+    assert finding.evidence["source"] == "digit_script_pass"
+    assert finding.evidence["scripts"] == ["latin", "persian"]
+    assert finding.evidence["field_scripts"]["national_id_raw"] == ["persian"]
+    assert "فارسی" in finding.detail_fa
+
+
+def test_analyze_script_check_uniform_scripts_no_finding() -> None:
+    client = _ScriptedClient([_mixed_script_payload(), _SCRIPT_UNIFORM])
+
+    report = analyze(b"img", client=client, script_check=True)
+
+    assert len(client.calls) == 2
+    assert report.findings == []
+
+
+def test_analyze_script_check_error_is_soft() -> None:
+    client = _ScriptedClient([_mixed_script_payload(), VLMError("timeout")])
+
+    report = analyze(b"img", client=client, script_check=True)
+
+    assert report.status is LayerStatus.OK
+    assert len(client.calls) == 2
+    assert report.findings == []
+
+
+def test_analyze_script_check_invalid_json_is_soft() -> None:
+    client = _ScriptedClient([_mixed_script_payload(), "not json"])
+
+    report = analyze(b"img", client=client, script_check=True)
+
+    assert report.status is LayerStatus.OK
+    assert len(client.calls) == 2
+    assert report.findings == []
+
+
+def test_analyze_script_check_disabled_by_default() -> None:
+    client = _ScriptedClient([_mixed_script_payload()])
+
+    report = analyze(b"img", client=client)
+
+    assert len(client.calls) == 1
+    assert report.findings == []
+
+
+def test_analyze_script_check_skips_when_visual_anomaly_already_reported() -> None:
+    payload = json.loads(_mixed_script_payload())
+    payload["visual_anomalies"] = [
+        {
+            "code": "NUMERAL_SCRIPT_INCONSISTENCY",
+            "severity": "high",
+            "title_fa": "ناهمگونی خط ارقام در سند",
+            "detail_fa": "کد ملی فارسی و بقیه اعداد انگلیسی است.",
+            "location_hint": "فیلد کد ملی",
+        }
+    ]
+    client = _ScriptedClient([json.dumps(payload, ensure_ascii=False)])
+
+    report = analyze(b"img", client=client, script_check=True)
+
+    assert len(client.calls) == 1
+    assert [f.code for f in report.findings] == ["L3_NUMERAL_SCRIPT_INCONSISTENCY"]
+
+
+def _payable_copy_payload(*, copied: bool) -> str:
+    payload = json.loads(_valid_payload())
+    extraction = payload["extraction"]
+    extraction["holder_name"] = "سارا محمدی"
+    extraction["items"] = [
+        {
+            "description": "دارو",
+            "quantity": "1",
+            "unit_price": "315000",
+            "line_total": "315000",
+            "insurance_share": "220500",
+            "patient_share": "94500",
+        }
+    ]
+    extraction["subtotal"] = "315000"
+    extraction["tax_and_fees"] = "15000"
+    extraction["insurance_share"] = "220500"
+    extraction["patient_copay"] = "109500" if copied else None
+    extraction["payable_total"] = "109500"
+    extraction["declared_total"] = "109500"
+    return json.dumps(payload, ensure_ascii=False)
+
+
+def test_analyze_quality_repair_fixes_payable_copied_into_patient_copay() -> None:
+    suspicious = _payable_copy_payload(copied=True)
+    corrected = _payable_copy_payload(copied=False)
+    client = _ScriptedClient([suspicious, corrected])
+
+    report = analyze(b"img", client=client)
+
+    assert report.status is LayerStatus.OK
+    assert len(client.calls) == 2
+    repair_prompt = client.calls[1]["user_prompt"]
+    assert isinstance(repair_prompt, str)
+    assert "patient_copay" in repair_prompt
+    assert "payable_total" in repair_prompt
+    assert report.extraction is not None
+    assert report.extraction.patient_copay is None
+    assert report.findings == []
+
+
+def test_analyze_unresolved_payable_copy_emits_agreement_finding() -> None:
+    suspicious = _payable_copy_payload(copied=True)
+    client = _ScriptedClient([suspicious, suspicious])
+
+    report = analyze(b"img", client=client)
+
+    assert len(client.calls) == 2
+    finding = next(f for f in report.findings if f.code == "L3_AMOUNT_DISAGREEMENT")
+    codes = [issue["code"] for issue in finding.evidence["issues"]]
+    assert codes == ["PAYABLE_COPIED_INTO_PATIENT_COPAY"]
+
+
+def test_analyze_correct_payable_without_patient_copay_needs_no_repair() -> None:
+    client = _ScriptedClient([_payable_copy_payload(copied=False)])
+
+    report = analyze(b"img", client=client)
+
+    assert len(client.calls) == 1
+    assert report.findings == []
+
+
 def test_analyze_flags_share_column_copied_into_line_total() -> None:
     payload = json.loads(_valid_payload())
     payload["extraction"]["items"][0]["quantity"] = "10"

@@ -23,6 +23,7 @@ def test_defaults() -> None:
     assert s.vlm_max_retries == 1
     assert s.vlm_max_tokens == 2048
     assert s.vlm_typography_check is True
+    assert s.vlm_script_check is True
 
 
 def test_env_override(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -38,6 +39,7 @@ def test_env_override(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("FRAUDGUARD_VLM_MAX_RETRIES", "3")
     monkeypatch.setenv("FRAUDGUARD_VLM_MAX_TOKENS", "1024")
     monkeypatch.setenv("FRAUDGUARD_VLM_TYPOGRAPHY_CHECK", "false")
+    monkeypatch.setenv("FRAUDGUARD_VLM_SCRIPT_CHECK", "false")
 
     s = Settings(_env_file=None)
 
@@ -53,6 +55,7 @@ def test_env_override(monkeypatch: pytest.MonkeyPatch) -> None:
     assert s.vlm_max_retries == 3
     assert s.vlm_max_tokens == 1024
     assert s.vlm_typography_check is False
+    assert s.vlm_script_check is False
 
 
 def test_missing_vlm_fields_lists_empty_env_vars() -> None:
