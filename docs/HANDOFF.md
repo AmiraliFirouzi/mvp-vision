@@ -3,13 +3,14 @@
 | | |
 |---|---|
 | آخرین به‌روزرسانی | 2026-12-17 |
-| وضعیت | قدم ۵ در جریان — J1، J2، J3، J3-fix (ADR-027) و J3-fix-2 (ADR-028) کامل، ۳۷۸ تست سبز |
-| قدم بعدی | ویژگی **J4**: ۳ نمونه دمو ساختگی با PIL + اسکریپت بازتولیدپذیر (`scripts/make_demo_samples.py`, `samples/`, `test_demo_samples.py`) — نقشه در §۶.۲ |
+| وضعیت | تا این نقطه متوقف و روی GitHub عمومی پوش شد — J1، J2، J3، J3-fix (ADR-027) و J3-fix-2 (ADR-028) کامل، ۳۷۸ تست سبز؛ ریپوی عمومی `mvp-vision` |
+| قدم بعدی | ابتدا اصلاحات `docs/PENDING_FIXES.md` (P0 سپس P1 و P2)؛ سپس ویژگی **J4**: ۳ نمونه دمو ساختگی با PIL + اسکریپت بازتولیدپذیر (`scripts/make_demo_samples.py`, `samples/`, `test_demo_samples.py`) — نقشه در §۶.۲ |
 
 این سند طوری نوشته شده که یک سشن جدید بدون خواندن تاریخچه گفتگو بتواند ادامه دهد. قبل از هر کاری، `ARCHITECTURE.md` و `PROGRESS.md` را بخوانید.
 
 ## ۱. وضعیت دقیق فعلی
 
+- **ریپوی عمومی GitHub:** `https://github.com/AmiraliFirouzi/mvp-vision` (نام نمایشی/README: «MVP Vision»؛ `README.md` فقط دستور اجرا روی سیستم دیگر را دارد). نام داخلی پکیج/ماژول (`fraudguard`)، متن‌های فارسی UI و اسناد فنی همچنان دامنه را نشان می‌دهند؛ برای ناشناس‌سازی کامل کد هم باید در آینده تغییر کند. `tdata/`، `.env`، `logs/` و `artifacts/` کامیت نشده‌اند.
 - ریپوی git در `insurance-fraud-mvp/` روی شاخه `main`. کامیت‌ها:
   1. `f69bae7` — `docs: bootstrap architecture and project docs`
   2. کامیت دوم — `feat: add installable skeleton and typed settings` (F1)
@@ -45,6 +46,7 @@
   32. کامیت سی‌ودوم — `feat: add lab tab, session settings, and dashboard redesign` (J3)
   33. کامیت سی‌وسوم — `fix: load dotenv in dashboard, add logging, and simplify UI` (J3-fix، ADR-027)
   34. کامیت سی‌وچهارم — `fix: harden numeric fraud verdicts and calibrate pixel fusion` (J3-fix-2، ADR-028)
+  35. کامیت سی‌وپنجم — `docs: add public README and pending fixes backlog` (README عمومی + `docs/PENDING_FIXES.md` + انتشار روی GitHub با نام `mvp-vision`)
 - هویت کامیت موقت است: `OpenCode <opencode@localhost>` (فقط local همین ریپو). برای تغییر: `git config user.name "..."` و `git config user.email "..."` سپس `git commit --amend --reset-author`.
 - پکیج `fraudguard` با `src/` layout ساخته و به‌صورت editable در `.venv` نصب شده است.
 - `FRAUDGUARD_*` env vars تنظیمات را override می‌کنند (`blur_threshold`, `phash_duplicate_distance`, `archive_path`, `artifacts_dir`, `log_dir`, `max_image_pixels`, `vlm_mock_mode`, `vlm_base_url`, `vlm_api_key`, `vlm_model`, `vlm_timeout_seconds`, `vlm_max_retries`, `weights_base`, `weights_edited`, `weights_stripped`, `risk_threshold_medium`, `risk_threshold_high`, `risk_threshold_critical`, `duplicate_penalty`, `max_invoice_age_days`).
@@ -84,6 +86,7 @@
 
 ```
 insurance-fraud-mvp/
+├── README.md             # راهنمای عمومی اجرا روی سیستم دیگر (عنوان MVP Vision)
 ├── .gitignore            # venv، کش‌ها، data/archive.json، artifacts/، logs/، .env، tdata/ (عکس‌های خصوصی)
 ├── .env.example          # نمونه ۶ متغیر FRAUDGUARD_VLM_* (بدون کلید واقعی)
 ├── app.py                # J1/J2/J3/J3-fix: داشبورد Streamlit (دو تب کارشناس/آزمایشگاه، بدون سایدبار، خواندن .env، حکم صریح + همه دلایل، نوار حالت، لاگ سیستم)
@@ -95,6 +98,7 @@ insurance-fraud-mvp/
 │   ├── ARCHITECTURE.md
 │   ├── PROGRESS.md
 │   ├── DECISIONS.md      # ADR-001..028
+│   ├── PENDING_FIXES.md  # بک‌لاگ اصلاحات این مرحله (P0/P1/P2) — قبل از J4
 │   └── HANDOFF.md
 ├── src/fraudguard/
 │   ├── __init__.py       # __version__ = "0.1.0"
@@ -314,7 +318,7 @@ python -m venv .venv
 
 ## ۶.۲. نقشه ویژگی‌های قدم ۵ (وضعیت در `PROGRESS.md`)
 
-> قدم ۵: داشبورد Streamlit (دو تب کارشناس/آزمایشگاه) + ۳ نمونه دمو + README. WIP=1؛ J1، J2، J3، J3-fix و J3-fix-2 (ADR-028) کامل، بعدی J4. هیچ تستی شبکه نمی‌زند و `run_analysis` با mock یا کلاینت اسکریپت‌شده اجرا می‌شود.
+> قدم ۵: داشبورد Streamlit (دو تب کارشناس/آزمایشگاه) + ۳ نمونه دمو + README. WIP=1؛ J1، J2، J3، J3-fix و J3-fix-2 (ADR-028) کامل، README عمومی نوشته شد و پروژه تا همین‌جا روی GitHub (`mvp-vision`) پوش شد. **قبل از J4 ابتدا اصلاحات `docs/PENDING_FIXES.md` (P0: جلوگیری از approve اشتباه؛ P1: تفکیک جمع/مالیات/قابل پرداخت؛ P2: پاس دوم رونویسی ارقام) انجام شود.** هیچ تستی شبکه نمی‌زند و `run_analysis` با mock یا کلاینت اسکریپت‌شده اجرا می‌شود.
 
 | # | ویژگی | خروجی | تست | وضعیت |
 |---|---|---|---|---|

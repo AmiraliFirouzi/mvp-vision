@@ -85,11 +85,11 @@ insurance-fraud-mvp/
 ├── app.py                          # ✅ J1/J2/J3/J3-fix: داشبورد دوتبه بدون سایدبار (کارشناس: آپلود/نمونه، حکم صریح + تصمیم/امتیاز، خلاصه، همه دلایل، overlay؛ آزمایشگاه: JSON/EXIF/heatmap/hotspot/وزن‌ها/آرشیو/لاگ سیستم) + خواندن .env + نوار حالت فقط‌خواندنی + CSS بازطراحی‌شده
 ├── pyproject.toml                  # ✅ متادیتا، وابستگی‌ها، تنظیمات pytest/ruff
 ├── requirements.txt                # ✅ وابستگی‌های اجرا (منبع deploy)
-├── README.md                       # [قدم ۵] راهنمای اجرا + اسکرین‌شات
+├── README.md                       # ✅ راهنمای عمومی اجرا روی سیستم دیگر (عنوان MVP Vision)
 ├── .gitignore                      # ✅ (+ logs/ از J3-fix، + tdata/ خصوصی از ADR-028)
 ├── .env.example                    # ✅ نمونه متغیرهای VLM (پیش‌فرض mock؛ نمونه Gemini/Groq)
 ├── .streamlit/config.toml          # ✅ J1: تم تیره + غیرفعال‌کردن gatherUsageStats
-├── docs/                           # ✅ ARCHITECTURE, PROGRESS, DECISIONS, HANDOFF
+├── docs/                           # ✅ ARCHITECTURE, PROGRESS, DECISIONS, HANDOFF, PENDING_FIXES (بک‌لاگ P0/P1/P2)
 ├── data/archive.json               # ✅ آرشیو pHash (runtime، gitignore)
 ├── artifacts/                      # ✅ خروجی runtime: {run_id}/heatmap.png و overlay.png (L2) + {run_id}/report.json (pipeline، ADR-028؛ gitignore)
 ├── logs/fraudguard.log             # ✅ J3-fix: لاگ چرخشی runtime با redaction سکرت‌ها (gitignore)
