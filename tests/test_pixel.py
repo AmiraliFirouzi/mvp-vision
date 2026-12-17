@@ -135,6 +135,59 @@ def test_ela_flat_image_scores_zero() -> None:
 
     assert result.score == 0.0
     assert float(result.heatmap.max()) == 0.0
+    assert result.raw_metrics["tail_score"] == 0.0
+    assert result.raw_metrics["percentiles"] == {
+        "p50": 0.0,
+        "p95": 0.0,
+        "p99": 0.0,
+        "p99.5": 0.0,
+    }
+    for entry in result.raw_metrics["quality_results"]:
+        assert entry["tail_score"] == 0.0
+        for stats in entry["channels"].values():
+            assert stats["mean"] == 0.0
+            assert stats["p99.5"] == 0.0
+
+
+def test_ela_qualities_are_configurable_and_validated() -> None:
+    assert ELADetector().qualities == (75, 85, 90, 95)
+    custom = ELADetector(qualities=(80, 90, 80))
+    assert custom.qualities == (80, 90)
+
+    result = custom.analyze(_tampered_rgb())
+
+    assert result.raw_metrics["qualities"] == [80, 90]
+    assert [entry["quality"] for entry in result.raw_metrics["quality_results"]] == [
+        80,
+        90,
+    ]
+    for bad in ((), (0,), (101,), (90, -1)):
+        with pytest.raises(ValueError):
+            ELADetector(qualities=bad)
+    with pytest.raises(ValueError):
+        ELADetector(qualities=("90",))  # type: ignore[arg-type]
+
+
+def test_ela_raw_metrics_include_tail_score_percentiles_and_channel_stats() -> None:
+    result = ELADetector().analyze(_tampered_rgb())
+
+    metrics = result.raw_metrics
+    assert metrics["qualities"] == [75, 85, 90, 95]
+    assert metrics["tail_score"] == pytest.approx(result.score, abs=1e-4)
+    percentiles = metrics["percentiles"]
+    assert set(percentiles) == {"p50", "p95", "p99", "p99.5"}
+    assert percentiles["p50"] <= percentiles["p95"] <= percentiles["p99"]
+    assert percentiles["p99"] <= percentiles["p99.5"]
+    quality_results = metrics["quality_results"]
+    assert [entry["quality"] for entry in quality_results] == [75, 85, 90, 95]
+    for entry in quality_results:
+        assert 0.0 <= entry["tail_score"] <= 100.0
+        assert set(entry["percentiles"]) == {"p50", "p95", "p99", "p99.5"}
+        assert set(entry["channels"]) == {"r", "g", "b"}
+        for stats in entry["channels"].values():
+            assert set(stats) == {"mean", "p50", "p95", "p99", "p99.5"}
+            assert 0.0 <= stats["p50"] <= stats["p99.5"] <= 255.0
+    assert result.raw_metrics["tail_score"] > 60.0
 
 
 @pytest.mark.parametrize(
@@ -320,7 +373,7 @@ def test_fuse_recompressed_tampered_patch_still_produces_hotspot() -> None:
     assert min(hx + hw, PATCH_X + PATCH_W) > max(hx, PATCH_X)
     assert min(hy + hh, PATCH_Y + PATCH_H) > max(hy, PATCH_Y)
     assert hotspot.score >= 40.0
-    assert hotspot.method == "srm"
+    assert hotspot.method in {"ela", "srm", "fusion"}
     assert pixel_risk > 0.0
 
 

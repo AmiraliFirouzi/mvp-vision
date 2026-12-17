@@ -269,6 +269,31 @@ def test_pixel_forensics_result_serializes_without_heatmap() -> None:
     assert result.heatmap is heatmap
 
 
+def test_pixel_forensics_result_raw_metrics_and_layer2_image_format_validation() -> None:
+    heatmap = _heatmap()
+    result = PixelForensicsResult(
+        method="ela",
+        score=55.0,
+        heatmap=heatmap,
+        raw_metrics={
+            "tail_score": 55.0,
+            "percentiles": {"p50": 0.1, "p99.5": 0.4},
+            "qualities": [75, 90],
+        },
+    )
+    assert result.model_dump()["raw_metrics"]["tail_score"] == 55.0
+    assert result.model_dump()["raw_metrics"]["qualities"] == [75, 90]
+    for bad_metrics in ({"": 1}, {"tail_score": float("nan")}, {"x": object()}):
+        with pytest.raises(ValidationError):
+            PixelForensicsResult(
+                method="ela", score=10.0, heatmap=heatmap, raw_metrics=bad_metrics
+            )
+
+    assert Layer2Report(image_format=" jpeg ").image_format == "JPEG"
+    with pytest.raises(ValidationError):
+        Layer2Report(image_format="   ")
+
+
 @pytest.mark.parametrize(
     "heatmap",
     [

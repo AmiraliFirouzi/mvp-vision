@@ -259,6 +259,7 @@ def test_clean_analysis_builds_evidence_package_and_persists_masked_copy(
     assert package.image_quality["overlay_path"] == report.layer2.overlay_path
     assert package.image_quality["width"] == 360
     assert package.image_quality["height"] == 260
+    assert package.image_quality["image_format"] == "JPEG"
     assert package.missing_checks == []
     assert package.analysis_coverage == 1.0
     assert package.archive_matches == []

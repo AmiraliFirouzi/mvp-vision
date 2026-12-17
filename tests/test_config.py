@@ -17,6 +17,7 @@ def test_defaults() -> None:
     assert s.store_raw_vlm is False
     assert s.artifact_retention_days == 30
     assert s.max_image_pixels == 50_000_000
+    assert s.ela_qualities == (75, 85, 90, 95)
     assert s.vlm_mock_mode is True
     assert s.vlm_mock_sidecar_dir == Path("samples")
     assert s.vlm_base_url == ""
@@ -119,6 +120,14 @@ def test_vlm_connection_role_overrides_fallback_field_by_field() -> None:
     assert settings.vlm_api_keys() == ("base-key", "key-b")
     with pytest.raises(ValueError, match="role"):
         settings.vlm_connection("c")
+
+
+def test_ela_qualities_env_and_validation(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FRAUDGUARD_ELA_QUALITIES", "[80, 90, 80]")
+    assert Settings(_env_file=None).ela_qualities == (80, 90)
+    for bad in ((), (0, 90), (101,), (90, -1)):
+        with pytest.raises(ValueError):
+            Settings(_env_file=None, ela_qualities=bad)
 
 
 def test_missing_vlm_fields_lists_empty_env_vars() -> None:

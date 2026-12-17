@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import NamedTuple
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -36,6 +36,7 @@ class Settings(BaseSettings):
     store_raw_vlm: bool = False
     artifact_retention_days: int = Field(default=30, ge=1)
     max_image_pixels: int = 50_000_000
+    ela_qualities: tuple[int, ...] = (75, 85, 90, 95)
     vlm_mock_mode: bool = True
     vlm_mock_sidecar_dir: Path | None = Path("samples")
     vlm_base_url: str = ""
@@ -67,6 +68,19 @@ class Settings(BaseSettings):
     risk_threshold_critical: float = 75.0
     duplicate_penalty: float = 12.0
     max_invoice_age_days: int = 730
+
+    @field_validator("ela_qualities")
+    @classmethod
+    def _valid_ela_qualities(cls, value: tuple[int, ...]) -> tuple[int, ...]:
+        if not value:
+            raise ValueError("ela_qualities must contain at least one JPEG quality")
+        unique: list[int] = []
+        for quality in value:
+            if isinstance(quality, bool) or not 1 <= int(quality) <= 100:
+                raise ValueError("ela_qualities values must be integers between 1 and 100")
+            if int(quality) not in unique:
+                unique.append(int(quality))
+        return tuple(unique)
 
     def vlm_connection(self, role: str = "a") -> VLMConnection:
         """Resolve (base_url, api_key, model) for role ``a`` or ``b``.

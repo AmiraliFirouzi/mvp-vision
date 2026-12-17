@@ -133,6 +133,59 @@ def test_layer2_flat_digital_image_marks_srm_and_erasure_not_applicable(
     assert report.hotspots == []
 
 
+def test_layer2_evidence_carries_ela_raw_metrics_and_image_format(
+    tmp_path: Path,
+) -> None:
+    settings = Settings(_env_file=None, artifacts_dir=tmp_path / "artifacts")
+
+    report = analyze(
+        _clean_rgb(), settings, run_id="ela-stats", image_format="jpeg"
+    )
+
+    assert report.image_format == "JPEG"
+    ela_item = next(
+        item for item in report.detector_evidence if item.source == "pixel_ela"
+    )
+    metrics = ela_item.raw_metrics
+    assert metrics["score"] == report.detector_scores["ela"]
+    assert metrics["tail_score"] == pytest.approx(metrics["score"], abs=1e-4)
+    assert metrics["qualities"] == [75, 85, 90, 95]
+    assert set(metrics["percentiles"]) == {"p50", "p95", "p99", "p99.5"}
+    assert metrics["image_format"] == "JPEG"
+    assert ela_item.applicable is True
+    assert ela_item.limitations_fa
+    restored = Layer2Report.model_validate_json(report.model_dump_json())
+    assert restored == report
+
+
+def test_layer2_uses_configured_ela_qualities_and_normalizes_format(
+    tmp_path: Path,
+) -> None:
+    settings = Settings(
+        _env_file=None,
+        artifacts_dir=tmp_path / "artifacts",
+        ela_qualities=(80, 95),
+    )
+
+    report = analyze(
+        _clean_rgb(), settings, run_id="ela-settings", image_format=" png "
+    )
+
+    assert report.image_format == "PNG"
+    ela_item = next(
+        item for item in report.detector_evidence if item.source == "pixel_ela"
+    )
+    assert ela_item.raw_metrics["qualities"] == [80, 95]
+    assert [
+        entry["quality"] for entry in ela_item.raw_metrics["quality_results"]
+    ] == [80, 95]
+    assert ela_item.raw_metrics["image_format"] == "PNG"
+    assert all(
+        item.raw_metrics["image_format"] == "PNG"
+        for item in report.detector_evidence
+    )
+
+
 def test_layer2_found_detector_evidence_carries_hotspot_bbox(tmp_path: Path) -> None:
     settings = Settings(artifacts_dir=tmp_path / "artifacts")
 

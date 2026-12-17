@@ -38,6 +38,7 @@ def analyze(
     *,
     run_id: str,
     detectors: Sequence[BasePixelForensicsDetector] | None = None,
+    image_format: str | None = None,
 ) -> Layer2Report:
     """Run pixel detectors, fuse their maps and persist heatmap/overlay artifacts.
 
@@ -57,7 +58,16 @@ def analyze(
     active = (
         list(detectors)
         if detectors is not None
-        else [ELADetector(), SRMDetector(), DocumentErasureDetector()]
+        else [
+            ELADetector(qualities=settings.ela_qualities),
+            SRMDetector(),
+            DocumentErasureDetector(),
+        ]
+    )
+    normalized_format = (
+        image_format.strip().upper()
+        if isinstance(image_format, str) and image_format.strip()
+        else None
     )
     results = {result.method: result for result in (detector.analyze(rgb) for detector in active)}
     if "ela" not in results or "srm" not in results:
@@ -74,7 +84,11 @@ def analyze(
 
     detector_evidence = [
         _detector_evidence_item(
-            method, result, hotspots=hotspots, overlay_path=overlay_path
+            method,
+            result,
+            hotspots=hotspots,
+            overlay_path=overlay_path,
+            image_format=normalized_format,
         )
         for method, result in results.items()
     ]
@@ -99,6 +113,7 @@ def analyze(
     ]
     return Layer2Report(
         status=LayerStatus.WARNING if findings else LayerStatus.OK,
+        image_format=normalized_format,
         heatmap_path=_display_path(settings.artifacts_dir, run_id, "heatmap.png"),
         overlay_path=overlay_path,
         hotspots=hotspots,
@@ -111,18 +126,33 @@ def analyze(
     )
 
 
+def _evidence_raw_metrics(
+    result: PixelForensicsResult,
+    score: float,
+    image_format: str | None,
+) -> dict[str, object]:
+    metrics: dict[str, object] = {"score": score}
+    for key, value in result.raw_metrics.items():
+        metrics.setdefault(key, value)
+    if image_format is not None:
+        metrics.setdefault("image_format", image_format)
+    return metrics
+
+
 def _detector_evidence_item(
     method: str,
     result: PixelForensicsResult,
     *,
     hotspots: list[Hotspot],
     overlay_path: str,
+    image_format: str | None,
 ) -> EvidenceItem:
     """Convert one detector result into a standard EvidenceItem."""
     score = float(result.score)
     applicable = result.applicable
     reason = result.applicability_reason_fa
     limitations = result.limitations_fa
+    raw_metrics = _evidence_raw_metrics(result, score, image_format)
     if not applicable:
         return EvidenceItem(
             evidence_id=f"ev-pixel-{method}",
@@ -133,7 +163,7 @@ def _detector_evidence_item(
             summary_fa=(
                 f"روش {method} برای این تصویر قابل اجرا نبود: {reason or 'دلیل نامشخص'}"
             ),
-            raw_metrics={"score": score},
+            raw_metrics=raw_metrics,
             image_artifact_path=None,
             applicable=False,
             applicability_reason_fa=reason,
@@ -157,7 +187,7 @@ def _detector_evidence_item(
                 f"روش {method} ناحیه مشکوک با امتیاز {top.score:.1f} یافت "
                 f"(امتیاز خام detector: {score:.2f})."
             ),
-            raw_metrics={"score": score},
+            raw_metrics=raw_metrics,
             bbox=top.bbox,
             image_artifact_path=overlay_path,
             applicable=True,
@@ -174,7 +204,7 @@ def _detector_evidence_item(
             f"روش {method} ناحیه مشکوکی پیدا نکرد "
             f"(امتیاز خام detector: {score:.2f})."
         ),
-        raw_metrics={"score": score},
+        raw_metrics=raw_metrics,
         image_artifact_path=overlay_path,
         applicable=True,
         applicability_reason_fa=None,

@@ -6,6 +6,7 @@ Layer 0 to 4 models plus the final ``AnalysisReport``.
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from decimal import Decimal
 from enum import StrEnum
@@ -318,6 +319,19 @@ class PixelForensicsResult(StrictModel):
     applicable: bool = True
     applicability_reason_fa: str | None = None
     limitations_fa: str | None = None
+    raw_metrics: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("raw_metrics")
+    @classmethod
+    def _valid_raw_metrics(cls, value: dict[str, Any]) -> dict[str, Any]:
+        for key in value:
+            if not isinstance(key, str) or not key.strip():
+                raise ValueError("raw_metrics keys must be non-empty strings")
+        try:
+            json.dumps(value, allow_nan=False)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("raw_metrics must contain finite JSON-serializable values") from exc
+        return value
 
     @field_validator("heatmap")
     @classmethod
@@ -343,6 +357,7 @@ class Layer2Report(StrictModel):
     """Layer-2 pixel result including each detector's raw score and evidence."""
 
     status: LayerStatus = LayerStatus.OK
+    image_format: str | None = None
     heatmap_path: str | None = None
     overlay_path: str | None = None
     hotspots: list[Hotspot] = Field(default_factory=list)
@@ -350,6 +365,16 @@ class Layer2Report(StrictModel):
     detector_scores: dict[str, float] = Field(default_factory=dict)
     detector_evidence: list[EvidenceItem] = Field(default_factory=list)
     findings: list[Finding] = Field(default_factory=list)
+
+    @field_validator("image_format")
+    @classmethod
+    def _normalize_image_format(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip().upper()
+        if not normalized:
+            raise ValueError("image_format must not be blank")
+        return normalized
 
     @field_validator("detector_scores")
     @classmethod

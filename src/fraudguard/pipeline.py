@@ -397,6 +397,8 @@ def build_evidence_package(
         "heatmap_path": layer2.heatmap_path,
         "overlay_path": layer2.overlay_path,
     }
+    if layer2.image_format is not None:
+        image_quality["image_format"] = layer2.image_format
     if image_size is not None:
         image_quality["width"] = image_size[0]
         image_quality["height"] = image_size[1]
@@ -552,7 +554,9 @@ def run_analysis(
 
     started = time.perf_counter()
     try:
-        layer2 = layer2_pixel.analyze(rgb, settings, run_id=run_id)
+        layer2 = layer2_pixel.analyze(
+            rgb, settings, run_id=run_id, image_format=info.format
+        )
     except Exception:
         logger.exception("layer2 failed run_id=%s; using error fallback", run_id)
         layer2 = _fallback_layer2()
