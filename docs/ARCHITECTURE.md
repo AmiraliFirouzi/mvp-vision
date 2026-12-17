@@ -82,7 +82,7 @@
 
 ```
 insurance-fraud-mvp/
-├── app.py                          # ✅ J1: اسکلت Streamlit، CSS سراسری RTL/فونت وزیرمتن، هدر «ابزار کمک‌تصمیم»
+├── app.py                          # ✅ J2: تب کارشناس (آپلود/نمونه، اطلاعات ادعا، run_analysis، کارت تصمیم، خلاصه، ۳ یافته، overlay)
 ├── pyproject.toml                  # ✅ متادیتا، وابستگی‌ها، تنظیمات pytest/ruff
 ├── requirements.txt                # ✅ وابستگی‌های اجرا (منبع deploy)
 ├── README.md                       # [قدم ۵] راهنمای اجرا + اسکرین‌شات
@@ -124,8 +124,9 @@ insurance-fraud-mvp/
 ├── scripts/
 │   └── make_demo_samples.py        # [قدم ۵] تولید ۳ نمونه دمو
 └── tests/
-    ├── test_smoke.py               # ✅ J1: نسخه + AppTest اسکلت RTL/هدر بدون شبکه
+    ├── test_smoke.py               # ✅ J1/J2: نسخه + رندر app.py با AppTest (RTL/هدر/کنترل‌ها) بدون شبکه
     ├── test_config.py              # ✅ J1: + تم TOML و وابستگی streamlit
+    ├── test_app.py                 # ✅ J2: helperهای خالص + AppTest تب کارشناس (آپلود/نمونه/خطاها)
     ├── test_schemas.py             # ✅
     ├── test_imaging.py             # ✅
     ├── test_archive.py             # ✅
@@ -331,7 +332,7 @@ risk = clamp( Σ wᵢ · sᵢ + penalties , 0 , 100 )      Σ wᵢ = 1 , sᵢ �
 یک اپ Streamlit (`app.py`) با تم تیره، چیدمان راست‌به‌چپ و فونت وزیرمتن (ADR-024):
 
 - **اسکلت (J1):** `.streamlit/config.toml` تم تیره (`base="dark"`، پس‌زمینه `#0f172a`، رنگ تأکید `#38bdf8`) و `gatherUsageStats=false`؛ `app.py` CSS سراسری RTL (`direction: rtl`، `text-align: right`)، فونت `"Vazirmatn", Tahoma, sans-serif` از CDN جی‌اس‌دلیور با fallback محلی (به‌جز آیکون‌های Material؛ `code/pre` مونواسپیس و LTR)، هدر HTML شامل برچسب «ابزار کمک‌تصمیم»، عنوان سامانه و یادآوری «خروجی فقط پیشنهاد است». سایدبار در سمت چپ بومی Streamlit می‌ماند و محتوایش RTL است.
-- **تب کارشناس:** آپلود، کارت تصمیم و امتیاز، خلاصه فارسی، ۳ یافته اصلی، تصویر overlay.
+- **تب کارشناس (J2، ADR-025):** انتخاب منبع با `st.radio` («بارگذاری فایل» با `file_uploader` برای JPEG/PNG یا «انتخاب نمونه» از تصاویر پوشه `samples/`)؛ فیلدهای اختیاری ادعا (`claim_id`، `declared_total` با پارس بین‌المللی، `declared_date` شمسی/میلادی) در expander؛ دکمه «تحلیل فاکتور» تا انتخاب منبع غیرفعال. با کلیک، `build_request()` (دقیقاً یکی از `file_bytes`/`file_path`) و `build_settings()` (`Settings(_env_file=None)`، mock پیش‌فرض در J2) ساخته و `pipeline.run_analysis` اجرا می‌شود. نمایش نتیجه: کارت تصمیم/امتیاز با رنگ‌بندی (`fg-decision-*`) و یادآوری تصمیم انسانی، بلوک خلاصه فارسی (`plain_report_fa` escape شده در `.fg-report`)، حداکثر ۳ یافته اصلی از `report.findings` مرتب‌شده، و تصویر `overlay` از `artifacts_dir/run_id` (یا پیام نبود آن). خطاهای ورودی/تصویر/پیکربندی با `st.error` فارسی و بدون اثر جانبی نمایش داده می‌شوند؛ هیچ محاسبه عددی در UI انجام نمی‌شود.
 - **تب آزمایشگاه:** JSON خام، جدول EXIF، heatmap تلفیقی، جدول hotspotها، وزن‌های استفاده‌شده، مدل و زمان هر لایه، سوابق تکراری آرشیو.
 - **سایدبار:** `mock_mode`، انتخاب provider/مدل، کلید API (فقط در حافظه سشن)، آستانه‌ها.
 
@@ -339,6 +340,7 @@ risk = clamp( Σ wᵢ · sᵢ + penalties , 0 , 100 )      Σ wᵢ = 1 , sᵢ �
 
 - `pytest` با تصاویر ساختگی تولیدشده در کد (PIL/numpy) یا `tmp_path`؛ ریپو باینری سنگین ندارد.
 - هر لایه تست واحد دارد + تست قرارداد Pydantic + یک تست End-to-End روی سه نمونه دمو.
+- رابط کاربری با `streamlit.testing.v1.AppTest` در `tests/test_app.py`/`test_smoke.py` تست می‌شود (chdir به `tmp_path` تا `data/` و `artifacts/` پروژه دست نخورند) و هیچ درخواست شبکهای ندارد.
 - هیچ تستی شبکه نمی‌زند: VLM همیشه mock؛ تست اختیاری provider واقعی با marker `integration` و `skipif` بدون کلید.
 - فاصله همینگ pHash و آستانه‌ها با tolerance تست می‌شوند، نه با عدد ثابت شکننده.
 - پوشش هدف: ≥ ۸۰٪ برای `layers/`, `scoring.py`, `pipeline.py`.

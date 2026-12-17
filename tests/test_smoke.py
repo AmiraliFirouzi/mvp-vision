@@ -27,4 +27,3 @@ def test_streamlit_app_renders_rtl_header() -> None:
     assert 'dir="rtl"' in header
     assert "ابزار کمک‌تصمیم" in header
     assert "سامانه هیبریدی تشخیص جعل و ممیزی فاکتور بیمه" in header
-    assert len(at.info) == 1

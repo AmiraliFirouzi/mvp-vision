@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | آخرین به‌روزرسانی | 2026-12-17 |
-| قدم فعال | قدم ۵ — J1 کامل، J2 بعدی |
-| وضعیت کلی | ۳۴۰ تست سبز؛ خط لوله سرتاسری `pipeline.run_analysis` کامل و اسکلت داشبورد Streamlit (تم تیره، RTL، فونت وزیرمتن، هدر «ابزار کمک‌تصمیم») آماده است |
+| قدم فعال | قدم ۵ — J1 و J2 کامل، J3 بعدی |
+| وضعیت کلی | ۳۵۴ تست سبز؛ خط لوله سرتاسری `pipeline.run_analysis` کامل و داشبورد Streamlit (تم تیره، RTL، فونت وزیرمتن، هدر «ابزار کمک‌تصمیم» + تب کارشناس با آپلود/نمونه، کارت تصمیم/امتیاز، خلاصه فارسی، ۳ یافته اصلی و overlay) آماده است |
 
 راهنما: ✅ Done · 🟡 In Progress · ⬜ Todo · ⛔ Blocked
 
@@ -17,7 +17,7 @@
 | ۲ | لایه ۲: ELA + SRM + heatmap + hotspot | ✅ | `pixel/`, `layer2_pixel.py`, overlay قرمز؛ ۱۳۰ تست سبز (مجموع) |
 | ۳ | لایه ۳: کلاینت VLM + mock + گزارش فارسی | ✅ | `vlm/`, `layer3_vlm.py`, `.env.example` |
 | ۴ | لایه ۴: ممیزی ریاضی/شمسی + امتیاز تطبیقی + Orchestrator | ✅ | `persian.py`, `scoring.py`, `report.py`, `pipeline.py`, تست E2E؛ ۳۳۷ تست سبز |
-| ۵ | داشبورد Streamlit + ۳ نمونه دمو | 🟡 در جریان | `app.py` (اسکلت J1)، `.streamlit/config.toml`؛ بعدی: تب کارشناس، آزمایشگاه، نمونه‌ها، README |
+| ۵ | داشبورد Streamlit + ۳ نمونه دمو | 🟡 در جریان | `app.py` (اسکلت J1 + تب کارشناس J2)، `.streamlit/config.toml`؛ بعدی: تب آزمایشگاه + سایدبار، نمونه‌ها، README |
 
 ## قدم ۰ — اسکلت و مستندات
 
@@ -105,8 +105,8 @@
 | # | ویژگی | فایل‌ها | تست | وضعیت |
 |---|---|---|---|---|
 | J1 | اسکلت Streamlit + تم تیره/RTL/فونت + وابستگی `streamlit` | `app.py`, `.streamlit/config.toml`, `pyproject.toml`, `requirements.txt` | ۲ تست جدید در `test_config.py` (TOML تم، وابستگی) + `test_smoke.py` با AppTest (رندر RTL/فونت/هدر) — مجموع ۳۴۰ passed | ✅ |
-| J2 | تب کارشناس: آپلود/نمونه، اجرای `run_analysis`، کارت تصمیم/امتیاز، خلاصه فارسی، ۳ یافته اصلی، overlay | `app.py` (helperهای خالص) | `test_app.py` | ⬜ **بعدی** |
-| J3 | تب آزمایشگاه + سایدبار: JSON خام، EXIF، heatmap، hotspot، وزن‌ها، مدل/زمان لایه‌ها، سوابق تکراری، تنظیمات session | `app.py` | `test_app.py` | ⬜ |
+| J2 | تب کارشناس: آپلود/نمونه، اجرای `run_analysis`، کارت تصمیم/امتیاز، خلاصه فارسی، ۳ یافته اصلی، overlay | `app.py` (helperهای خالص) | `test_app.py` — ۱۴ تست (۹ helper خالص + ۵ سناریوی AppTest با mock در `tmp_path`)؛ مجموع ۳۵۴ passed | ✅ |
+| J3 | تب آزمایشگاه + سایدبار: JSON خام، EXIF، heatmap، hotspot، وزن‌ها، مدل/زمان لایه‌ها، سوابق تکراری، تنظیمات session | `app.py` | `test_app.py` | ⬜ **بعدی** |
 | J4 | ۳ نمونه دمو ساختگی + اسکریپت بازتولیدپذیر | `scripts/make_demo_samples.py`, `samples/` | `test_demo_samples.py` | ⬜ |
 | J5 | `README.md` + اسکرین‌شات + دستور اجرا | `README.md` | — | ⬜ |
 | J6 | جمع‌بندی اسناد قدم ۵ + کالیبراسیون آستانه‌ها + بازبینی نهایی | `docs/` | — | ⬜ |
@@ -173,5 +173,8 @@
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | I6 |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest` | **340 passed, 1 deselected** in 19.60s | J1: +۲ تست config (تم تیره TOML، اعلام `streamlit>=1.40` در requirements/pyproject) + ۱ تست smoke با `AppTest` (اجرای `app.py` بدون exception، CSS RTL، فونت وزیرمتن/Tahoma و CDN، هدر «ابزار کمک‌تصمیم») |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | J1 |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest tests/test_app.py -q` | **13 passed, 1 failed** | J2: اجرای اول تست‌های تب کارشناس؛ یک تست به‌دلیل تطبیق اشتباه رشته `fg-card` با CSS سراسری در assert شکست خورد (اصلاح assert به `class="fg-card`) |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest` | **354 passed, 1 deselected** in 7.35s | J2: +۱۴ تست `test_app.py` (پارس مبلغ/تاریخ با ارقام فارسی/عربی/لاتین و شمسی/میلادی، `build_request`، فهرست نمونه‌ها، `build_settings` با نادیده‌گرفتن `.env`، کارت تصمیم برای هر ۴ تصمیم، سقف ۳ یافته و escape، مسیر overlay؛ و ۵ سناریوی `AppTest` با mock واقعی: آپلود کامل با اطلاعات ادعا، انتخاب نمونه، نبود نمونه، تصویر نامعتبر بدون اثر جانبی، مبلغ نامعتبر) |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | J2 |
 
 > پس از هر قدم، یک ردیف جدید با خروجی خلاصه pytest اضافه شود (تعداد passed/failed و زمان).
