@@ -11,6 +11,7 @@ import numpy as np
 
 from fraudguard.config import Settings
 from fraudguard.pixel.base import BasePixelForensicsDetector, validate_rgb
+from fraudguard.pixel.color import ColorChannelDetector
 from fraudguard.pixel.ela import ELADetector
 from fraudguard.pixel.fusion import fuse
 from fraudguard.pixel.inpaint import DocumentErasureDetector
@@ -64,6 +65,7 @@ def analyze(
             SRMDetector(),
             DocumentErasureDetector(),
             LocalResidualStatisticsDetector(),
+            ColorChannelDetector(),
         ]
     )
     auxiliary_methods = {
