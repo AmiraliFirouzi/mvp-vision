@@ -193,10 +193,17 @@ class InvoiceItem(StrictModel):
 
 
 class InvoiceExtraction(StrictModel):
-    """Structured claim extracted by the VLM, not ground truth; layer 4 audits it."""
+    """Structured claim extracted by the VLM, not ground truth; layer 4 audits it.
+
+    ``holder_name`` and ``national_id_raw`` preserve identity text as printed on
+    the document (including the original Persian/Arabic/Latin digit script) for
+    deterministic layer-4 consistency and checksum audits (ADR-035).
+    """
 
     document_type: DocumentType = DocumentType.GENERAL_INVOICE
     vendor_name: str | None = None
+    holder_name: str | None = None
+    national_id_raw: str | None = None
     invoice_number: str | None = None
     issue_date_raw: str | None = None
     items: list[InvoiceItem] = Field(default_factory=list)

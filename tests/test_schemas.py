@@ -310,6 +310,8 @@ def test_layer3_report_defaults() -> None:
 
     extraction = InvoiceExtraction()
     assert extraction.vendor_name is None
+    assert extraction.holder_name is None
+    assert extraction.national_id_raw is None
     assert extraction.invoice_number is None
     assert extraction.issue_date_raw is None
     assert extraction.items == []
@@ -481,6 +483,24 @@ def test_document_type_enum_values() -> None:
         "general_invoice",
         "unknown",
     ]
+
+
+def test_raw_identity_fields_round_trip_and_strictness() -> None:
+    extraction = InvoiceExtraction(
+        holder_name="سارا محمدی",
+        national_id_raw="۰۴۹۹۳۷۰۸۹۹",
+        invoice_number="RX-1405-001",
+        issue_date_raw="1405/09/26",
+    )
+    restored = InvoiceExtraction.model_validate_json(extraction.model_dump_json())
+    assert restored == extraction
+    assert restored.holder_name == "سارا محمدی"
+    assert restored.national_id_raw == "۰۴۹۹۳۷۰۸۹۹"
+
+    with pytest.raises(ValidationError):
+        InvoiceExtraction.model_validate({"national_id_raw": 123456789})
+    with pytest.raises(ValidationError):
+        InvoiceExtraction.model_validate({"holder_name": ["bad"]})
 
 
 def test_extended_invoice_models_defaults_and_round_trip() -> None:

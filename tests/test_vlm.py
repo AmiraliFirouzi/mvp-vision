@@ -78,6 +78,8 @@ def test_mock_client_returns_valid_extraction_json() -> None:
     extraction = InvoiceExtraction.model_validate(payload["extraction"])
 
     assert extraction.vendor_name
+    assert extraction.holder_name is None
+    assert extraction.national_id_raw is None
     assert extraction.items
     assert extraction.declared_total is not None
     narrative = payload["narrative_fa"]

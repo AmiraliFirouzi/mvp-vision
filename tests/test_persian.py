@@ -5,6 +5,7 @@ import jdatetime
 import pytest
 
 from fraudguard.persian import (
+    detect_digit_scripts,
     format_date_fa,
     format_money_fa,
     normalize_digits,
@@ -23,6 +24,23 @@ def test_normalize_digits_converts_persian_and_arabic_digits() -> None:
 
 def test_normalize_text_maps_arabic_letters() -> None:
     assert normalize_text("ريال كالا") == "ریال کالا"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (None, set()),
+        ("", set()),
+        ("بدون رقم", set()),
+        ("1405/09/26", {"latin"}),
+        ("۱۴۰۵/۰۹/۲۶", {"persian"}),
+        ("١٤٠٥/٠٩/٢٦", {"arabic"}),
+        ("۱۲۳456", {"persian", "latin"}),
+        ("۱۲٣", {"persian", "arabic"}),
+    ],
+)
+def test_detect_digit_scripts(text: str | None, expected: set[str]) -> None:
+    assert detect_digit_scripts(text) == expected
 
 
 def test_to_persian_digits_only_changes_ascii_digits() -> None:

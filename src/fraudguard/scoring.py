@@ -43,13 +43,15 @@ _UNAVAILABLE = (LayerStatus.ERROR, LayerStatus.SKIPPED)
 _AMOUNT_TAMPERING_CODES = frozenset(
     {"L4_LINE_TOTAL_MISMATCH", "L4_TOTAL_MISMATCH", "L4_CLAIM_TOTAL_MISMATCH"}
 )
-# Incomplete/unverifiable/non-financial documents can never be approved automatically
-# (ADR-029/030).
+# Incomplete/unverifiable/non-financial documents and identity-script issues can
+# never be approved automatically (ADR-029/030/035).
 _REVIEW_FLOOR_CODES = frozenset(
     {
         "L4_EXTRACTION_INCOMPLETE",
         "L4_UNVERIFIABLE_DOCUMENT",
         "L4_NON_FINANCIAL_DOCUMENT",
+        "L4_NUMERAL_SCRIPT_MISMATCH",
+        "L4_NATIONAL_ID_INVALID",
     }
 )
 _L3_TAMPERING_CODES = frozenset({"L3_DIGIT_TAMPERING", "L3_WHITE_OUT_ERASE"})

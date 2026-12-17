@@ -14,9 +14,15 @@ from typing import Literal
 import jdatetime
 
 DateCalendar = Literal["jalali", "gregorian"]
+DigitScript = Literal["persian", "arabic", "latin"]
 
 _PERSIAN_DIGITS = "۰۱۲۳۴۵۶۷۸۹"
 _ARABIC_DIGITS = "٠١٢٣٤٥٦٧٨٩"
+_SCRIPT_DIGIT_SETS: tuple[tuple[DigitScript, frozenset[str]], ...] = (
+    ("persian", frozenset(_PERSIAN_DIGITS)),
+    ("arabic", frozenset(_ARABIC_DIGITS)),
+    ("latin", frozenset("0123456789")),
+)
 _DIGIT_TRANSLATION = str.maketrans(
     {
         **{char: str(index) for index, char in enumerate(_PERSIAN_DIGITS)},
@@ -44,6 +50,20 @@ def normalize_digits(text: str) -> str:
 def normalize_text(text: str) -> str:
     """Normalize digits and Arabic Yeh/Kaf variants to their Persian forms."""
     return normalize_digits(text).translate(_LETTER_TRANSLATION)
+
+
+def detect_digit_scripts(text: str | None) -> set[DigitScript]:
+    """Return the digit scripts present in ``text`` (persian/arabic/latin).
+
+    Non-digit characters are ignored; an empty set means the text has no digits.
+    """
+    if not text:
+        return set()
+    return {
+        script
+        for script, characters in _SCRIPT_DIGIT_SETS
+        if any(char in characters for char in text)
+    }
 
 
 def to_persian_digits(text: str) -> str:

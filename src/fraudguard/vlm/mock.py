@@ -86,6 +86,8 @@ class MockVLMClient(VLMClient):
             "extraction": {
                 "document_type": document_type,
                 "vendor_name": vendor_name,
+                "holder_name": None,
+                "national_id_raw": None,
                 "invoice_number": f"INV-{rng.randint(1000, 9999)}",
                 "issue_date_raw": f"{year:04d}/{month:02d}/{day:02d}",
                 "items": items,

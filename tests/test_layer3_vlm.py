@@ -182,6 +182,9 @@ def test_analyze_prompt_contents() -> None:
     assert "payable_total" in system_prompt
     assert "patient_share" in system_prompt
     assert "police_report" in system_prompt
+    assert "holder_name" in system_prompt
+    assert "national_id_raw" in system_prompt
+    assert "بدون تبدیل ارقام" in system_prompt
     assert "visual_anomalies" in system_prompt
     assert "تایپیست اصلاح‌گر" in system_prompt
     assert "هرگز آن را در ذهنت کامل نکن" in system_prompt
@@ -369,6 +372,24 @@ def test_analyze_absent_visual_anomalies_defaults_to_empty() -> None:
     report = analyze(b"img", client=client)
     assert report.status is LayerStatus.OK
     assert report.findings == []
+
+
+def test_analyze_preserves_raw_identity_fields_and_digit_script() -> None:
+    payload = json.loads(_valid_payload())
+    payload["extraction"]["holder_name"] = "سارا محمدی"
+    payload["extraction"]["national_id_raw"] = "۰۴۹۹۳۷۰۸۹۹"
+    payload["extraction"]["invoice_number"] = "۱۲۳۴۵"
+    client = _ScriptedClient([json.dumps(payload, ensure_ascii=False)])
+
+    report = analyze(b"img", client=client)
+
+    assert report.status is LayerStatus.OK
+    assert len(client.calls) == 1
+    extraction = report.extraction
+    assert extraction is not None
+    assert extraction.holder_name == "سارا محمدی"
+    assert extraction.national_id_raw == "۰۴۹۹۳۷۰۸۹۹"
+    assert extraction.invoice_number == "۱۲۳۴۵"
 
 
 def test_analyze_unparseable_money_string_still_requests_repair() -> None:

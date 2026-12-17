@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import re
 from datetime import date
 from decimal import Decimal
 from typing import Any
 
-from fraudguard.persian import parse_date
+from fraudguard.persian import detect_digit_scripts, normalize_digits, parse_date
 from fraudguard.schemas import (
     DocumentType,
     Finding,
@@ -31,6 +32,13 @@ _AGGREGATE_MONEY_FIELDS = (
     "insurance_share",
     "payable_total",
 )
+_RAW_IDENTITY_TEXT_FIELDS = ("national_id_raw", "invoice_number", "issue_date_raw")
+_SCRIPT_LABELS_FA: dict[str, str] = {
+    "persian": "فارسی",
+    "arabic": "عربی",
+    "latin": "لاتین",
+}
+_NATIONAL_ID_SEPARATORS_RE = re.compile(r"[\s\-\u200c]")
 
 
 def _tampering_evidence() -> dict[str, str]:
@@ -70,6 +78,75 @@ def _non_positive_finding(field_name: str, value: Decimal, **extra: str | int) -
         f"مقدار «{field_name}» برابر {value} است و باید مثبت باشد.",
         {"field": field_name, "value": str(value), **extra},
     )
+
+
+def is_valid_iranian_national_id(code: str) -> bool:
+    """Validate an Iranian 10-digit national ID using its official check digit."""
+    if not re.fullmatch(r"\d{10}", code) or len(set(code)) == 1:
+        return False
+    digits = [int(char) for char in code]
+    remainder = sum(digits[index] * (10 - index) for index in range(9)) % 11
+    expected = remainder if remainder < 2 else 11 - remainder
+    return digits[9] == expected
+
+
+def _identity_findings(extraction: InvoiceExtraction) -> list[Finding]:
+    findings: list[Finding] = []
+    field_scripts: dict[str, list[str]] = {}
+    raw_fields: dict[str, str] = {}
+    for field_name in _RAW_IDENTITY_TEXT_FIELDS:
+        raw = getattr(extraction, field_name)
+        if not isinstance(raw, str) or not raw.strip():
+            continue
+        scripts = detect_digit_scripts(raw)
+        if not scripts:
+            continue
+        field_scripts[field_name] = sorted(scripts)
+        raw_fields[field_name] = raw.strip()
+    all_scripts = sorted(
+        {script for scripts in field_scripts.values() for script in scripts}
+    )
+    if len(all_scripts) > 1:
+        description = "، ".join(
+            f"{field_name}={_SCRIPT_LABELS_FA[script]}"
+            for field_name, scripts in field_scripts.items()
+            for script in scripts
+        )
+        findings.append(
+            _finding(
+                "L4_NUMERAL_SCRIPT_MISMATCH",
+                Severity.HIGH,
+                "ناهمگونی خط ارقام در فیلدهای سند",
+                "ارقام فیلدهای خام سند یکدست نیستند "
+                f"({description})؛ استفاده هم‌زمان از خطوط مختلف ارقام می‌تواند نشانه "
+                "دست‌کاری یا جای‌گذاری ناسازگار باشد.",
+                {
+                    "field_scripts": field_scripts,
+                    "fields": raw_fields,
+                    "scripts": all_scripts,
+                },
+            )
+        )
+    national_id_raw = extraction.national_id_raw
+    if isinstance(national_id_raw, str) and national_id_raw.strip():
+        raw_id = national_id_raw.strip()
+        normalized = _NATIONAL_ID_SEPARATORS_RE.sub("", normalize_digits(raw_id))
+        if not is_valid_iranian_national_id(normalized):
+            findings.append(
+                _finding(
+                    "L4_NATIONAL_ID_INVALID",
+                    Severity.MEDIUM,
+                    "کد ملی نامعتبر",
+                    f"کد ملی استخراج‌شده «{raw_id}» قالب یا رقم کنترل معتبر ده‌رقمی ایران "
+                    "را ندارد.",
+                    {
+                        "field": "national_id_raw",
+                        "raw": raw_id,
+                        "normalized": normalized,
+                    },
+                )
+            )
+    return findings
 
 
 def audit(
@@ -412,6 +489,7 @@ def audit(
                         },
                     )
                 )
+        findings.extend(_identity_findings(extraction))
 
     math_ok: bool | None = None if extraction is None else not math_problem
 

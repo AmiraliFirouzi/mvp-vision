@@ -534,3 +534,30 @@
 3. **تست‌ها (`tests/test_demo_samples.py`):** بازتولیدپذیری بایت‌به‌بایت (اجرای `generate_samples` در `tmp_path` و مقایسه با `samples/`)، اجرای کامل `run_analysis` با `MockVLMClient(sidecar_dir=SAMPLES)` و `today=2026-12-17` برای هر چهار نمونه و بررسی تصمیم/یافته‌های مورد انتظار. مجموع ۴۴۹ تست passed (+۱ integration deselected)، `ruff check .` پاک.
 
 **پیامد:** دموی آفلاین کامل و قابل ارائه است و هر چهار سناریوی کلیدی (سالم، متادیتای ویرایش‌شده + ریاضی ناسازگار، وصله Paint روی کاغذ + ریاضی + بصری، سند غیرمالی) خروجی از پیش مستندشده دارند. محدودیت صادقانه: sidecar آفلاین فقط برای همین چهار نمونه است و برای فایل‌های جدید در حالت mock خروجی تصادفی قطعی (seed هش) تولید می‌شود؛ برای دقت واقعی باید VLM واقعی (Gemini) با `.env` فعال باشد. کالیبراسیون آستانه تاری/همینگ با این نمونه‌ها تغییری لازم نداشت (مقادیر پیش‌فرض ۱۰۰ و ۸ حفظ شد).
+
+---
+
+## ADR-035 — فیلدهای خام هویت، تشخیص قطعی ناهمگونی خط ارقام و اعتبارسنجی کد ملی (گام ۱ ارتقا، WIP=1)
+
+**وضعیت:** Accepted · 2026-12-17
+
+**زمینه:** در اجرای واقعی `f85c88d2...` تصویر دارای دو نشانه تقلب بود: فونت نام با بقیه کلمات هم‌خوانی نداشت و کد ملی با ارقام فارسی نوشته شده بود در حالی که بقیه اعداد سند انگلیسی بودند. مدل `qwen/qwen3.8-27b` هیچ‌کدام را ندید (و حتی نوشت فونت و چیدمان یکدست است). ریشه ساختاری: (۱) `InvoiceExtraction` اصلاً فیلد نام صاحب سند و کد ملی خام نداشت؛ (۲) دستور قبلی prompt همه ارقام را به انگلیسی تبدیل می‌کرد و منشأ خط ارقام از بین می‌رفت؛ (۳) هیچ قاعده قطعی پایتونی برای ناهمگونی خط ارقام یا رقم کنترل کد ملی وجود نداشت. طبق قانون `WIP=1` فقط همین یک ویژگی پیاده‌سازی شد.
+
+**تصمیم:**
+
+1. **قرارداد داده (`src/fraudguard/schemas.py`):** به `InvoiceExtraction` دو فیلد اختیاری با پیش‌فرض `None` اضافه شد:
+   - `holder_name: str | None = None` — نام بیمار/بیمه‌شده/صاحب سند همان‌طور که روی سند آمده.
+   - `national_id_raw: str | None = None` — کد ملی/شناسه ملی **خام** با همان خط ارقام چاپ‌شده (بدون نرمال‌سازی). هر دو `StrictModel` با `extra="forbid"` و در docstring مدل هدف و روش ثبت توضیح داده شد.
+2. **تشخیص خط ارقام (`src/fraudguard/persian.py`):** نوع `DigitScript = Literal["persian","arabic","latin"]` و تابع `detect_digit_scripts(text: str | None) -> set[DigitScript]` اضافه شد؛ با بررسی عضویت کاراکترها در سه مجموعه ارقام فارسی (`۰-۹`)، عربی (`٠-٩`) و لاتین (`0-9`) خط‌های موجود را برمی‌گرداند (متن بدون رقم → مجموعه خالی). توابع قبلی `normalize_digits`/`normalize_text` دست‌نخورده ماندند.
+3. **قواعد قطعی لایه ۴ (`src/fraudguard/layers/layer4_audit.py`):**
+   - تابع عمومی `is_valid_iranian_national_id(code: str) -> bool`: قالب دقیقاً ۱۰ رقم لاتین، رد کدهای همه‌رقم-تکراری (مثل `1111111111`)، و بررسی رقم کنترل با الگوریتم رسمی (`sum(d[i]*(10-i) for i in 0..8) % 11` و تطابق با رقم دهم).
+   - تابع `_identity_findings(extraction) -> list[Finding]` که برای همه انواع سند (مالی و غیرمالی) اجرا می‌شود:
+     - فیلدهای خام دارای رقم `national_id_raw`، `invoice_number`، `issue_date_raw` را بررسی می‌کند؛ اگر اجتماع خط‌های ارقام بیش از یکی باشد (مثلاً کد ملی فارسی و تاریخ/شماره فاکتور لاتین، یا حتی اختلاط فارسی و لاتین در یک فیلد) یافته `L4_NUMERAL_SCRIPT_MISMATCH` با شدت `HIGH`، `layer=4`، `title_fa="ناهمگونی خط ارقام در فیلدهای سند"` و `evidence={"field_scripts": ..., "fields": ..., "scripts": [...]}` ثبت می‌کند.
+     - اگر `national_id_raw` غیرخالی باشد، با حذف فاصله/خط تیره/ZWNJ و `normalize_digits` به رشته ده‌رقمی نرمال می‌شود و در صورت نامعتبر بودن قالب یا رقم کنترل، یافته `L4_NATIONAL_ID_INVALID` با شدت `MEDIUM` و `evidence={"field":"national_id_raw","raw":...,"normalized":...}` ثبت می‌شود.
+   - این قواعد `math_ok` یا تاریخ را دست نمی‌زنند؛ فقط یافته اضافه می‌کنند و وضعیت لایه را در صورت وجود یافته `WARNING` می‌کنند.
+4. **امتیازدهی (`src/fraudguard/scoring.py`):** هر دو کد `L4_NUMERAL_SCRIPT_MISMATCH` و `L4_NATIONAL_ID_INVALID` به `_REVIEW_FLOOR_CODES` اضافه شدند تا تصمیم حداقل `MANUAL_REVIEW` باشد (هرگز `REJECT`/`REFER_INSPECTION` را پایین نمی‌آورند و امتیاز/سطح وزنی تغییر نمی‌کند).
+5. **لایه ۳ و Mock (`src/fraudguard/layers/layer3_vlm.py`, `src/fraudguard/vlm/mock.py`):** طرح JSON در `SYSTEM_PROMPT` شامل `holder_name` و `national_id_raw` شد و قاعده صریح اضافه شد: ارقام در `national_id_raw`، `invoice_number` و `issue_date_raw` عیناً با همان خط روی سند ثبت شوند و فقط فیلدهای تعدادی/مبلغی با ارقام انگلیسی نوشته شوند. `MockVLMClient` کلیدهای جدید را با مقدار `None` تولید می‌کند تا قرارداد mock همگام بماند.
+6. **محیط و تست واقعی Gemini:** فایل خصوصی `.env` (gitignored؛ هیچ کلیدی چاپ/کامیت نشد) از Groq به Gemini منتقل شد: `gemini-4-hydrogen` تایم‌اوت و `gemini-2.5-flash` خطای 404 دادند؛ مدل `gemini-3.1-flash-lite` در endpoint سازگار OpenAI پاسخ داد. `pytest -m integration -v` سبز شد (۱ تست integration) و یک probe واقعی `run_analysis` روی `samples/01_pharmacy_clean.jpg` با Gemini اجرا شد: `layer3.status=ok`، `model=gemini-3.1-flash-lite`، `latency_ms=2312`، `decision=approve`، `risk_score=0.0`، `findings=[]`. `.env.example` هم مدل پیشنهادی را `gemini-3.1-flash-lite` نشان می‌دهد.
+7. **تست‌ها:** `tests/test_persian.py` (۹ حالت `detect_digit_scripts`)، `tests/test_schemas.py` (پیش‌فرض و round-trip فیلدهای خام و رد نوع نامعتبر)، `tests/test_layer3_vlm.py` (وجود فیلدها/قاعده در prompt و حفظ ارقام فارسی در extraction)، `tests/test_vlm.py` (کلیدهای جدید mock)، `tests/test_layer4_audit.py` (ناهمگونی خط کد ملی فارسی با تاریخ/شماره فاکتور لاتین، سند یکدست فارسی بدون یافته، اختلاط در یک فیلد، کد ملی معتبر بدون یافته، چهار حالت کد ملی نامعتبر)، `tests/test_scoring.py` (کف `MANUAL_REVIEW` برای هر دو کد حتی با آستانه‌های بالا)، `tests/test_pipeline_e2e.py` (سناریوی scripted کد ملی فارسی → یافته HIGH و `manual_review`). مجموع **۴۷۰ passed + ۱ deselected**، `ruff check .` پاک.
+
+**پیامد:** ناهمگونی خط ارقام و کد ملی نامعتبر حالا مستقل از مدل VLM و به‌صورت قطعی قابل تشخیص و مستند است و هرگز به `approve` خودکار نمی‌رسد. محدودیت: این گام فقط بر داده خام استخراج‌شده توسط VLM تکیه دارد؛ بهبود تشخیص بصری فونت/نام (`VisualAnomaly`)، جلوگیری از خطای ستون‌های استخراج و سیاست آرشیو/تکرار در گام‌های جداگانه `WIP=1` انجام می‌شوند. برای اجرای واقعی روی تصویر آخر، مدل باید فیلد `national_id_raw` را با ارقام فارسی برگرداند (که با prompt جدید و Gemini بررسی می‌شود).

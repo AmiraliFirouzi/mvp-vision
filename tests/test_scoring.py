@@ -442,6 +442,33 @@ def test_medium_l3_tampering_does_not_floor_decision() -> None:
     assert result.decision is Decision.APPROVE
 
 
+@pytest.mark.parametrize(
+    ("code", "severity"),
+    [
+        ("L4_NUMERAL_SCRIPT_MISMATCH", Severity.HIGH),
+        ("L4_NATIONAL_ID_INVALID", Severity.MEDIUM),
+    ],
+)
+def test_identity_audit_findings_floor_decision_to_manual_review(
+    code: str, severity: Severity
+) -> None:
+    settings = _settings(
+        risk_threshold_medium=80.0,
+        risk_threshold_high=90.0,
+        risk_threshold_critical=95.0,
+    )
+    result = scoring.score(
+        _layer0(),
+        _layer1(),
+        _layer2(),
+        _layer3(),
+        _layer4(findings=[_finding(severity, layer=4, code=code)]),
+        settings,
+    )
+    assert result.risk_level is RiskLevel.LOW
+    assert result.decision is Decision.MANUAL_REVIEW
+
+
 def test_unavailable_layer1_falls_back_to_base_weights() -> None:
     result = scoring.score(
         _layer0(),

@@ -1,6 +1,8 @@
 from datetime import date
 from decimal import Decimal
 
+import pytest
+
 from fraudguard.layers import layer4_audit
 from fraudguard.schemas import (
     DocumentType,
@@ -459,6 +461,80 @@ def test_row_shares_must_match_line_total() -> None:
     assert finding.severity is Severity.HIGH
     assert finding.evidence["expected"] == "110000"
     assert finding.evidence["line_total"] == "100000"
+
+
+def test_numeral_script_mismatch_between_national_id_and_other_fields() -> None:
+    extraction = _extraction().model_copy(
+        update={
+            "holder_name": "سارا محمدی",
+            "national_id_raw": "۰۴۹۹۳۷۰۸۹۹",
+            "invoice_number": "RX-1405-001",
+        }
+    )
+    report = layer4_audit.audit(extraction, today=TODAY)
+
+    assert report.math_ok is True
+    assert report.status is LayerStatus.WARNING
+    finding = next(f for f in report.findings if f.code == "L4_NUMERAL_SCRIPT_MISMATCH")
+    assert finding.severity is Severity.HIGH
+    assert finding.layer == 4
+    assert finding.evidence["scripts"] == ["latin", "persian"]
+    assert finding.evidence["field_scripts"] == {
+        "national_id_raw": ["persian"],
+        "invoice_number": ["latin"],
+        "issue_date_raw": ["latin"],
+    }
+    assert "national_id_raw=فارسی" in finding.detail_fa
+    assert "L4_NATIONAL_ID_INVALID" not in {f.code for f in report.findings}
+
+
+def test_consistent_persian_digit_script_has_no_script_mismatch() -> None:
+    extraction = _extraction(issue_date_raw="۱۴۰۵/۰۹/۲۶").model_copy(
+        update={"national_id_raw": "۰۴۹۹۳۷۰۸۹۹", "invoice_number": "۱۲۳۴۵"}
+    )
+    report = layer4_audit.audit(extraction, today=TODAY)
+
+    assert report.date_valid is True
+    codes = {f.code for f in report.findings}
+    assert "L4_NUMERAL_SCRIPT_MISMATCH" not in codes
+    assert "L4_NATIONAL_ID_INVALID" not in codes
+    assert report.findings == []
+
+
+def test_mixed_digit_scripts_inside_single_field_are_flagged() -> None:
+    extraction = _extraction(issue_date_raw=None).model_copy(
+        update={"national_id_raw": "049937089۹"}
+    )
+    report = layer4_audit.audit(extraction, today=TODAY)
+
+    finding = next(f for f in report.findings if f.code == "L4_NUMERAL_SCRIPT_MISMATCH")
+    assert finding.severity is Severity.HIGH
+    assert finding.evidence["field_scripts"]["national_id_raw"] == ["latin", "persian"]
+    assert "L4_NATIONAL_ID_INVALID" not in {f.code for f in report.findings}
+
+
+def test_valid_iranian_national_id_has_no_invalid_finding() -> None:
+    extraction = _extraction().model_copy(update={"national_id_raw": "0499370899"})
+    report = layer4_audit.audit(extraction, today=TODAY)
+
+    assert report.findings == []
+
+
+@pytest.mark.parametrize(
+    "raw_id",
+    ["0499370890", "1111111111", "12345", "not-an-id"],
+)
+def test_invalid_iranian_national_id_is_medium_finding(raw_id: str) -> None:
+    extraction = _extraction(issue_date_raw=None).model_copy(
+        update={"national_id_raw": raw_id}
+    )
+    report = layer4_audit.audit(extraction, today=TODAY)
+
+    finding = next(f for f in report.findings if f.code == "L4_NATIONAL_ID_INVALID")
+    assert finding.severity is Severity.MEDIUM
+    assert finding.layer == 4
+    assert finding.evidence["field"] == "national_id_raw"
+    assert finding.evidence["raw"] == raw_id
 
 
 def test_police_report_without_money_is_non_financial_info() -> None:

@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | آخرین به‌روزرسانی | 2026-12-17 |
-| قدم فعال | برنامه ۶ فازی `docs/PENDING_FIXES.md` — **Phase 1 تا Phase 6 (ADR-029..034) کامل**؛ ۴۴۹ تست سبز (+۱ integration deselected)، `ruff check .` پاک |
-| وضعیت کلی | ۴۴۹ تست سبز: Phase 1 (کف حکم Fail-Safe + متن دقیق گزارش، ADR-029)، Phase 2 (اسناد متنوع بیمه + معادلات مالی چندسطحی، ADR-030)، Phase 3 (VLM بازرس بصری + `VisualAnomaly`/`L3_*` + context کامل، ADR-031)، Phase 4 (`DocumentErasureDetector` + fusion سه‌سیگناله، ADR-032)، Phase 5 (ناهمخوانی EXIF Thumbnail + expander اختیاری ادعا، ADR-033) و Phase 6 (۴ نمونه دمو J4 + sidecar + `test_demo_samples.py` + کرنل ۵۱ erasure، ADR-034)؛ ریپوی عمومی GitHub: `AmiraliFirouzi/mvp-vision` |
+| قدم فعال | Phase 1 تا Phase 6 (ADR-029..034) + **گام ۱ ارتقای هویت/ارقام (ADR-035، WIP=1) کامل**؛ ۴۷۰ تست سبز (+۱ integration deselected)، `ruff check .` پاک |
+| وضعیت کلی | ۴۷۰ تست سبز: Phase 1..6 (ADR-029..034) + گام ۱ ارتقا: فیلدهای خام `holder_name`/`national_id_raw`، تشخیص قطعی خط ارقام (`detect_digit_scripts`)، یافته‌های `L4_NUMERAL_SCRIPT_MISMATCH` (HIGH) و `L4_NATIONAL_ID_INVALID` (MEDIUM) با کف `manual_review`، به‌روزرسانی prompt برای حفظ ارقام خام؛ `.env` محلی روی Gemini (`gemini-3.1-flash-lite`) و تست integration و probe واقعی سبز؛ ریپوی عمومی GitHub: `AmiraliFirouzi/mvp-vision` |
 
 راهنما: ✅ Done · 🟡 In Progress · ⬜ Todo · ⛔ Blocked
 
@@ -127,6 +127,18 @@
 | Phase 5 (P2) | EXIF Thumbnail Mismatch در L1 + expander اختیاری ادعای کاربر در UI (ADR-033) | `layers/layer1_metadata.py`, `app.py` | +۴ تست در `test_layer1_metadata.py`, `test_app.py` و به‌روزرسانی چیدمان اولیه — مجموع ۴۴۴ passed | ✅ Done |
 | Phase 6 (J4+J6) | ۴ نمونه دمو واقع‌گرایانه + `scripts/make_demo_samples.py` + `test_demo_samples.py` + به‌روزرسانی اسناد (ADR-034) | `scripts/make_demo_samples.py`, `samples/`, `tests/test_demo_samples.py`, `pixel/inpaint.py`, `docs/` | +۵ تست در `test_demo_samples.py` (بازتولیدپذیری بایت‌به‌بایت + ۴ نمونه E2E) — مجموع ۴۴۹ passed | ✅ Done |
 
+## ارتقای پس از ۶ فاز (WIP=1 — بر اساس گزارش اجرای واقعی `f85c88d2`)
+
+> هر گام فقط یک ویژگی: پیاده‌سازی → تست → `ruff` → مستندسازی/ADR → کامیت جداگانه. مستندات فایل‌ها و روش‌ها در `ADR-035` و بخش‌های `ARCHITECTURE.md` ثبت می‌شود.
+
+| گام | عنوان | فایل‌ها و روش‌ها | تست | وضعیت |
+|---|---|---|---|---|
+| گام ۱ | فیلدهای خام هویت + تشخیص قطعی ناهمگونی خط ارقام + اعتبارسنجی کد ملی ایران (ADR-035) | `schemas.py` (`holder_name`, `national_id_raw`)؛ `persian.py` (`DigitScript`, `detect_digit_scripts`)؛ `layers/layer4_audit.py` (`is_valid_iranian_national_id`, `_identity_findings` → `L4_NUMERAL_SCRIPT_MISMATCH`/`L4_NATIONAL_ID_INVALID`)؛ `scoring.py` (کف `manual_review`)؛ `layers/layer3_vlm.py` (طرح JSON و قاعده حفظ ارقام خام)؛ `vlm/mock.py` | +۲۱ تست در `test_persian.py`, `test_schemas.py`, `test_layer3_vlm.py`, `test_vlm.py`, `test_layer4_audit.py`, `test_scoring.py`, `test_pipeline_e2e.py` — مجموع ۴۷۰ passed + ۱ integration passed | ✅ Done |
+| گام ۲ | کدهای `VisualAnomaly` برای ناهمگونی خط ارقام (`NUMERAL_SCRIPT_INCONSISTENCY`) و پوشش فونت نام/کد ملی + چک‌لیست prompt | `schemas.py`, `layers/layer3_vlm.py`, `scoring.py` | طبق WIP=1 | ⬜ بعدی |
+| گام ۳ | قرارداد ستون‌های استخراج (null نه صفر) + تریگر بازخوانی/ترمیم الگوهای مشکوک | `layers/layer3_vlm.py`, `vlm/mock.py` | طبق WIP=1 | ⬜ |
+| گام ۴ | سیاست آرشیو/تکرار (اجرای ناموفق/ارسال مجدد همان claim) | `layers/layer0_quality.py`, `archive.py`, `pipeline.py` | طبق WIP=1 | ⬜ |
+| گام ۵ | ذخیره پاسخ خام VLM (sanitized) + ابزار مقایسه مدل‌ها/Gemini | `pipeline.py`, `docs/` | طبق WIP=1 | ⬜ |
+
 ## گزارش اجرای تست‌ها
 
 | تاریخ | دستور | نتیجه | توضیح |
@@ -216,5 +228,9 @@
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | Phase 5 (ADR-033) |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest -o addopts="-m 'not integration'" -q` | **449 passed, 1 deselected** in 11.38s | Phase 6 (J4+J6، ADR-034): ۴ نمونه دمو + sidecar در `samples/`؛ `01` approve/risk 0، `02` reject (Photoshop + line mismatch)، `03` reject (erasure hotspot + `L3_WHITE_OUT_ERASE` + `L4_TOTAL_MISMATCH`؛ کرنل median ۵۱)، `04` manual_review (police_report)؛ بازتولیدپذیری بایت‌به‌بایت اسکریپت |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | Phase 6 (ADR-034) |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest -o addopts="-m 'not integration'" -q` | **470 passed, 1 deselected** in 12.09s | گام ۱ ارتقا (ADR-035): `detect_digit_scripts` (۹ حالت)، فیلدهای خام `holder_name`/`national_id_raw` در schema/prompt/mock، `L4_NUMERAL_SCRIPT_MISMATCH` (HIGH) برای کد ملی فارسی در برابر تاریخ/شماره فاکتور لاتین و اختلاط در یک فیلد، `L4_NATIONAL_ID_INVALID` (MEDIUM) برای چهار حالت نامعتبر و کد ملی معتبر بدون یافته، کف `manual_review` در scoring، E2E scripted |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | گام ۱ ارتقا (ADR-035) |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest -m integration -v` | **1 passed, 470 deselected** in 4.00s | تست واقعی Gemini پس از سوئیچ `.env` به `gemini-3.1-flash-lite` (کلید افشا نشد)؛ مدل‌های `gemini-4-hydrogen` (timeout/503) و `gemini-2.5-flash` (404) روی این endpoint پاسخ ندادند |
+| 2026-12-17 | probe واقعی `run_analysis` روی `samples/01_pharmacy_clean.jpg` با Gemini | `layer3.status=ok`، `model=gemini-3.1-flash-lite`، `latency_ms=2312`، `decision=approve`، `risk_score=0.0`، `findings=[]` | گام ۱ ارتقا (ADR-035): بخشی از pytest نیست؛ بررسی اتصال واقعی مدل و سلامت طرح JSON جدید |
 
 > پس از هر قدم، یک ردیف جدید با خروجی خلاصه pytest اضافه شود (تعداد passed/failed و زمان).

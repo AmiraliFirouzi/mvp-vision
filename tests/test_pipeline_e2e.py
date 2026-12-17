@@ -507,6 +507,33 @@ def test_police_report_is_manual_review_not_approve(tmp_path: Path) -> None:
     assert "- تصمیم پیشنهادی: بررسی دستی" in report.plain_report_fa
 
 
+def test_mixed_numeral_script_in_extraction_requires_review(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    payload = json.loads(_payload())
+    payload["extraction"]["holder_name"] = "سارا محمدی"
+    payload["extraction"]["national_id_raw"] = "۰۴۹۹۳۷۰۸۹۹"
+    client = _ScriptedClient(json.dumps(payload, ensure_ascii=False))
+
+    report = run_analysis(
+        _request(),
+        settings=settings,
+        client=client,
+        run_id="run-script-mismatch",
+        today=TODAY,
+    )
+
+    assert report.layer3.extraction is not None
+    assert report.layer3.extraction.national_id_raw == "۰۴۹۹۳۷۰۸۹۹"
+    finding = next(
+        f for f in report.findings if f.code == "L4_NUMERAL_SCRIPT_MISMATCH"
+    )
+    assert finding.severity.value == "high"
+    assert finding.layer == 4
+    assert "L4_NATIONAL_ID_INVALID" not in {f.code for f in report.findings}
+    assert report.decision is Decision.MANUAL_REVIEW
+    assert "ناهمگونی خط ارقام در فیلدهای سند" in report.plain_report_fa
+
+
 def test_second_identical_upload_is_flagged_and_requires_review(tmp_path: Path) -> None:
     settings = _settings(tmp_path)
     request = _request()

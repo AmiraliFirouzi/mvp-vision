@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| نسخه سند | `0.12` — همگام با ADR-034 (برنامه ۶ فازی کامل؛ قدم ۵ کامل) |
+| نسخه سند | `0.13` — همگام با ADR-035 (برنامه ۶ فازی کامل + گام ۱ ارتقای هویت/ارقام) |
 | آخرین به‌روزرسانی | 2026-12-17 |
 | وضعیت پیاده‌سازی | [`PROGRESS.md`](./PROGRESS.md) |
 | تصمیم‌های معماری | [`DECISIONS.md`](./DECISIONS.md) |
@@ -258,6 +258,7 @@ class BasePixelForensicsDetector(ABC):
 - **پول:** ✅ همه محاسبات با `Decimal` (I3). جمع ردیف‌ها از `line_total` یا `quantity × unit_price`؛ مقایسه با `declared_total` (سند یا ادعا) با تلورانس `max(1 واحد پول, 0.5% × |مرجع|)`؛ اختلاف دقیق در `total_diff` و یافته ثبت می‌شود؛ مقادیر صفر/منفی یافته می‌سازند.
 - **تاریخ:** ✅ شمسی یا میلادی (سال‌اول: `YYYY/MM/DD`، `YYYY-MM-DD`، `YYYY.MM.DD`؛ ارقام فارسی/عربی/لاتین)؛ تقویم از بازه سال تشخیص داده می‌شود (جلالی ۱۲۰۰–۱۶۹۹، میلادی ۱۷۰۰–۲۲۰۰، فرمت مبهم → نامعتبر)؛ اعتبارسنجی با `jdatetime`/`datetime` (روز معتبر، سال کبیسه)، مقایسه روی خط زمانی میلادی، رد تاریخ آینده و تاریخ قدیمی‌تر از `max_invoice_age_days` (پیش‌فرض ۷۳۰)؛ `1405/09/26` و `2026-12-17` معادل‌اند و تفاوت تاریخ سند و ادعا (پس تبدیل) یافته MEDIUM است (ADR-020).
 - **ناسازگاری‌ها:** ✅ اقلام با تعداد/مبلغ صفر یا منفی، `line_total ≠ quantity × unit_price`، جمع ردیف‌ها ≠ جمع اظهارشده، ادعای بیمه ≠ جمع سند، تاریخ نامعتبر/آینده/قدیمی/ناهمخوان (`L4_*`، I3). سه یافته تناقض عددی `L4_LINE_TOTAL_MISMATCH`/`L4_TOTAL_MISMATCH`/`L4_CLAIM_TOTAL_MISMATCH` (HIGH) برچسب صریح `TAMPERING_LABEL_FA = "نشانه احتمال دست‌کاری مبلغ در سند"` را در `detail_fa` و `evidence["fraud_label"]` دارند (ADR-028).
+- **هویت و خط ارقام (ADR-035):** ✅ `persian.detect_digit_scripts(text)` مجموعه خطوط ارقام `persian`/`arabic`/`latin` را تشخیص می‌دهد. `layer4_audit._identity_findings(extraction)` روی فیلدهای خام `national_id_raw`، `invoice_number`، `issue_date_raw` اجرا می‌شود: ناهمگونی خط ارقام (بین فیلدها یا داخل یک فیلد) → `L4_NUMERAL_SCRIPT_MISMATCH` (HIGH، `layer=4`، evidence شامل `field_scripts`/`fields`/`scripts`)؛ کد ملی خام موجود با قالب یا رقم کنترل نامعتبر (تابع `is_valid_iranian_national_id`) → `L4_NATIONAL_ID_INVALID` (MEDIUM). این بررسی برای همه انواع سند حتی غیرمالی اجرا می‌شود و `math_ok`/تاریخ را تغییر نمی‌دهد.
 - **امتیاز تطبیقی:** جزئیات در بخش ۷.
 - **اسناد چندسطحی و غیرمالی (ADR-030):** `DocumentType` در `schemas.py`؛ در L4 اگر `subtotal` موجود باشد `sum(items)` با آن و تلورانس `max(100, 0.5%)` سنجیده می‌شود؛ اگر `subtotal` و `payable_total` هر دو موجود باشند `expected_payable = subtotal - discount + tax_and_fees - insurance_share` (یا معادله جایگزین `subtotal + tax_and_fees = payable_total`) و نقض هر معادله → `L4_TOTAL_MISMATCH` (HIGH با برچسب دست‌کاری)؛ در نبود `subtotal` و کسورات صفر، مقایسه قبلی `sum(items)` با `payable_total`/`declared_total`؛ ادعای درخواست با `payable_total` (یا `declared_total`) سنجیده می‌شود. ستون‌های `insurance_share`/`patient_share` ردیف با `line_total` کنترل می‌شوند. اسناد `police_report`/`medical_certificate` بدون مبلغ → یافته `L4_NON_FINANCIAL_DOCUMENT` (INFO) و کف حکم `manual_review` (در صورت یافته HIGH جعل → `reject`).
 - **قطعیت:** این لایه تابع خالص است (بدون I/O) و خروجی‌اش با ورودی یکسان همیشه یکی است.
@@ -294,7 +295,7 @@ class BasePixelForensicsDetector(ABC):
 | `PixelForensicsResult` | `method`, `score`, `heatmap` | ✅ G1؛ قرارداد خروجی detectorها؛ `heatmap` آرایه `float32` دوبعدی در `[0,1]` است و در JSON نمی‌آید (`exclude`) |
 | `Layer3Report` | `status`, `extraction`, `narrative_fa`, `model`, `mock`, `latency_ms`, `findings` | ✅ H1؛ `latency_ms >= 0` |
 | `DocumentType` (enum) | `medical_prescription`, `hospital_bill`, `medical_certificate`, `auto_repair`, `police_report`, `general_invoice`, `unknown` | ✅ ADR-030؛ تشخیص نوع سند توسط L3 |
-| `InvoiceExtraction` | `document_type`, `vendor_name`, `invoice_number`, `issue_date_raw`, `items`, `subtotal`, `discount`, `tax_and_fees`, `insurance_share`, `payable_total`, `declared_total`, `stamps`, `handwritten` | ✅ H1 + ADR-030؛ ادعا، نه حقیقت؛ فیلدهای مالی جدید پیش‌فرض `None` |
+| `InvoiceExtraction` | `document_type`, `vendor_name`, `holder_name`, `national_id_raw`, `invoice_number`, `issue_date_raw`, `items`, `subtotal`, `discount`, `tax_and_fees`, `insurance_share`, `payable_total`, `declared_total`, `stamps`, `handwritten` | ✅ H1 + ADR-030 + ADR-035؛ ادعا، نه حقیقت؛ فیلدهای مالی جدید پیش‌فرض `None`؛ `holder_name`/`national_id_raw` متن خام هویت را با خط ارقام اصلی نگه می‌دارند |
 | `InvoiceItem` | `description`, `quantity`, `unit_price`, `line_total`, `insurance_share`, `patient_share` | ✅ H1 + ADR-030؛ مقادیر عددی `Decimal \| None` |
 | `Layer4Report` | `status`, `math_ok`, `total_diff`, `date_valid`, `weights_used`, `risk_score`, `risk_level`, `decision`, `findings` | ✅ I2؛ `RiskLevel` و `Decision` enum؛ `risk_score ∈ [0,100]` |
 | `AnalysisReport` | `run_id`, `created_at`, `claim_id`, `layer0..layer4`, `findings`, `risk_score`, `risk_level`, `decision`, `plain_report_fa`, `durations_ms` | ✅ I2 + I6؛ `created_at` UTC-aware؛ `durations_ms` کلیدهای `layer0..layer4` نامنفی |
@@ -337,7 +338,7 @@ risk = clamp( Σ wᵢ · sᵢ + penalties , 0 , 100 )      Σ wᵢ = 1 , sᵢ �
 | 75–100 | `critical` | `reject` + ارجاع به بازرسی |
 
 - **کف حکم سخت برای تناقض عددی (ADR-028):** اگر یافته `HIGH` با کد `L4_LINE_TOTAL_MISMATCH`، `L4_TOTAL_MISMATCH` یا `L4_CLAIM_TOTAL_MISMATCH` وجود داشته باشد، `decision` حداقل `reject` می‌شود (حتی اگر امتیاز وزنی `low`/`medium` باشد و `risk_level` را پایین‌تر نشان دهد؛ `refer_inspection` هرگز پایین نمی‌آید). یافته MEDIUM همین کدها کف نمی‌سازد.
-- **کف Fail-Safe اسناد خوانده‌نشده/ناقص (ADR-029):** اگر `layer3.status=error`، `layer4.status in {error, skipped}`، `layer4.math_ok is False`، `layer4.date_valid is False` یا یافته‌ای با کد `L4_EXTRACTION_INCOMPLETE`/`L4_UNVERIFIABLE_DOCUMENT` وجود داشته باشد، `decision` حداقل `manual_review` می‌شود (بدون تغییر امتیاز/سطح وزنی و بدون پایین‌آوردن `reject`/`refer_inspection`).
+- **کف Fail-Safe اسناد خوانده‌نشده/ناقص (ADR-029):** اگر `layer3.status=error`، `layer4.status in {error, skipped}`، `layer4.math_ok is False`، `layer4.date_valid is False` یا یافته‌ای با کدهای `L4_EXTRACTION_INCOMPLETE`/`L4_UNVERIFIABLE_DOCUMENT`/`L4_NON_FINANCIAL_DOCUMENT`/`L4_NUMERAL_SCRIPT_MISMATCH`/`L4_NATIONAL_ID_INVALID` وجود داشته باشد، `decision` حداقل `manual_review` می‌شود (بدون تغییر امتیاز/سطح وزنی و بدون پایین‌آوردن `reject`/`refer_inspection`).
 - **جمع ردیف‌ها و سند ناقص (ADR-029):** در `layer4_audit`، ردیف با هر سه فیلد عددی `None` توضیحی/غیرمالی است و مانع جمع سایر ردیف‌ها نمی‌شود (ایندکس‌ها در `evidence["non_financial_indices"]` یافته `L4_TOTAL_MISMATCH`)؛ ردیف نیمه‌کاره، همه-ردیف‌های-بدون-مبلغ یا `items` خالی با `declared_total=None` → یافته `L4_EXTRACTION_INCOMPLETE` (`MEDIUM`)، `math_ok=False` و `total_diff=None`. در گزارش، «جمع‌های فاکتور ناسازگار است.» فقط با کد تناقض جمع یا `total_diff != 0` چاپ می‌شود؛ وگرنه «بررسی ریاضی نیازمند بازبینی است (مقدار غیرمثبت یا اطلاعات ناقص در اقلام).». 
 - وزن‌ها و آستانه‌ها در `config.py` متمرکزند؛ تست‌ها نرمال‌بودن وزن‌ها و یکنوایی آستانه‌ها را قفل می‌کنند.
 
