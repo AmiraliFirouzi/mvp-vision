@@ -160,8 +160,8 @@ SYSTEM_PROMPT = """تو بازرس ارشد کشف جعل و کارشناس اس
      متفاوت از اکثریت نوشته شده (مثلاً کد ملی فارسی ولی بقیه اعداد انگلیسی) → کد
      NUMERAL_SCRIPT_INCONSISTENCY با شدت high و location_hint دقیق.
 - اگر موردی از فهرست بالا دیده نشد، visual_anomalies را خالی [] بگذار.
-- خلاصه شواهد لایه‌های قبلی فقط سرنخ است؛ خودت نواحی گزارش‌شده را با چشم بررسی کن و بدون
-  مشاهده واقعی یافته بصری نساز.
+- فقط بر اساس مشاهدات واقعی خودت روی تصویر تصمیم بگیر؛ هیچ هشدار، متادیتا یا خروجی
+  الگوریتم دیگری به تو داده نشده است و نباید فرض کنی ناحیه‌ای مشکوک است یا ویرایشی رخ داده.
 - narrative_fa فقط مشاهدات بصری و سندی (مهر، دست‌نویس، تناقض ظاهری، وضعیت تاریخ) را
   بدون هیچ عدد محاسبه‌شده بنویس.
 - خروجی فقط JSON معتبر با سه کلید extraction، narrative_fa و visual_anomalies باشد."""
@@ -578,12 +578,16 @@ def analyze(
     script_check: bool = False,
     trace: list[dict[str, object]] | None = None,
 ) -> Layer3Report:
-    """Ask the VLM for JSON extraction/narrative; soft-fail to ERROR after one repair."""
+    """Run the neutral VLM-A extraction/inspection call; soft-fail after one repair.
+
+    ``context`` is intentionally ignored so classical layer warnings never reach
+    the extraction prompt (zero-training plan §6.1/§6.4).
+    """
     if not image_bytes:
         raise ValueError("image_bytes must not be empty")
 
     started = time.monotonic()
-    user_prompt = _build_user_prompt(context)
+    user_prompt = _build_user_prompt()
     parsed: _VLMResponse | None = None
     valid_raw: str | None = None
     salvaged_anomalies: list[VisualAnomaly] = []
@@ -756,17 +760,18 @@ def analyze(
     )
 
 
-def _build_user_prompt(context: str | None) -> str:
-    prompt = (
-        "تصویر سند بیمه را هم برای استخراج دقیق ارقام و هم برای بازرسی بصری جعل بررسی کن "
-        "و فقط شیء JSON خواسته‌شده را برگردان."
+def _build_user_prompt(context: str | None = None) -> str:
+    """Build the neutral VLM-A user prompt.
+
+    ``context`` is accepted only for backward compatibility and is intentionally
+    ignored: classical warnings/evidence summaries must never be shown to the
+    extraction call to avoid confirmation bias (zero-training plan §6.1/§6.4).
+    """
+    del context
+    return (
+        "تصویر سند بیمه را برای استخراج دقیق ارقام و بررسی ساختاریافته و بصری مطابق طرح "
+        "JSON بررسی کن و فقط شیء JSON خواسته‌شده را برگردان."
     )
-    if context:
-        prompt += (
-            "\n\nخلاصه شواهد لایه‌های ۰، ۱ و ۲ (فقط سرنخ؛ خودت تصویر را با دقت بررسی کن):\n"
-            f"{context}"
-        )
-    return prompt
 
 
 def _build_repair_prompt(base_prompt: str, previous: str, error: ValueError) -> str:

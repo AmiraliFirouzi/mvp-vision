@@ -1257,14 +1257,17 @@ def test_layer_failure_is_isolated(
         assert report.layer0.phash_hex == "0" * 16
         assert not settings.archive_path.exists()
         prompt = client.calls[0]["user_prompt"]
-        assert "بررسی کیفیت تصویر انجام نشد." in prompt
+        assert "بررسی کیفیت تصویر انجام نشد." not in prompt
+        assert "کیفیت تصویر" not in prompt
     elif layer_index == 1:
         assert "- وضعیت متادیتا: نامشخص (خطا در بررسی متادیتا)" in report.plain_report_fa
         assert "l1" not in report.layer4.weights_used
         assert report.layer4.weights_used["l2"] == pytest.approx(0.25 / 0.80, abs=1e-5)
+        assert "متادیتا" not in client.calls[0]["user_prompt"]
     elif layer_index == 2:
         prompt = client.calls[0]["user_prompt"]
-        assert "تحلیل پیکسلی انجام نشد." in prompt
+        assert "تحلیل پیکسلی انجام نشد." not in prompt
+        assert "- تحلیل پیکسلی:" not in prompt
     if layer_index in (2, 3, 4):
         assert f"l{layer_index}" not in report.layer4.weights_used
     if layer_index in (1, 2, 3, 4):
@@ -1454,7 +1457,7 @@ def test_real_client_class_from_settings_is_used_when_mock_disabled(
     assert report.layer3.status is LayerStatus.OK
 
 
-def test_injected_client_receives_context_and_png_mime(tmp_path: Path) -> None:
+def test_injected_client_receives_png_and_no_classical_context(tmp_path: Path) -> None:
     settings = _settings(tmp_path)
     png = _invoice_image("PNG")
     client = _ScriptedClient(_payload())
@@ -1477,12 +1480,12 @@ def test_injected_client_receives_context_and_png_mime(tmp_path: Path) -> None:
     assert call["image_bytes"] == png
     assert call["mime_type"] == "image/png"
     user_prompt = call["user_prompt"]
-    assert "خلاصه شواهد لایه‌های ۰، ۱ و ۲" in user_prompt
-    quality_line = "- کیفیت تصویر: وضوح تصویر قابل قبول است. سند مشابهی در آرشیو پیدا نشد."
-    assert quality_line in user_prompt
-    assert "- تحلیل پیکسلی:" in user_prompt
-    assert "- متادیتا:" in user_prompt
-    assert "وضعیت متادیتا=stripped_unknown" in user_prompt
+    assert "خلاصه شواهد لایه‌های ۰، ۱ و ۲" not in user_prompt
+    assert "- کیفیت تصویر:" not in user_prompt
+    assert "- تحلیل پیکسلی:" not in user_prompt
+    assert "- متادیتا:" not in user_prompt
+    assert "وضعیت متادیتا=" not in user_prompt
+    assert "pixel_risk" not in user_prompt
 
 
 def test_invalid_image_raises_without_side_effects(tmp_path: Path) -> None:
@@ -1585,7 +1588,9 @@ def test_vlm_context_includes_metadata_and_hotspot_locations() -> None:
     assert "DateTimeOriginal: زمان در آینده است" in context
 
 
-def test_pipeline_sends_layer1_exif_and_editor_markers_to_vlm(tmp_path: Path) -> None:
+def test_pipeline_does_not_send_layer1_metadata_or_editor_markers_to_vlm(
+    tmp_path: Path,
+) -> None:
     settings = _settings(tmp_path)
     img = Image.new("RGB", (360, 260), "white")
     draw = ImageDraw.Draw(img)
@@ -1613,9 +1618,10 @@ def test_pipeline_sends_layer1_exif_and_editor_markers_to_vlm(tmp_path: Path) ->
     assert report.layer1.metadata_state is MetadataState.EDITED
     assert "Adobe Photoshop" in report.layer1.editor_markers
     user_prompt = client.calls[0]["user_prompt"]
-    assert "Adobe Photoshop" in user_prompt
-    assert "Canon EOS R6" in user_prompt
-    assert "وضعیت متادیتا=edited" in user_prompt
+    assert "Adobe Photoshop" not in user_prompt
+    assert "Canon EOS R6" not in user_prompt
+    assert "وضعیت متادیتا=edited" not in user_prompt
+    assert "متادیتا" not in user_prompt
 
 
 def test_scripted_white_out_erase_anomaly_never_approves(tmp_path: Path) -> None:

@@ -127,7 +127,8 @@ def test_analyze_repairs_invalid_json_once() -> None:
     repair_prompt = client.calls[1]["user_prompt"]
     assert isinstance(repair_prompt, str)
     assert "not valid json" in repair_prompt
-    assert "شواهد آزمایشگاهی" in repair_prompt
+    assert "شواهد آزمایشگاهی" not in repair_prompt
+    assert "شواهد آزمایشگاهی" not in client.calls[0]["user_prompt"]
     assert "خطا" in repair_prompt
 
 
@@ -239,18 +240,31 @@ def test_analyze_prompt_contents() -> None:
     assert "غیر بیمه‌ای یا خارج از تعهد" in system_prompt
     user_prompt = call["user_prompt"]
     assert isinstance(user_prompt, str)
-    assert "خلاصه شواهد لایه‌های ۰، ۱ و ۲" in user_prompt
-    assert context in user_prompt
-
-
-def test_analyze_without_context_omits_context_section() -> None:
-    client = _ScriptedClient([_valid_payload()])
-
-    analyze(b"img", client=client)
-
-    user_prompt = client.calls[0]["user_prompt"]
-    assert isinstance(user_prompt, str)
     assert "خلاصه شواهد لایه‌های ۰، ۱ و ۲" not in user_prompt
+    assert context not in user_prompt
+    assert "متادیتا" not in user_prompt
+    assert "ناحیه مشکوک" not in user_prompt
+    assert "pixel_risk" not in system_prompt
+    assert "خلاصه شواهد" not in system_prompt
+
+
+def test_analyze_ignores_classical_context_in_prompts() -> None:
+    context = (
+        "pixel_risk=99؛ متادیتا: نشانه‌های ویرایش=Adobe Photoshop؛ "
+        "ناحیه مشکوک در گوشه پایین"
+    )
+    with_context = _ScriptedClient([_valid_payload()])
+    without_context = _ScriptedClient([_valid_payload()])
+
+    analyze(b"img", client=with_context, context=context)
+    analyze(b"img", client=without_context)
+
+    assert (
+        with_context.calls[0]["user_prompt"]
+        == without_context.calls[0]["user_prompt"]
+    )
+    assert context not in with_context.calls[0]["user_prompt"]
+    assert "خلاصه شواهد لایه‌های ۰، ۱ و ۲" not in with_context.calls[0]["user_prompt"]
 
 
 def test_analyze_normalizes_formatted_money_strings_without_repair() -> None:

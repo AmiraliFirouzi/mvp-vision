@@ -544,16 +544,12 @@ def run_analysis(
         layer2 = _fallback_layer2()
     duration2 = _elapsed_ms(started)
 
-    context = _build_layer3_context(
-        layer0, layer1, layer2, image_size=(info.width, info.height)
-    )
     vlm_trace: list[dict[str, object]] = []
     started = time.perf_counter()
     try:
         layer3 = layer3_vlm.analyze(
             raw,
             client=vlm_client,
-            context=context,
             mime_type=mime_type,
             typography_check=settings.vlm_typography_check,
             script_check=settings.vlm_script_check,

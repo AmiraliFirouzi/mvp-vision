@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | آخرین به‌روزرسانی | 2026-12-18 |
-| قدم فعال | **طرح جدید بدون آموزش (`insurance-fraud-zero-training-mvp-plan.md`، ADR-050)**: **مرحلهٔ ۱ (اصلاح پایه) کامل** ✅ + **مرحلهٔ ۲ (استانداردسازی شواهد) کامل** ✅ (۲.۱ `EvidenceItem` تا ۲.۶ خروجی عمومی/داخلی، ADR-056..061) — **۶۱۳ تست سبز** (+۱ integration deselected)، `ruff check .` پاک؛ قدم بعدی: مرحلهٔ ۳.۱ تفکیک VLM-A از تحلیل نهایی |
+| قدم فعال | **طرح جدید بدون آموزش (`insurance-fraud-zero-training-mvp-plan.md`، ADR-050)**: **مرحلهٔ ۱ کامل** ✅ + **مرحلهٔ ۲ کامل** ✅ (ADR-056..061) + **مرحلهٔ ۳.۱ تفکیک VLM-A و حذف هشدارهای کلاسیک/context از prompt استخراج** (ADR-062) ✅ — **۶۱۳ تست سبز** (+۱ integration deselected)، `ruff check .` پاک؛ قدم بعدی: مرحلهٔ ۳.۲ اتصال ممیزی پایتون به‌عنوان ورودی VLM-B |
 | وضعیت کلی | ۵۵۶ تست سبز: Phase 1..6 (ADR-029..034) + گام ۱ (هویت خام/خط ارقام، ADR-035) + گام ۲ (کدهای بصری، ADR-036) + گام ۳ (تایپوگرافی نام، ADR-037) + گام ۴ (قرارداد ستون‌ها/ترمیم کیفیت، ADR-038) + گام ۵ (ممیزی پرداخت چندجزئی عمومی، ADR-039/040) + گام ۶ (آرشیو/تکرار claim-aware، ADR-041) + گام ۷ (پاسخ خام VLM + ابزار مقایسه مدل‌ها؛ ADR-042) + گام ۸ (جابه‌جایی نقش‌های پرداخت؛ ADR-043) + گام ۹ (Golden Set + ارزیاب آفلاین؛ ADR-044) + گام ۱۰ (Golden Set ۸ نمونه‌ای + Paint؛ ADR-045) + گام ۱۱ (`--real`؛ ADR-046) + گام ۱۲ (پاس خط ارقام + payable؛ ADR-047) + گام ۱۳ (کالیبراسیون مهر/غیرمالی + انتظار real؛ ADR-048) + گام ۱۴ (سنجش پایداری `--repeat` و متریک‌های stability؛ ADR-049)؛ `.env` محلی روی Gemini (`gemini-3.1-flash-lite`)؛ ارزیاب واقعی تک‌اجرا: ۸/۸؛ repeat=2: ۷/۸ strict با decision_stability=1.0 و precision/recall=1.0؛ رجیستر کامل پیشنهادها و وضعیت‌ها در همین سند |
 
 راهنما: ✅ Done · 🟡 In Progress · ⬜ Todo · ⛔ Blocked
@@ -38,12 +38,11 @@
 
 | # | ویژگی | فایل‌ها | تست | وضعیت |
 |---|---|---|---|---|
-| 3.1 | تفکیک VLM-A از تحلیل نهایی (فراخوانی استخراج خنثی؛ حذف هشدارهای کلاسیک/context از prompt VLM-A طبق §۶.۱ و §۶.۴) | `layers/layer3_vlm.py`, `pipeline.py` | — | ⬜ **بعدی** |
-| 3.2 | حذف کامل هشدارهای کلاسیک از Prompt استخراج و انتقال context به VLM-B | `layers/layer3_vlm.py`, `pipeline.py` | — | ⬜ |
-| 3.3 | اتصال ممیزی پایتون به‌عنوان ورودی VLM-B (بستهٔ `EvidencePackage` + تصویر + برش‌ها + heatmap/overlay) | `pipeline.py`, `vlm/` | — | ⬜ |
-| 3.4 | ساخت VLM-B پس از ممیزی با ۱۰ قاعدهٔ سیستمی بخش ۸.۳ و خروجی ساختاریافته `VLMReviewResult` | `layers/` یا `vlm/`, `pipeline.py` | — | ⬜ |
-| 3.5 | اعتبارسنجی خروجی VLM-B و Fallback در موتور سیاست (بررسی key_evidence_ids، عدم ساخت/حذف شاهد، assessment سازگار، پیام عمومی امن؛ ترمیم یک‌باره در خطا؛ Fallback روی شواهد کلاسیک) | `policy.py` (جدید), `pipeline.py` | — | ⬜ |
-| 3.6 | تست ترتیب فراخوانی‌ها با Mockهای قابل ردیابی (کلاسیک ← VLM-A ← ممیزی ← VLM-B ← سیاست؛ Fallback با حفظ شواهد) | `tests/` | — | ⬜ |
+| 3.1 | تفکیک VLM-A از تحلیل نهایی و حذف کامل هشدارهای کلاسیک/context از Prompt استخراج (main/repair/quality): پارامتر `context` در `analyze` برای سازگاری می‌ماند ولی نادیده گرفته می‌شود؛ جملهٔ «خلاصه شواهد لایه‌های قبلی» و بلوک context از prompt حذف شد؛ pipeline دیگر `context` نمی‌سازد/نمی‌فرستد؛ `_build_layer3_context` برای VLM-B (۳.۲/۳.۳) حفظ شد (ADR-062) | `layers/layer3_vlm.py`, `pipeline.py` | به‌روزرسانی/تست `test_layer3_vlm.py` (نبود context در prompt اصلی/ترمیم/کیفیت، یکسان‌بودن prompt با/بدون context، نبود pixel_risk/متادیتا) و `test_pipeline_e2e.py` (نبود context کلاسیک/EXIF/خطای لایه در prompt VLM؛ حفظ mime تصویر) — مجموع **۶۱۳ passed + ۱ deselected**، `ruff` پاک | ✅ انجام‌شده |
+| 3.2 | اتصال ممیزی پایتون به‌عنوان ورودی VLM-B (بستهٔ `EvidencePackage` + تصویر + برش‌ها + heatmap/overlay + شواهد ناموفق/انجام‌نشده + محدودیت‌ها) | `pipeline.py`, `vlm/` | — | ⬜ **بعدی** |
+| 3.3 | ساخت VLM-B پس از ممیزی با ۱۰ قاعدهٔ سیستمی بخش ۸.۳ و خروجی ساختاریافته `VLMReviewResult`؛ انتقال کامل بازرسی بصری/روایت از VLM-A به VLM-B | `layers/` یا `vlm/`, `pipeline.py` | — | ⬜ |
+| 3.4 | اعتبارسنجی خروجی VLM-B و Fallback در موتور سیاست (بررسی key_evidence_ids، عدم ساخت/حذف شاهد، assessment سازگار، پیام عمومی امن؛ ترمیم یک‌باره در خطا؛ Fallback روی شواهد کلاسیک) | `policy.py` (جدید), `pipeline.py` | — | ⬜ |
+| 3.5 | تست ترتیب فراخوانی‌ها با Mockهای قابل ردیابی (کلاسیک ← VLM-A ← ممیزی ← VLM-B ← سیاست؛ Fallback با حفظ شواهد) | `tests/` | — | ⬜ |
 
 ### مرحله‌های بعدی (بخش ۱۶ سند)
 
