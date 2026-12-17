@@ -1,12 +1,12 @@
 """Pydantic v2 data contracts exchanged between fraudguard layers.
 
 All models reject unknown fields (``extra="forbid"``) so contract drift fails fast.
-Layer 0 to 3 models; later layers extend this module in their own step.
+Layer 0 to 4 models plus the final ``AnalysisReport``.
 """
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 from enum import StrEnum
 from pathlib import Path
@@ -36,6 +36,20 @@ class MetadataState(StrEnum):
     EDITED = "edited"
     STRIPPED_MESSENGER = "stripped_messenger"
     STRIPPED_UNKNOWN = "stripped_unknown"
+
+
+class RiskLevel(StrEnum):
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+    CRITICAL = "critical"
+
+
+class Decision(StrEnum):
+    APPROVE = "approve"
+    MANUAL_REVIEW = "manual_review"
+    REJECT = "reject"
+    REFER_INSPECTION = "refer_inspection"
 
 
 class StrictModel(BaseModel):
@@ -186,3 +200,39 @@ class Layer3Report(StrictModel):
     mock: bool
     latency_ms: int = Field(default=0, ge=0)
     findings: list[Finding] = Field(default_factory=list)
+
+
+class Layer4Report(StrictModel):
+    status: LayerStatus = LayerStatus.OK
+    math_ok: bool | None = None
+    total_diff: Decimal | None = None
+    date_valid: bool | None = None
+    weights_used: dict[str, float] = Field(default_factory=dict)
+    risk_score: float = Field(default=0.0, ge=0, le=100)
+    risk_level: RiskLevel = RiskLevel.LOW
+    decision: Decision = Decision.MANUAL_REVIEW
+    findings: list[Finding] = Field(default_factory=list)
+
+
+class AnalysisReport(StrictModel):
+    run_id: str = Field(min_length=1)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    claim_id: str | None = None
+    layer0: Layer0Report
+    layer1: Layer1Report
+    layer2: Layer2Report
+    layer3: Layer3Report
+    layer4: Layer4Report
+    findings: list[Finding] = Field(default_factory=list)
+    risk_score: float = Field(ge=0, le=100)
+    risk_level: RiskLevel
+    decision: Decision
+    plain_report_fa: str
+    durations_ms: dict[str, int] = Field(default_factory=dict)
+
+    @field_validator("durations_ms")
+    @classmethod
+    def _non_negative_durations(cls, value: dict[str, int]) -> dict[str, int]:
+        if any(duration < 0 for duration in value.values()):
+            raise ValueError("durations_ms values must be non-negative")
+        return value

@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | آخرین به‌روزرسانی | 2026-12-17 |
-| قدم فعال | قدم ۴ — ویژگی I1 کامل، I2 بعدی |
-| وضعیت کلی | ۲۰۰ تست سبز؛ `persian.py` (نرمال‌سازی/پارس مبلغ و تاریخ شمسی) آماده است |
+| قدم فعال | قدم ۴ — ویژگی I2 کامل، I3 بعدی |
+| وضعیت کلی | ۲۱۵ تست سبز؛ `persian.py` و قرارداد/تنظیمات لایه ۴ آماده‌اند |
 
 راهنما: ✅ Done · 🟡 In Progress · ⬜ Todo · ⛔ Blocked
 
@@ -90,8 +90,8 @@
 | # | ویژگی | فایل‌ها | تست | وضعیت |
 |---|---|---|---|---|
 | I1 | `persian.py`: نرمال‌سازی ارقام/حروف، پارس مبلغ و تاریخ شمسی | `persian.py`, `pyproject.toml`, `requirements.txt` | `test_persian.py` — ۲۵ تست (مجموع ۲۰۰ passed) | ✅ |
-| I2 | قرارداد لایه ۴ و گزارش نهایی + تنظیمات وزن/آستانه | `schemas.py`, `config.py` | `test_schemas.py`, `test_config.py` | ⬜ **بعدی** |
-| I3 | ممیزی ریاضی/شمسی + یافته‌های `L4_*` | `layers/layer4_audit.py` | `test_layer4_audit.py` | ⬜ |
+| I2 | قرارداد لایه ۴ و گزارش نهایی + تنظیمات وزن/آستانه | `schemas.py`, `config.py` | `test_schemas.py`, `test_config.py` — ۱۵ تست (مجموع ۲۱۵ passed) | ✅ |
+| I3 | ممیزی ریاضی/شمسی + یافته‌های `L4_*` | `layers/layer4_audit.py` | `test_layer4_audit.py` | ⬜ **بعدی** |
 | I4 | امتیازدهی تطبیقی + سطح ریسک/تصمیم | `scoring.py` | `test_scoring.py` | ⬜ |
 | I5 | گزارش فارسی قطعی (`ReportComposer`) | `report.py` | `test_report.py` | ⬜ |
 | I6 | Orchestrator + تست E2E + جمع‌بندی اسناد | `pipeline.py` | `test_pipeline_e2e.py` | ⬜ |
@@ -152,5 +152,7 @@
 | 2026-12-17 | probe دستی لایه ۳ روی JPEG فاکتورمانند ۶۰۰×۸۰۰ | `status=ok`، `latency_ms=6797` | H6: استخراج ۲ ردیف، `declared_total=348000`، تاریخ/مهر/دست‌نویس خوانده شد و روایت فارسی برگشت (بخشی از pytest نیست) |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest` | **200 passed, 1 deselected** in 3.19s | I1: +۲۵ تست `persian.py` (نرمال‌سازی ارقام/حروف، پارس مبلغ با جداکننده/واحد/ممیز، پارس تاریخ شمسی معتبر/نامعتبر، قالب‌بندی فارسی) + وابستگی `jdatetime 6.1.1` |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | I1 |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest` | **215 passed, 1 deselected** in 11.83s | I2: +۱۵ تست قرارداد `Layer4Report`/`AnalysisReport`/`RiskLevel`/`Decision` و تنظیمات وزن/آستانه |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | I2 |
 
 > پس از هر قدم، یک ردیف جدید با خروجی خلاصه pytest اضافه شود (تعداد passed/failed و زمان).

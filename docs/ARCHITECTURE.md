@@ -96,7 +96,7 @@ insurance-fraud-mvp/
 ├── src/fraudguard/
 │   ├── __init__.py                 # ✅
 │   ├── config.py                   # ✅ تنظیمات و آستانه‌ها (Pydantic Settings)
-│   ├── schemas.py                  # ✅ لایه‌های ۰ تا ۳ (تکمیل تدریجی در قدم‌های بعد)
+│   ├── schemas.py                  # ✅ لایه‌های ۰ تا ۴ + AnalysisReport (Pydantic v2)
 │   ├── imaging.py                  # ✅ بارگذاری امن، pHash، همینگ
 │   ├── archive.py                  # ✅ آرشیو JSON با نوشتن اتمیک
 │   ├── persian.py                  # ✅ نرمال‌سازی ارقام/حروف، پارس مبلغ و تاریخ شمسی (jdatetime)
@@ -256,7 +256,7 @@ class BasePixelForensicsDetector(ABC):
 
 `pipeline.py` تنها جایی است که لایه‌ها را می‌شناسد: اعتبارسنجی ورودی، اجرای ترتیبی، گرفتن خطای هر لایه به‌صورت جدا، فراخوانی scorer و composer، به‌روزرسانی آرشیو، و بازگشت `AnalysisReport`. ثبت زمان هر لایه (`duration_ms`) برای تب آزمایشگاه.
 
-## ۶. مدل داده (`schemas.py` — لایه ۰ تا ۳ پیاده شده؛ بقیه در قدم‌های بعد)
+## ۶. مدل داده (`schemas.py` — لایه ۰ تا ۴ و گزارش نهایی پیاده شده)
 
 | مدل | فیلدهای کلیدی | نکته |
 |---|---|---|
@@ -270,8 +270,8 @@ class BasePixelForensicsDetector(ABC):
 | `Layer3Report` | `status`, `extraction`, `narrative_fa`, `model`, `mock`, `latency_ms`, `findings` | ✅ H1؛ `latency_ms >= 0` |
 | `InvoiceExtraction` | `vendor_name`, `invoice_number`, `issue_date_raw`, `items`, `declared_total`, `stamps`, `handwritten` | ✅ H1؛ ادعا، نه حقیقت |
 | `InvoiceItem` | `description`, `quantity`, `unit_price`, `line_total` | ✅ H1؛ مقادیر عددی `Decimal \| None` |
-| `Layer4Report` | `math_ok`, `total_diff`, `date_valid`, `weights_used`, `risk_score`, `risk_level`, `decision` | |
-| `AnalysisReport` | همه گزارش‌ها + `findings`, `risk_score`, `decision`, `plain_report_fa`, `run_id`, `created_at` | خروجی نهایی |
+| `Layer4Report` | `status`, `math_ok`, `total_diff`, `date_valid`, `weights_used`, `risk_score`, `risk_level`, `decision`, `findings` | ✅ I2؛ `RiskLevel` و `Decision` enum؛ `risk_score ∈ [0,100]` |
+| `AnalysisReport` | `run_id`, `created_at`, `claim_id`, `layer0..layer4`, `findings`, `risk_score`, `risk_level`, `decision`, `plain_report_fa`, `durations_ms` | ✅ I2؛ `created_at` UTC-aware؛ `durations_ms` نامنفی |
 
 قواعد:
 

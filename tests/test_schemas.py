@@ -9,8 +9,10 @@ import pytest
 from pydantic import ValidationError
 
 from fraudguard.schemas import (
+    AnalysisReport,
     AnalysisRequest,
     ArchiveEntry,
+    Decision,
     DuplicateCandidate,
     Finding,
     Hotspot,
@@ -21,9 +23,11 @@ from fraudguard.schemas import (
     Layer1Report,
     Layer2Report,
     Layer3Report,
+    Layer4Report,
     LayerStatus,
     MetadataState,
     PixelForensicsResult,
+    RiskLevel,
     Severity,
     TimestampAnomaly,
 )
@@ -403,3 +407,121 @@ def test_layer3_report_dump_json_contains_expected_keys() -> None:
     assert '"declared_total":"250001.00"' in dumped
     assert '"mock":true' in dumped
     assert '"status":"ok"' in dumped
+
+
+def _analysis_report(**overrides: object) -> AnalysisReport:
+    payload: dict[str, object] = {
+        "run_id": "run-1",
+        "created_at": datetime(2026, 12, 17, 10, 0, tzinfo=UTC),
+        "claim_id": "claim-1",
+        "layer0": Layer0Report(
+            blur_score=12.5, is_blurry=False, phash_hex="0123456789abcdef"
+        ),
+        "layer1": Layer1Report(metadata_state=MetadataState.INTACT),
+        "layer2": Layer2Report(heatmap_path="artifacts/run-1/heatmap.png"),
+        "layer3": Layer3Report(
+            extraction=_extraction(),
+            narrative_fa="روایت",
+            model="mock-vlm",
+            mock=True,
+            latency_ms=15,
+        ),
+        "layer4": Layer4Report(
+            math_ok=True,
+            total_diff=Decimal("0"),
+            date_valid=True,
+            weights_used={"l1": 0.2, "l2": 0.25, "l3": 0.2, "l4": 0.35},
+            risk_score=18.5,
+            risk_level=RiskLevel.LOW,
+            decision=Decision.APPROVE,
+        ),
+        "findings": [_finding()],
+        "risk_score": 18.5,
+        "risk_level": RiskLevel.LOW,
+        "decision": Decision.APPROVE,
+        "plain_report_fa": "گزارش فارسی ساده.",
+        "durations_ms": {"layer0": 3, "layer1": 1, "layer2": 20, "layer3": 15, "layer4": 0},
+    }
+    payload.update(overrides)
+    return AnalysisReport.model_validate(payload)
+
+
+def test_layer4_report_defaults() -> None:
+    report = Layer4Report()
+    assert report.status is LayerStatus.OK
+    assert report.math_ok is None
+    assert report.total_diff is None
+    assert report.date_valid is None
+    assert report.weights_used == {}
+    assert report.risk_score == 0.0
+    assert report.risk_level is RiskLevel.LOW
+    assert report.decision is Decision.MANUAL_REVIEW
+    assert report.findings == []
+
+
+def test_risk_and_decision_enum_values() -> None:
+    assert [level.value for level in RiskLevel] == ["low", "medium", "high", "critical"]
+    assert [decision.value for decision in Decision] == [
+        "approve",
+        "manual_review",
+        "reject",
+        "refer_inspection",
+    ]
+
+
+def test_analysis_report_round_trip() -> None:
+    report = _analysis_report()
+    restored = AnalysisReport.model_validate_json(report.model_dump_json(indent=2))
+    assert restored == report
+    assert restored.layer4.total_diff == Decimal("0")
+    assert restored.created_at == datetime(2026, 12, 17, 10, 0, tzinfo=UTC)
+    assert restored.durations_ms["layer3"] == 15
+
+
+def test_analysis_report_created_at_defaults_to_utc_aware() -> None:
+    report = _analysis_report()
+    report = AnalysisReport.model_validate(
+        {**report.model_dump(exclude={"created_at"}), "layer3": report.layer3}
+    )
+    assert report.created_at.tzinfo is UTC
+
+
+@pytest.mark.parametrize(
+    ("model", "payload"),
+    [
+        (Layer4Report, {"risk_score": 10.0, "extra": 1}),
+        (AnalysisReport, {"run_id": "r", "unexpected": True}),
+    ],
+)
+def test_layer4_models_reject_extra_fields(model: type, payload: dict[str, object]) -> None:
+    with pytest.raises(ValidationError):
+        model.model_validate(payload)
+
+
+@pytest.mark.parametrize("score", [-0.1, 100.1])
+def test_layer4_report_rejects_out_of_range_risk_score(score: float) -> None:
+    with pytest.raises(ValidationError):
+        Layer4Report(risk_score=score)
+
+
+@pytest.mark.parametrize("score", [-0.1, 100.1])
+def test_analysis_report_rejects_out_of_range_risk_score(score: float) -> None:
+    with pytest.raises(ValidationError):
+        _analysis_report(risk_score=score)
+
+
+def test_analysis_report_accepts_boundary_risk_scores() -> None:
+    low = _analysis_report(risk_score=0.0, layer4=Layer4Report(risk_score=0.0))
+    high = _analysis_report(risk_score=100.0, layer4=Layer4Report(risk_score=100.0))
+    assert low.risk_score == 0.0
+    assert high.risk_score == 100.0
+
+
+def test_analysis_report_rejects_negative_duration() -> None:
+    with pytest.raises(ValidationError):
+        _analysis_report(durations_ms={"layer0": -1})
+
+
+def test_analysis_report_rejects_empty_run_id() -> None:
+    with pytest.raises(ValidationError):
+        _analysis_report(run_id="")

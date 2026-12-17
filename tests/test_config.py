@@ -62,3 +62,33 @@ def test_dotenv_file_is_loaded(tmp_path: Path) -> None:
 
     assert s.vlm_model == "from-dotenv"
     assert s.vlm_mock_mode is False
+
+
+def test_scoring_defaults() -> None:
+    s = Settings(_env_file=None)
+    assert s.weights_base == {"l1": 0.20, "l2": 0.25, "l3": 0.20, "l4": 0.35}
+    assert s.weights_edited == {"l1": 0.22, "l2": 0.22, "l3": 0.20, "l4": 0.36}
+    assert s.weights_stripped == {"l1": 0.06, "l2": 0.32, "l3": 0.26, "l4": 0.36}
+    for weights in (s.weights_base, s.weights_edited, s.weights_stripped):
+        assert set(weights) == {"l1", "l2", "l3", "l4"}
+        assert sum(weights.values()) == pytest.approx(1.0)
+    assert 0 < s.risk_threshold_medium < s.risk_threshold_high < s.risk_threshold_critical <= 100
+    assert s.duplicate_penalty == 12.0
+
+
+def test_scoring_env_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FRAUDGUARD_RISK_THRESHOLD_MEDIUM", "30")
+    monkeypatch.setenv("FRAUDGUARD_RISK_THRESHOLD_HIGH", "55")
+    monkeypatch.setenv("FRAUDGUARD_RISK_THRESHOLD_CRITICAL", "80")
+    monkeypatch.setenv("FRAUDGUARD_DUPLICATE_PENALTY", "15.5")
+    monkeypatch.setenv(
+        "FRAUDGUARD_WEIGHTS_BASE", '{"l1": 0.1, "l2": 0.2, "l3": 0.3, "l4": 0.4}'
+    )
+
+    s = Settings(_env_file=None)
+
+    assert s.risk_threshold_medium == 30.0
+    assert s.risk_threshold_high == 55.0
+    assert s.risk_threshold_critical == 80.0
+    assert s.duplicate_penalty == 15.5
+    assert s.weights_base == {"l1": 0.1, "l2": 0.2, "l3": 0.3, "l4": 0.4}
