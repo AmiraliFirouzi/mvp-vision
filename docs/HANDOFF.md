@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | آخرین به‌روزرسانی | 2026-12-18 |
-| وضعیت | **مرجع اصلی از 2026-12-18: سند `insurance-fraud-zero-training-mvp-plan.md` (محیط محلی `C:\Users\ASUS\.opencode\plan\`، ADR-050)**. وضعیت جدید: مرحله‌های ۱.۲ (یکسان‌سازی Mock، ADR-051) ✅، ۱.۳ (اختلاف‌های مالی، ADR-052) ✅، ۱.۴ (حفظ شواهد در ترمیم، ADR-053) ✅ و ۱.۵ (وضعیت مستقل زیربررسی‌ها، ADR-054) ✅ — **۵۷۳ تست سبز (+۱ integration deselected)**، `ruff check .` پاک؛ `.env` محلی روی Gemini با مدل `gemini-3.1-flash-lite`؛ تاریخچهٔ تکمیل‌شدهٔ گام‌های قبلی تا گام ۱۴ (ADR-035..049) در همین سند و `PROGRESS.md` حفظ شده است |
-| قدم بعدی | **مرحلهٔ ۱.۶ سند (WIP=1)**: کاهش ذخیرهٔ اطلاعات حساس (`store_raw_vlm=false` پیش‌فرض، عدم نمایش عمومی پاسخ خام، ماسک کد ملی/نام/اطلاعات پزشکی، عدم ثبت API Key، سیاست نگهداری آرتیفکت‌ها)؛ پس از آن مرحلهٔ ۲ (استانداردسازی شواهد در `schemas.py` و `EvidencePackage`)؛ ثبت وضعیت و لیست بررسی بعدی در `PROGRESS.md` بخش «طرح جدید تشخیص تقلب بدون آموزش» |
+| وضعیت | **مرجع اصلی از 2026-12-18: سند `insurance-fraud-zero-training-mvp-plan.md` (محیط محلی `C:\Users\ASUS\.opencode\plan\`، ADR-050)**. وضعیت جدید: **مرحلهٔ ۱ (اصلاح پایه) کامل** — ۱.۲ Mock/Client Factory (ADR-051)، ۱.۳ اختلاف‌های مالی (ADR-052)، ۱.۴ حفظ شواهد در ترمیم (ADR-053)، ۱.۵ وضعیت مستقل زیربررسی‌ها (ADR-054)، ۱.۶ کاهش ذخیرهٔ اطلاعات حساس (ADR-055) — **۵۸۴ تست سبز (+۱ integration deselected)**، `ruff check .` پاک؛ `.env` محلی روی Gemini با مدل `gemini-3.1-flash-lite`؛ تاریخچهٔ تکمیل‌شدهٔ گام‌های قبلی تا گام ۱۴ (ADR-035..049) در همین سند و `PROGRESS.md` حفظ شده است |
+| قدم بعدی | **مرحلهٔ ۲.۱ سند (WIP=1)**: استانداردسازی شواهد با افزودن `EvidenceItem` در `schemas.py` (بخش ۵.۲ سند) و اتصال تدریجی خروجی Detectorها/زیربررسی‌ها؛ سپس ۲.۲ `AuditCheck`، ۲.۳ `EvidencePackage`، ۲.۴ امتیاز خام Detectorها، ۲.۵ قابلیت اجرا/محدودیت روش‌ها، ۲.۶ خروجی عمومی/داخلی؛ ثبت وضعیت و لیست بررسی بعدی در `PROGRESS.md` بخش «طرح جدید تشخیص تقلب بدون آموزش» |
 
 این سند طوری نوشته شده که یک سشن جدید بدون خواندن تاریخچه گفتگو بتواند ادامه دهد. قبل از هر کاری، سند اصلی `insurance-fraud-zero-training-mvp-plan.md`، بخش «طرح جدید تشخیص تقلب بدون آموزش» در `PROGRESS.md` و ADR-050/051 در `DECISIONS.md` را بخوانید. بخش‌های ۱ تا ۷ این فایل تاریخچهٔ وضعیت تا گام ۱۴ (پیش از تغییر معماری) هستند؛ وضعیت جاری طرح جدید در `PROGRESS.md` ثبت می‌شود.
 
@@ -15,6 +15,8 @@
 **نکتهٔ جدید (۱.۴، ADR-053):** در `layer3_vlm.analyze` پاسخ ترمیم دیگر جای یافته‌های بصری قبلی را بی‌صدا نمی‌گیرد: `_merge_visual_anomalies` موارد قبلی را نگه می‌دارد و فقط موارد جدید (بر اساس `(code, location_hint)`) را اضافه می‌کند؛ برای پاسخ نامعتبر JSON هم `_salvage_visual_anomalies` موارد معتبر `visual_anomalies` را نجات می‌دهد و در صورت شکست ترمیم، همان یافته‌ها در `Layer3Report(status=ERROR, findings=...)` حفظ می‌شوند.
 
 **نکتهٔ جدید (۱.۵، ADR-054):** `CheckStatus` (`passed/found/error/skipped/not_applicable`) در `schemas.py` و فیلد `Layer3Report.subcheck_status` اضافه شد؛ در گزارش‌های موفق لایه ۳ کلیدهای `typography` و `digit_scripts` وضعیت مستقل خود را دارند (مثلاً `error` با «یافته‌ای نیست» اشتباه نمی‌شود). `inspect_identity_typography` و `_digit_script_finding` اکنون `(CheckStatus, list[Finding])` برمی‌گردانند و `ReportComposer` زیربررسی‌های `error` را در خط «توجه: این بررسی‌ها با خطا مواجه شدند» فهرست می‌کند (با برچسب‌های «تایپوگرافی نام» و «بازبینی خط ارقام»).
+
+**نکتهٔ جدید (۱.۶، ADR-055):** `Settings.store_raw_vlm=False` پیش‌فرض است و `vlm_raw.json` فقط با فعال‌سازی صریح نوشته می‌شود (با ماسک PII و redact سکرت). کپی ذخیره‌شدهٔ `report.json` با `privacy.sanitize_artifact_payload` ماسک می‌شود (نام‌ها/کد ملی/توضیح اقلام/مهر/روایت/بخش روایت `plain_report_fa`) ولی `AnalysisReport` برگشتی در حافظه کامل می‌ماند؛ لاگ‌ها PII ندارند و نام فایل در لاگ هش می‌شود؛ `artifact_retention_days=30` و `retention.prune_old_artifacts` در پایان هر تحلیل آرتیفکت‌های قدیمی را پاک می‌کند؛ `compare_vlm_models` دیگر به‌صورت پیش‌فرض raw ذخیره نمی‌کند (`--store-raw-vlm` اختیاری).
 
 ## ۱. وضعیت دقیق فعلی
 

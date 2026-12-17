@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
 import re
 from datetime import date
 from decimal import Decimal
@@ -18,6 +19,7 @@ from fraudguard.archive import PhashArchive
 from fraudguard.config import Settings
 from fraudguard.imaging import UnreadableImageError
 from fraudguard.pipeline import run_analysis
+from fraudguard.privacy import sanitize_artifact_payload
 from fraudguard.schemas import (
     AnalysisReport,
     AnalysisRequest,
@@ -166,9 +168,11 @@ def test_full_pipeline_with_scripted_vlm_approves_clean_invoice(tmp_path: Path) 
     assert (settings.artifacts_dir / "run-clean-1" / "heatmap.png").exists()
     report_file = settings.artifacts_dir / "run-clean-1" / "report.json"
     assert report_file.is_file()
-    assert json.loads(report_file.read_text(encoding="utf-8")) == json.loads(
-        report.model_dump_json()
-    )
+    stored_report = json.loads(report_file.read_text(encoding="utf-8"))
+    assert stored_report == sanitize_artifact_payload(report.model_dump(mode="json"))
+    assert stored_report["layer3"]["extraction"]["vendor_name"] == "***"
+    assert report.layer3.extraction is not None
+    assert report.layer3.extraction.vendor_name == "داروخانه نمونه"
     assert report.layer3.status is LayerStatus.OK
     assert report.layer3.model == "scripted-vlm"
     assert report.layer3.mock is False
@@ -693,7 +697,10 @@ class _QueueClient(VLMClient):
 
 def test_pipeline_script_check_adds_finding_and_trace(tmp_path: Path) -> None:
     settings = _settings(
-        tmp_path, vlm_script_check=True, vlm_typography_check=False
+        tmp_path,
+        vlm_script_check=True,
+        vlm_typography_check=False,
+        store_raw_vlm=True,
     )
     main_payload = json.loads(_payload())
     main_payload["extraction"]["holder_name"] = "سارا محمدی"
@@ -730,7 +737,7 @@ def test_pipeline_script_check_adds_finding_and_trace(tmp_path: Path) -> None:
 def test_vlm_raw_artifact_is_written_and_sanitized(tmp_path: Path) -> None:
     secret = "custom-secret-value-987654"
     google_shape = "AIza" + "B" * 35
-    settings = _settings(tmp_path, vlm_api_key=secret)
+    settings = _settings(tmp_path, vlm_api_key=secret, store_raw_vlm=True)
     payload = _payload(
         narrative=f"echo {secret} api_key=plain123 {google_shape}"
     )
@@ -762,7 +769,7 @@ def test_vlm_raw_artifact_records_sanitized_error_on_vlm_failure(
     tmp_path: Path,
 ) -> None:
     secret = "custom-secret-value-987654"
-    settings = _settings(tmp_path, vlm_api_key=secret)
+    settings = _settings(tmp_path, vlm_api_key=secret, store_raw_vlm=True)
     client = _ScriptedClient(VLMError(f"provider rejected {secret}"))
 
     report = run_analysis(
@@ -781,6 +788,118 @@ def test_vlm_raw_artifact_records_sanitized_error_on_vlm_failure(
     data = json.loads(raw_text)
     assert data["calls"][0]["stage"] == "main"
     assert "***" in data["calls"][0]["error"]
+
+
+def test_raw_vlm_off_by_default_masks_pii_when_enabled_and_prunes_old_artifacts(
+    tmp_path: Path,
+) -> None:
+    artifacts = tmp_path / "artifacts"
+    old_dir = artifacts / "old-run"
+    old_dir.mkdir(parents=True)
+    (old_dir / "report.json").write_text("{}", encoding="utf-8")
+    old_ts = 1_700_000_000.0
+    os.utime(old_dir / "report.json", (old_ts, old_ts))
+    os.utime(old_dir, (old_ts, old_ts))
+    pii_payload = json.dumps(
+        {
+            "extraction": {
+                "vendor_name": "داروخانه نمونه",
+                "holder_name": "سارا محمدی",
+                "national_id_raw": "۰۴۹۹۳۷۰۸۹۹",
+                "invoice_number": "A-123",
+                "issue_date_raw": CLEAN_DATE,
+                "items": [
+                    {
+                        "description": "قرص استامینوفن",
+                        "quantity": "2",
+                        "unit_price": "125000.50",
+                        "line_total": "250001.00",
+                    }
+                ],
+                "declared_total": "250001.00",
+                "stamps": ["مهر داروخانه"],
+                "handwritten": False,
+            },
+            "narrative_fa": "بیمار سارا محمدی داروی استامینوفن مصرف کرده است.",
+        },
+        ensure_ascii=False,
+    )
+
+    default_settings = _settings(
+        tmp_path,
+        artifacts_dir=artifacts,
+        archive_path=tmp_path / "default-archive.json",
+        vlm_typography_check=False,
+    )
+    default_report = run_analysis(
+        _request(),
+        settings=default_settings,
+        client=_ScriptedClient(pii_payload),
+        run_id="run-default-privacy",
+        today=TODAY,
+    )
+
+    assert not (artifacts / "run-default-privacy" / "vlm_raw.json").exists()
+    assert not old_dir.exists()
+    assert default_report.layer3.extraction is not None
+    assert default_report.layer3.extraction.holder_name == "سارا محمدی"
+    for stored_path in (
+        artifacts / "run-default-privacy" / "report.json",
+    ):
+        stored_text = stored_path.read_text(encoding="utf-8")
+        for sensitive in (
+            "سارا محمدی",
+            "۰۴۹۹۳۷۰۸۹۹",
+            "قرص استامینوفن",
+            "بیمار سارا محمدی",
+            "مهر داروخانه",
+            "داروخانه نمونه",
+        ):
+            assert sensitive not in stored_text
+        stored_json = json.loads(stored_text)
+        assert stored_json["layer3"]["extraction"]["holder_name"] == "***"
+        assert stored_json["layer3"]["extraction"]["national_id_raw"] == "۰۴۹*****۹۹"
+        assert (
+            stored_json["layer3"]["extraction"]["items"][0]["description"] == "***"
+        )
+        assert stored_json["layer3"]["narrative_fa"] == "***"
+        assert "***" in stored_json["plain_report_fa"]
+
+    opt_in_settings = _settings(
+        tmp_path,
+        artifacts_dir=artifacts,
+        archive_path=tmp_path / "optin-archive.json",
+        store_raw_vlm=True,
+        vlm_typography_check=False,
+    )
+    run_analysis(
+        _request(),
+        settings=opt_in_settings,
+        client=_ScriptedClient(pii_payload),
+        run_id="run-optin-privacy",
+        today=TODAY,
+    )
+
+    raw_text = (
+        artifacts / "run-optin-privacy" / "vlm_raw.json"
+    ).read_text(encoding="utf-8")
+    for sensitive in (
+        "سارا محمدی",
+        "۰۴۹۹۳۷۰۸۹۹",
+        "قرص استامینوفن",
+        "بیمار سارا محمدی",
+        "مهر داروخانه",
+    ):
+        assert sensitive not in raw_text
+    raw_data = json.loads(raw_text)
+    response = json.loads(raw_data["calls"][0]["response_text"])
+    assert response["extraction"]["holder_name"] == "***"
+    assert response["extraction"]["vendor_name"] == "***"
+    assert response["extraction"]["national_id_raw"] == "۰۴۹*****۹۹"
+    assert response["extraction"]["items"][0]["description"] == "***"
+    assert response["extraction"]["items"][0]["line_total"] == "250001.00"
+    assert response["extraction"]["stamps"] == ["***"]
+    assert response["narrative_fa"] == "***"
 
 
 def test_failed_vlm_analysis_is_not_archived(tmp_path: Path) -> None:

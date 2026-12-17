@@ -14,6 +14,8 @@ def test_defaults() -> None:
     assert s.archive_path == Path("data/archive.json")
     assert s.artifacts_dir == Path("artifacts")
     assert s.log_dir == Path("logs")
+    assert s.store_raw_vlm is False
+    assert s.artifact_retention_days == 30
     assert s.max_image_pixels == 50_000_000
     assert s.vlm_mock_mode is True
     assert s.vlm_mock_sidecar_dir == Path("samples")
@@ -32,6 +34,8 @@ def test_env_override(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("FRAUDGUARD_ARCHIVE_PATH", "tmp/custom-archive.json")
     monkeypatch.setenv("FRAUDGUARD_ARTIFACTS_DIR", "tmp/custom-artifacts")
     monkeypatch.setenv("FRAUDGUARD_LOG_DIR", "tmp/custom-logs")
+    monkeypatch.setenv("FRAUDGUARD_STORE_RAW_VLM", "true")
+    monkeypatch.setenv("FRAUDGUARD_ARTIFACT_RETENTION_DAYS", "7")
     monkeypatch.setenv("FRAUDGUARD_VLM_MOCK_MODE", "false")
     monkeypatch.setenv("FRAUDGUARD_VLM_MOCK_SIDECAR_DIR", "tmp/custom-sidecars")
     monkeypatch.setenv("FRAUDGUARD_VLM_BASE_URL", "https://example.invalid/v1")
@@ -49,6 +53,8 @@ def test_env_override(monkeypatch: pytest.MonkeyPatch) -> None:
     assert s.archive_path == Path("tmp/custom-archive.json")
     assert s.artifacts_dir == Path("tmp/custom-artifacts")
     assert s.log_dir == Path("tmp/custom-logs")
+    assert s.store_raw_vlm is True
+    assert s.artifact_retention_days == 7
     assert s.vlm_mock_mode is False
     assert s.vlm_mock_sidecar_dir == Path("tmp/custom-sidecars")
     assert s.vlm_base_url == "https://example.invalid/v1"
@@ -78,6 +84,11 @@ def test_invalid_value_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
 
     with pytest.raises(ValueError):
         Settings(_env_file=None)
+
+
+def test_artifact_retention_days_must_be_positive() -> None:
+    with pytest.raises(ValueError):
+        Settings(_env_file=None, artifact_retention_days=0)
 
 
 def test_dotenv_file_is_loaded(tmp_path: Path) -> None:

@@ -24,6 +24,8 @@ class Settings(BaseSettings):
     archive_path: Path = Path("data/archive.json")
     artifacts_dir: Path = Path("artifacts")
     log_dir: Path = Path("logs")
+    store_raw_vlm: bool = False
+    artifact_retention_days: int = Field(default=30, ge=1)
     max_image_pixels: int = 50_000_000
     vlm_mock_mode: bool = True
     vlm_mock_sidecar_dir: Path | None = Path("samples")

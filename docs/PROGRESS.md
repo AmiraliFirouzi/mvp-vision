@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | آخرین به‌روزرسانی | 2026-12-18 |
-| قدم فعال | **طرح جدید بدون آموزش (`insurance-fraud-zero-training-mvp-plan.md`، ADR-050)**: مرحلهٔ ۱.۲ (یکسان‌سازی Mock، ADR-051) ✅ + ۱.۳ (اختلاف‌های مالی، ADR-052) ✅ + ۱.۴ (حفظ شواهد در ترمیم، ADR-053) ✅ + ۱.۵ (ثبت وضعیت مستقل زیربررسی‌ها، ADR-054) ✅ — ۵۷۳ تست سبز (+۱ integration deselected)، `ruff check .` پاک؛ قدم بعدی: ۱.۶ کاهش ذخیرهٔ اطلاعات حساس |
+| قدم فعال | **طرح جدید بدون آموزش (`insurance-fraud-zero-training-mvp-plan.md`، ADR-050)**: مرحلهٔ ۱ (اصلاح پایه) کامل ✅ — ۱.۲ Mock/Client Factory (ADR-051)، ۱.۳ اختلاف‌های مالی (ADR-052)، ۱.۴ حفظ شواهد در ترمیم (ADR-053)، ۱.۵ وضعیت مستقل زیربررسی‌ها (ADR-054)، ۱.۶ کاهش ذخیرهٔ اطلاعات حساس (ADR-055)؛ ۱.۱ ادعاییِ مقایسه در لیست بررسی بعدی. **۵۸۴ تست سبز** (+۱ integration deselected)، `ruff check .` پاک؛ قدم بعدی: مرحلهٔ ۲.۱ افزودن `EvidenceItem` |
 | وضعیت کلی | ۵۵۶ تست سبز: Phase 1..6 (ADR-029..034) + گام ۱ (هویت خام/خط ارقام، ADR-035) + گام ۲ (کدهای بصری، ADR-036) + گام ۳ (تایپوگرافی نام، ADR-037) + گام ۴ (قرارداد ستون‌ها/ترمیم کیفیت، ADR-038) + گام ۵ (ممیزی پرداخت چندجزئی عمومی، ADR-039/040) + گام ۶ (آرشیو/تکرار claim-aware، ADR-041) + گام ۷ (پاسخ خام VLM + ابزار مقایسه مدل‌ها؛ ADR-042) + گام ۸ (جابه‌جایی نقش‌های پرداخت؛ ADR-043) + گام ۹ (Golden Set + ارزیاب آفلاین؛ ADR-044) + گام ۱۰ (Golden Set ۸ نمونه‌ای + Paint؛ ADR-045) + گام ۱۱ (`--real`؛ ADR-046) + گام ۱۲ (پاس خط ارقام + payable؛ ADR-047) + گام ۱۳ (کالیبراسیون مهر/غیرمالی + انتظار real؛ ADR-048) + گام ۱۴ (سنجش پایداری `--repeat` و متریک‌های stability؛ ADR-049)؛ `.env` محلی روی Gemini (`gemini-3.1-flash-lite`)؛ ارزیاب واقعی تک‌اجرا: ۸/۸؛ repeat=2: ۷/۸ strict با decision_stability=1.0 و precision/recall=1.0؛ رجیستر کامل پیشنهادها و وضعیت‌ها در همین سند |
 
 راهنما: ✅ Done · 🟡 In Progress · ⬜ Todo · ⛔ Blocked
@@ -21,14 +21,24 @@
 | 1.3 | جداسازی اختلاف‌های مالی: حذف `total_diff` عمومی و افزودن `items_subtotal_diff`، `subtotal_payable_diff`، `claim_document_diff` (فقط در نقض تلورانس پر می‌شوند؛ گزارش فقط اختلاف غیرصفر را با برچسب همان بررسی چاپ می‌کند) + Regression نمونهٔ بیمارستان با `-850000` (ADR-052) | `schemas.py`, `layers/layer4_audit.py`, `report.py`, `scoring.py`, `tests/` | +۲ تست Regression بیمارستان (audit + report) و به‌روزرسانی تست‌های `test_layer4_audit.py`, `test_report.py`, `test_scoring.py`, `test_schemas.py`, `test_pipeline_e2e.py` — مجموع **۵۶۳ passed + ۱ deselected**، `ruff` پاک | ✅ انجام‌شده |
 | 1.4 | حفظ شواهد بصری در ترمیم VLM-A: ادغام یافته‌های بصری پاسخ قبلی با پاسخ ترمیم (dedup بر اساس `(code, location_hint)`، حفظ مشاهدهٔ اولیه)، نجات موارد معتبر `visual_anomalies` از پاسخ نامعتبر JSON و حفظ آن‌ها در مسیر ERROR (ADR-053) | `layers/layer3_vlm.py` (`_anomaly_key`, `_merge_visual_anomalies`, `_salvage_visual_anomalies`، ادغام در `quality_repair`/`repair`/مسیر ERROR) | +۴ تست در `tests/test_layer3_vlm.py` (حفظ یافته در ترمیم کیفیت، dedup + یافته جدید، نجات از پاسخ نامعتبر، حفظ در شکست ترمیم) — مجموع **۵۶۷ passed + ۱ deselected**، `ruff` پاک | ✅ انجام‌شده |
 | 1.5 | ثبت وضعیت مستقل زیربررسی‌ها: افزودن `CheckStatus` (`passed/found/error/skipped/not_applicable`) و `Layer3Report.subcheck_status` برای کلیدهای `typography` و `digit_scripts`؛ برگرداندن `(status, findings)` از `inspect_identity_typography` و `_digit_script_finding`؛ ثبت `ERROR` در گزارش فارسی برای زیربررسی‌های خطادار (ADR-054) | `schemas.py` (`CheckStatus`, `Layer3Report.subcheck_status`), `layers/typography.py`, `layers/layer3_vlm.py`, `report.py` | +۶ تست جدید/به‌روزرسانی در `test_typography.py`, `test_layer3_vlm.py`, `test_report.py`, `test_schemas.py` — مجموع **۵۷۳ passed + ۱ deselected**، `ruff` پاک | ✅ انجام‌شده |
-| 1.6 | کاهش ذخیرهٔ اطلاعات حساس: `store_raw_vlm=false` پیش‌فرض، عدم نمایش عمومی پاسخ خام، ماسک کد ملی/نام/اطلاعات پزشکی، عدم ثبت API Key، سیاست نگهداری آرتیفکت‌ها | `config.py`, `pipeline.py`, `logs.py`, `scripts/compare_vlm_models.py`, `app.py` | — | ⬜ **بعدی** |
+| 1.6 | کاهش ذخیرهٔ اطلاعات حساس: `store_raw_vlm=False` پیش‌فرض و عدم نوشتن `vlm_raw.json`؛ در حالت فعال‌سازی ماسک نام/کد ملی/اطلاعات پزشکی در ردیابی خام؛ ماسک PII در کپی ذخیره‌شدهٔ `report.json` (در حافظه دست‌نخورده)؛ حذف PII از لاگ‌ها و هش نام فایل؛ ماسک کد ملی در متن‌های آزاد findings؛ حذف raw از خروجی پیش‌فرض `compare_vlm_models` (`--store-raw-vlm` اختیاری)؛ سیاست نگهداری آرتیفکت‌ها `artifact_retention_days=30` + `prune_old_artifacts` خودکار (ADR-055) | `config.py` (`store_raw_vlm`, `artifact_retention_days`), `privacy.py` (جدید), `retention.py` (جدید), `pipeline.py`, `scripts/compare_vlm_models.py`, `.env.example` | +۱۱ تست جدید/به‌روزرسانی در `test_privacy.py` (جدید), `test_config.py`, `test_pipeline_e2e.py`, `test_compare_models.py`, `test_logs.py` — مجموع **۵۸۴ passed + ۱ deselected**، `ruff` پاک | ✅ انجام‌شده |
+
+### مرحلهٔ ۲: استانداردسازی شواهد (بخش‌های ۵ و ۱۶ سند)
+
+| # | ویژگی | فایل‌ها | تست | وضعیت |
+|---|---|---|---|---|
+| 2.1 | افزودن `EvidenceItem` (با `CheckStatus` موجود، `raw_metrics`، `bbox`، `applicable`، `applicability_reason_fa`، `limitations_fa`، `image_artifact_path`) به `schemas.py` و تبدیل تدریجی خروجی Detectorها/زیربررسی‌ها | `schemas.py`, `layers/`, `pixel/` | — | ⬜ **بعدی** |
+| 2.2 | افزودن `AuditCheck` و ثبت فرمول/مقدار واقعی/انتظاری/اختلاف/تلورانس/منبع/وضعیت برای هر ممیزی L4 | `schemas.py`, `layers/layer4_audit.py` | — | ⬜ |
+| 2.3 | افزودن `EvidencePackage` (analysis_id، image_quality، classical_evidence، extraction، audit_checks، missing_checks، analysis_coverage، archive_matches) | `schemas.py`, `pipeline.py` | — | ⬜ |
+| 2.4 | ذخیرهٔ امتیاز خام هر Detector در خروجی استاندارد | `pixel/`, `layers/` | — | ⬜ |
+| 2.5 | ثبت قابلیت اجرا و محدودیت هر روش (`applicable`، `applicability_reason_fa`، `limitations_fa`) | `pixel/`, `layers/` | — | ⬜ |
+| 2.6 | ساخت خروجی عمومی و داخلی (`PublicResult`، `InternalResult` و مدل‌های مرتبط در `schemas.py`) | `schemas.py` | — | ⬜ |
 
 ### مرحله‌های بعدی (بخش ۱۶ سند)
 
 | مرحله | عنوان | وضعیت |
 |---|---|---|
-| ۲ | استانداردسازی شواهد: `CheckStatus`، `EvidenceItem`، `ExtractedField`، `AuditCheck`، `EvidencePackage`، خروجی عمومی/داخلی | ⬜ |
-| ۳ | اجرای VLM دو مرحله‌ای: تفکیک VLM-A از تحلیل نهایی، حذف هشدار کلاسیک از prompt استخراج، اتصال ممیزی، VLM-B بعد از ممیزی، اعتبارسنجی خروجی و Fallback، تست ترتیب | ⬜ |
+| ۳ | اجرای VLM دو مرحله‌ای: تفکیک VLM-A از تحلیل نهایی، حذف هشدار کلاسیک از prompt استخراج، اتصال ممیزی، ساخت `VLMReviewResult` و VLM-B بعد از ممیزی، اعتبارسنجی خروجی و Fallback، تست ترتیب | ⬜ |
 | ۴ | تقویت روش‌های کلاسیک: ELA چندکیفیتی/آمار کانال، SRM/نویز محلی، Kurtosis (`pixel/statistics.py`)، رنگ RGB/YCbCr (`pixel/color.py`)، Copy-Move (`pixel/copy_move.py`)، Resampling (`pixel/resampling.py`)، EvidenceItem برای inpaint/متادیتا/آرشیو | ⬜ |
 | ۵ | وب‌سایت و تیم بررسی: API عمومی/داخلی امن (FastAPI)، تفکیک پیام عمومی از نتیجهٔ داخلی، ثبت بازخورد تیم، داشبورد فقط ابزار تست | ⬜ |
 | ۶ | قابلیت‌های اختیاری: افزونهٔ DocTamper (DTD) جدا و غیراجباری + ارزیابی/ثبت Domain Shift | ⬜ |

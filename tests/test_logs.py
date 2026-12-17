@@ -105,6 +105,86 @@ def test_read_log_tail_handles_missing_empty_and_large_files(tmp_path: Path) -> 
     assert tail.splitlines() == lines[-5:]
 
 
+def test_pipeline_logs_do_not_leak_extraction_pii_or_names_in_filename(
+    tmp_path: Path,
+) -> None:
+    import json
+
+    from fraudguard.vlm.base import VLMClient
+
+    payload = json.dumps(
+        {
+            "extraction": {
+                "vendor_name": "داروخانه نمونه",
+                "holder_name": "سارا محمدی",
+                "national_id_raw": "۰۴۹۹۳۷۰۸۹۹",
+                "invoice_number": "A-123",
+                "issue_date_raw": "1405/09/26",
+                "items": [
+                    {
+                        "description": "قرص استامینوفن",
+                        "quantity": "1",
+                        "unit_price": "250000",
+                        "line_total": "250000",
+                    }
+                ],
+                "declared_total": "250000",
+                "stamps": ["مهر داروخانه"],
+                "handwritten": False,
+            },
+            "narrative_fa": "بیمار سارا محمدی داروی استامینوفن مصرف کرده است.",
+        },
+        ensure_ascii=False,
+    )
+
+    class _Client(VLMClient):
+        model = "scripted-vlm"
+        is_mock = False
+
+        def complete(
+            self,
+            *,
+            image_bytes: bytes,
+            mime_type: str,
+            system_prompt: str,
+            user_prompt: str,
+        ) -> str:
+            return payload
+
+    log_path = configure_logging(tmp_path / "logs")
+    image_path = tmp_path / "سارا محمدی.jpg"
+    image_path.write_bytes(_invoice_image())
+    settings = Settings(
+        _env_file=None,
+        artifacts_dir=tmp_path / "artifacts",
+        archive_path=tmp_path / "archive.json",
+        vlm_api_key="sk-log-privacy-secret-123456",
+        vlm_script_check=False,
+        vlm_typography_check=False,
+    )
+
+    report = run_analysis(
+        AnalysisRequest(file_path=image_path),
+        settings=settings,
+        client=_Client(),
+        run_id="run-log-pii",
+    )
+
+    assert report.layer3.status is LayerStatus.OK
+    text = log_path.read_text(encoding="utf-8")
+    assert "analysis start run_id=run-log-pii" in text
+    for sensitive in (
+        "سارا محمدی",
+        "۰۴۹۹۳۷۰۸۹۹",
+        "قرص استامینوفن",
+        "بیمار سارا محمدی",
+        "مهر داروخانه",
+        "داروخانه نمونه",
+        "sk-log-privacy-secret-123456",
+    ):
+        assert sensitive not in text
+
+
 def test_pipeline_logs_layer_failure_with_traceback_and_no_secret(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

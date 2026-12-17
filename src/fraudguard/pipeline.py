@@ -8,6 +8,7 @@ missing VLM configuration when mock mode is off) raise before side effects.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
@@ -28,7 +29,9 @@ from fraudguard.layers import (
     layer4_audit,
 )
 from fraudguard.logs import redact_secrets, register_secret
+from fraudguard.privacy import sanitize_artifact_payload, sanitize_vlm_response_text
 from fraudguard.report import ReportComposer
+from fraudguard.retention import prune_old_artifacts
 from fraudguard.schemas import (
     AnalysisReport,
     AnalysisRequest,
@@ -253,6 +256,15 @@ def _record_archive_entry(
     return True
 
 
+def _masked_filename(filename: str) -> str:
+    """Avoid writing a possibly personal filename into logs."""
+    if filename == "upload":
+        return filename
+    suffix = Path(filename).suffix[:10]
+    digest = hashlib.sha256(filename.encode("utf-8")).hexdigest()[:8]
+    return f"file-{digest}{suffix}"
+
+
 def _sanitize_vlm_trace(
     trace: list[dict[str, object]],
 ) -> list[dict[str, object]]:
@@ -260,7 +272,14 @@ def _sanitize_vlm_trace(
     for item in trace:
         entry: dict[str, object] = {}
         for key, value in item.items():
-            entry[key] = redact_secrets(value) if isinstance(value, str) else value
+            if not isinstance(value, str):
+                entry[key] = value
+                continue
+            redacted = redact_secrets(value)
+            if key == "response_text":
+                entry[key] = sanitize_vlm_response_text(redacted)
+            else:
+                entry[key] = redacted
         sanitized.append(entry)
     return sanitized
 
@@ -324,7 +343,7 @@ def run_analysis(
     logger.info(
         "analysis start run_id=%s filename=%s bytes=%d mock=%s model=%s",
         run_id,
-        filename,
+        _masked_filename(filename),
         len(raw),
         settings.vlm_mock_mode,
         settings.vlm_model or "-",
@@ -332,7 +351,9 @@ def run_analysis(
     try:
         info, rgb = load_image(raw, settings)
     except Exception:
-        logger.exception("image load failed run_id=%s filename=%s", run_id, filename)
+        logger.exception(
+            "image load failed run_id=%s filename=%s", run_id, _masked_filename(filename)
+        )
         raise
     mime_type = _MIME_TYPES[info.format]
     try:
@@ -480,25 +501,50 @@ def run_analysis(
     report_path = settings.artifacts_dir / run_id / "report.json"
     try:
         report_path.parent.mkdir(parents=True, exist_ok=True)
-        report_path.write_text(report.model_dump_json(indent=2), encoding="utf-8")
+        stored_report = sanitize_artifact_payload(report.model_dump(mode="json"))
+        report_path.write_text(
+            json.dumps(stored_report, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
     except OSError:
         logger.exception("report artifact write failed run_id=%s path=%s", run_id, report_path)
     else:
         logger.info("report artifact saved run_id=%s path=%s", run_id, report_path.as_posix())
     raw_path = settings.artifacts_dir / run_id / "vlm_raw.json"
-    try:
-        _write_vlm_raw_artifact(raw_path, run_id=run_id, report=report, trace=vlm_trace)
-    except OSError:
-        logger.exception(
-            "vlm raw artifact write failed run_id=%s path=%s", run_id, raw_path
-        )
+    if settings.store_raw_vlm:
+        try:
+            _write_vlm_raw_artifact(
+                raw_path, run_id=run_id, report=report, trace=vlm_trace
+            )
+        except OSError:
+            logger.exception(
+                "vlm raw artifact write failed run_id=%s path=%s", run_id, raw_path
+            )
+        else:
+            logger.info(
+                "vlm raw artifact saved run_id=%s path=%s calls=%d",
+                run_id,
+                raw_path.as_posix(),
+                len(vlm_trace),
+            )
     else:
         logger.info(
-            "vlm raw artifact saved run_id=%s path=%s calls=%d",
+            "vlm raw artifact skipped run_id=%s reason=store_raw_vlm_disabled",
             run_id,
-            raw_path.as_posix(),
-            len(vlm_trace),
         )
+    try:
+        removed = prune_old_artifacts(
+            settings.artifacts_dir, settings.artifact_retention_days
+        )
+    except Exception:
+        logger.exception("artifact retention cleanup failed run_id=%s", run_id)
+    else:
+        if removed:
+            logger.info(
+                "artifact retention removed run_id=%s count=%d entries=%s",
+                run_id,
+                len(removed),
+                ",".join(removed),
+            )
     logger.info(
         "analysis done run_id=%s decision=%s risk_level=%s risk_score=%.2f findings=%d",
         run_id,

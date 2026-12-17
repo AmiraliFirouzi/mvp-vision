@@ -7,9 +7,10 @@ Example (run from the repository root with the project .env loaded):
         --output compare_results
 
 Each (model, image) run gets an isolated temporary archive so duplicate
-penalties never leak between compared runs. Summary JSON and artifacts
-(``report.json`` + sanitized ``vlm_raw.json``) are written under ``--output``;
-API keys are never written to the summary or artifacts.
+penalties never leak between compared runs. Summary JSON and ``report.json``
+are written under ``--output``; sanitized ``vlm_raw.json`` is only written when
+``--store-raw-vlm`` / ``store_raw_vlm=True`` is explicitly enabled (masked PII,
+no API keys). API keys are never written to the summary or artifacts.
 """
 
 from __future__ import annotations
@@ -47,6 +48,7 @@ def compare_models(
     timeout_seconds: float = 60.0,
     max_retries: int = 1,
     typography_check: bool = True,
+    store_raw_vlm: bool = False,
     today: date | None = None,
     runner: Callable[..., Any] = run_analysis,
 ) -> list[dict[str, object]]:
@@ -71,6 +73,7 @@ def compare_models(
                     vlm_timeout_seconds=timeout_seconds,
                     vlm_max_retries=max_retries,
                     vlm_typography_check=typography_check,
+                    store_raw_vlm=store_raw_vlm,
                     artifacts_dir=output / "artifacts",
                     archive_path=Path(archive_dir) / f"{run_id}.json",
                 )
@@ -89,6 +92,7 @@ def compare_models(
                 except Exception as exc:  # noqa: BLE001
                     entry.update(status="error", error=redact_secrets(str(exc)))
                 else:
+                    raw_path = output / "artifacts" / run_id / "vlm_raw.json"
                     entry.update(
                         status="ok",
                         decision=report.decision.value,
@@ -105,8 +109,8 @@ def compare_models(
                             for finding in report.findings
                         ],
                         vlm_raw_path=(
-                            output / "artifacts" / run_id / "vlm_raw.json"
-                        ).as_posix(),
+                            raw_path.as_posix() if raw_path.is_file() else None
+                        ),
                     )
                 results.append(
                     {
@@ -132,6 +136,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--output", default=str(DEFAULT_OUTPUT_DIR))
     parser.add_argument("--no-typography", action="store_true")
+    parser.add_argument(
+        "--store-raw-vlm",
+        action="store_true",
+        help="Persist sanitized raw VLM responses (PII masked); off by default",
+    )
     parser.add_argument("--today", default=None, help="Optional ISO date (YYYY-MM-DD)")
     args = parser.parse_args(argv)
 
@@ -158,6 +167,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         timeout_seconds=settings.vlm_timeout_seconds,
         max_retries=settings.vlm_max_retries,
         typography_check=not args.no_typography,
+        store_raw_vlm=args.store_raw_vlm,
         today=today,
     )
     output_dir.mkdir(parents=True, exist_ok=True)
