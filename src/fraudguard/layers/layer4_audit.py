@@ -55,6 +55,66 @@ def _within_doc_tolerance(diff: Decimal, reference: Decimal) -> bool:
     return abs(diff) <= max(DOC_TOLERANCE_MIN, abs(reference) * TOLERANCE_RATE)
 
 
+def _payment_role_swap_resolves(extraction: InvoiceExtraction, payable: Decimal) -> bool:
+    """True when swapping top-level insurance_share/patient_copay explains payable.
+
+    The extraction itself is never rewritten; callers report an explicit
+    ambiguity finding instead of a high-severity tampering mismatch.
+    """
+    insurance = extraction.insurance_share
+    patient = extraction.patient_copay
+    if insurance is None or patient is None or insurance == patient:
+        return False
+    subtotal = extraction.subtotal
+    discount = extraction.discount or Decimal("0")
+    tax = extraction.tax_and_fees or Decimal("0")
+    non_covered = extraction.non_covered_total or Decimal("0")
+    has_split_components = (
+        extraction.patient_copay is not None or extraction.non_covered_total is not None
+    )
+
+    def payable_matches(insurer: Decimal, copay: Decimal) -> bool:
+        if subtotal is not None:
+            candidates = [
+                subtotal - discount + tax - insurer,
+                subtotal - discount + tax,
+                subtotal + tax,
+            ]
+            if has_split_components:
+                candidates.append(copay + non_covered + tax)
+        else:
+            candidates = [copay + non_covered + tax]
+        return any(
+            _within_doc_tolerance(payable - candidate, candidate)
+            for candidate in candidates
+        )
+
+    return not payable_matches(insurance, patient) and payable_matches(patient, insurance)
+
+
+def _payment_role_swap_finding(
+    extraction: InvoiceExtraction, payable: Decimal
+) -> Finding:
+    evidence: dict[str, Any] = {
+        "insurance_share": str(extraction.insurance_share),
+        "patient_copay": str(extraction.patient_copay),
+        "payable_total": str(payable),
+        "swapped_insurance_share": str(extraction.patient_copay),
+        "swapped_patient_copay": str(extraction.insurance_share),
+    }
+    if extraction.subtotal is not None:
+        evidence["subtotal"] = str(extraction.subtotal)
+    return _finding(
+        "L4_PAYMENT_ROLE_SWAP_SUSPECTED",
+        Severity.MEDIUM,
+        "احتمال جابه‌جایی سهم بیمه‌گر و سهم بیمار",
+        "با مقدارهای استخراج‌شده، مبلغ قابل پرداخت با معادله‌های پرداخت نمی‌خواند؛ اما "
+        "با جابه‌جایی سهم بیمه‌گر (insurance_share) و سهم بیمار (patient_copay) دقیقاً "
+        "می‌خواند. مقدار استخراج‌شده تغییر نکرد؛ برچسب‌های چاپ‌شده روی سند باید بازبینی شود.",
+        evidence,
+    )
+
+
 def _finding(
     code: str,
     severity: Severity,
@@ -469,7 +529,9 @@ def audit(
                         _within_doc_tolerance(payable - candidate, candidate)
                         for candidate in payable_candidates
                     )
-                    if not formula_ok:
+                    if not formula_ok and _payment_role_swap_resolves(extraction, payable):
+                        findings.append(_payment_role_swap_finding(extraction, payable))
+                    elif not formula_ok:
                         math_problem = True
                         if total_diff is None:
                             total_diff = diff_payable
@@ -532,28 +594,31 @@ def audit(
                 split_payable = patient_copay + non_covered + tax
                 diff_split = payable - split_payable
                 if not _within_doc_tolerance(diff_split, split_payable):
-                    math_problem = True
-                    if total_diff is None:
-                        total_diff = diff_split
-                    findings.append(
-                        _finding(
-                            "L4_TOTAL_MISMATCH",
-                            Severity.HIGH,
-                            "ناسازگاری مبلغ قابل پرداخت",
-                            "مبلغ قابل پرداخت با مجموع سهم بیمار، مبلغ غیر بیمه‌ای و "
-                            f"مالیات/تعرفه برابر نیست؛ {TAMPERING_LABEL_FA} است.",
-                            {
-                                "computed": str(split_payable),
-                                "declared": str(payable),
-                                "diff": str(diff_split),
-                                "source": "extraction.payable_total",
-                                "tax_and_fees": str(tax),
-                                "patient_copay": str(patient_copay),
-                                "non_covered_total": str(non_covered),
-                                **_tampering_evidence(),
-                            },
+                    if _payment_role_swap_resolves(extraction, payable):
+                        findings.append(_payment_role_swap_finding(extraction, payable))
+                    else:
+                        math_problem = True
+                        if total_diff is None:
+                            total_diff = diff_split
+                        findings.append(
+                            _finding(
+                                "L4_TOTAL_MISMATCH",
+                                Severity.HIGH,
+                                "ناسازگاری مبلغ قابل پرداخت",
+                                "مبلغ قابل پرداخت با مجموع سهم بیمار، مبلغ غیر بیمه‌ای و "
+                                f"مالیات/تعرفه برابر نیست؛ {TAMPERING_LABEL_FA} است.",
+                                {
+                                    "computed": str(split_payable),
+                                    "declared": str(payable),
+                                    "diff": str(diff_split),
+                                    "source": "extraction.payable_total",
+                                    "tax_and_fees": str(tax),
+                                    "patient_copay": str(patient_copay),
+                                    "non_covered_total": str(non_covered),
+                                    **_tampering_evidence(),
+                                },
+                            )
                         )
-                    )
             if (
                 document_total is not None
                 and declared_total is not None

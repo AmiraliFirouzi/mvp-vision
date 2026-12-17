@@ -195,6 +195,47 @@ _SEVERITY_BY_NAME: dict[str, Severity] = {
     "medium": Severity.MEDIUM,
     "high": Severity.HIGH,
 }
+_DOC_TOLERANCE_MIN = Decimal("100")
+_DOC_TOLERANCE_RATE = Decimal("0.005")
+
+
+def _within_doc_tolerance(diff: Decimal, reference: Decimal) -> bool:
+    return abs(diff) <= max(_DOC_TOLERANCE_MIN, abs(reference) * _DOC_TOLERANCE_RATE)
+
+
+def _payment_roles_appear_swapped(extraction: InvoiceExtraction) -> bool:
+    """Detect a likely insurance_share/patient_copay swap using generic payment math.
+
+    Only flags when the current role assignment fails the role-dependent payable
+    equations while swapping the two roles satisfies them; never rewrites values.
+    """
+    insurance = extraction.insurance_share
+    patient = extraction.patient_copay
+    subtotal = extraction.subtotal
+    payable = extraction.payable_total
+    if (
+        insurance is None
+        or patient is None
+        or subtotal is None
+        or payable is None
+        or insurance == patient
+    ):
+        return False
+    discount = extraction.discount or Decimal("0")
+    tax = extraction.tax_and_fees or Decimal("0")
+    non_covered = extraction.non_covered_total or Decimal("0")
+
+    def matches(insurer: Decimal, copay: Decimal) -> bool:
+        candidates = (
+            subtotal - discount + tax - insurer,
+            copay + non_covered + tax,
+        )
+        return any(
+            _within_doc_tolerance(payable - candidate, candidate)
+            for candidate in candidates
+        )
+
+    return not matches(insurance, patient) and matches(patient, insurance)
 
 
 def _extraction_issues(extraction: InvoiceExtraction) -> list[dict[str, Any]]:
@@ -259,6 +300,21 @@ def _extraction_issues(extraction: InvoiceExtraction) -> list[dict[str, Any]]:
                 "item_indices": share_copy_indices,
             }
         )
+    if _payment_roles_appear_swapped(extraction):
+        issues.append(
+            {
+                "code": "PAYMENT_ROLE_SWAP_SUSPECTED",
+                "detail_fa": (
+                    f"مقادیر insurance_share={extraction.insurance_share} و "
+                    f"patient_copay={extraction.patient_copay} با payable_total="
+                    f"{extraction.payable_total} فقط در صورت جابه‌جایی این دو نقش با "
+                    "معادله پرداخت می‌خوانند. برچسب‌های چاپ‌شده روی سند را دوباره بخوان: "
+                    "اگر در خوانش قبلی نقش‌ها جابه‌جا شده‌اند اصلاح کن؛ اگر خود سند "
+                    "واقعاً برچسب‌ها را این‌گونه چاپ کرده، مقادیر را عیناً نگه دار."
+                ),
+                "item_indices": [],
+            }
+        )
     return issues
 
 
@@ -287,7 +343,9 @@ def _build_quality_repair_prompt(
         "تصویر را دوباره با دقت بخوان و فقط یک شیء JSON کامل مطابق ساختار خواسته‌شده برگردان. "
         "قواعد: مقادیر ناموجود/ناخوانا را null بگذار نه 0؛ شماره ردیف/رد را به‌عنوان quantity ثبت "
         "نکن؛ ستون‌های سهم بیمه/سهم بیمار را در insurance_share/patient_share بگذار نه unit_price/"
-        "line_total؛ فقط مقادیری را ثبت کن که واقعاً روی سند چاپ شده‌اند.\n"
+        "line_total؛ نقش‌های سطح کل سند را دقیقاً از روی برچسب‌های چاپ‌شده بخوان و سهم بیمه‌گر را "
+        "با سهم بیمار جابه‌جا نکن؛ اگر خود سند برچسب‌ها را جابه‌جا چاپ کرده، همان را عیناً ثبت کن؛ "
+        "فقط مقادیری را ثبت کن که واقعاً روی سند چاپ شده‌اند.\n"
         f"پاسخ قبلی:\n{previous}"
     )
 

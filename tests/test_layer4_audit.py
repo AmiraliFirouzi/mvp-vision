@@ -646,6 +646,69 @@ def test_components_without_subtotal_check_payable_formula() -> None:
     assert finding.evidence["diff"] == "200"
 
 
+def test_swapped_payment_roles_emit_ambiguity_not_tampering_mismatch() -> None:
+    extraction = _multi_component_extraction().model_copy(
+        update={
+            "insurance_share": Decimal("200"),
+            "patient_copay": Decimal("700"),
+        }
+    )
+
+    report = layer4_audit.audit(extraction, today=TODAY)
+
+    assert report.math_ok is True
+    assert not any(f.code == "L4_TOTAL_MISMATCH" for f in report.findings)
+    finding = next(
+        f for f in report.findings if f.code == "L4_PAYMENT_ROLE_SWAP_SUSPECTED"
+    )
+    assert finding.severity is Severity.MEDIUM
+    assert finding.layer == 4
+    assert finding.evidence["insurance_share"] == "200"
+    assert finding.evidence["patient_copay"] == "700"
+    assert finding.evidence["swapped_insurance_share"] == "700"
+    assert finding.evidence["swapped_patient_copay"] == "200"
+    assert "جابه‌جایی" in finding.detail_fa
+    assert extraction.insurance_share == Decimal("200")
+    assert extraction.patient_copay == Decimal("700")
+
+
+def test_swapped_payment_roles_without_subtotal_use_split_payable_check() -> None:
+    extraction = _multi_component_extraction(subtotal=None).model_copy(
+        update={
+            "insurance_share": Decimal("200"),
+            "patient_copay": Decimal("700"),
+        }
+    )
+
+    report = layer4_audit.audit(extraction, today=TODAY)
+
+    assert report.math_ok is True
+    assert not any(f.code == "L4_TOTAL_MISMATCH" for f in report.findings)
+    finding = next(
+        f for f in report.findings if f.code == "L4_PAYMENT_ROLE_SWAP_SUSPECTED"
+    )
+    assert finding.evidence["swapped_insurance_share"] == "700"
+    assert "subtotal" not in finding.evidence
+
+
+def test_swapped_roles_still_mismatch_remains_tampering_mismatch() -> None:
+    extraction = _multi_component_extraction(payable_total="1590").model_copy(
+        update={
+            "insurance_share": Decimal("200"),
+            "patient_copay": Decimal("700"),
+        }
+    )
+
+    report = layer4_audit.audit(extraction, today=TODAY)
+
+    assert report.math_ok is False
+    assert not any(
+        f.code == "L4_PAYMENT_ROLE_SWAP_SUSPECTED" for f in report.findings
+    )
+    finding = next(f for f in report.findings if f.code == "L4_TOTAL_MISMATCH")
+    assert finding.severity is Severity.HIGH
+
+
 def test_police_report_without_money_is_non_financial_info() -> None:
     extraction = InvoiceExtraction(
         document_type=DocumentType.POLICE_REPORT,

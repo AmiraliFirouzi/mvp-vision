@@ -600,6 +600,77 @@ def test_analyze_quality_repair_invalid_json_keeps_extraction_with_finding() -> 
     assert any(f.code == "L3_AMOUNT_DISAGREEMENT" for f in report.findings)
 
 
+def _role_swap_payload(*, swapped: bool) -> str:
+    insurance, patient = (
+        ("12031447", "30388453") if swapped else ("30388453", "12031447")
+    )
+    payload = {
+        "extraction": {
+            "document_type": "medical_prescription",
+            "issue_date_raw": "1404/07/08",
+            "items": [],
+            "subtotal": "85979300",
+            "tax_and_fees": "336000",
+            "insurance_share": insurance,
+            "patient_copay": patient,
+            "non_covered_total": "43559400",
+            "payable_total": "55926847",
+            "declared_total": "55926847",
+            "stamps": [],
+            "handwritten": False,
+        },
+        "visual_anomalies": [],
+        "narrative_fa": "سند دارای اجزای پرداخت است.",
+    }
+    return json.dumps(payload, ensure_ascii=False)
+
+
+def test_analyze_quality_repair_fixes_swapped_payment_roles() -> None:
+    swapped = _role_swap_payload(swapped=True)
+    corrected = _role_swap_payload(swapped=False)
+    client = _ScriptedClient([swapped, corrected])
+
+    report = analyze(b"img", client=client)
+
+    assert report.status is LayerStatus.OK
+    assert len(client.calls) == 2
+    repair_prompt = client.calls[1]["user_prompt"]
+    assert isinstance(repair_prompt, str)
+    assert "insurance_share" in repair_prompt
+    assert "patient_copay" in repair_prompt
+    assert "جابه‌جا" in repair_prompt
+    assert report.extraction is not None
+    assert report.extraction.insurance_share == 30388453
+    assert report.extraction.patient_copay == 12031447
+    assert report.findings == []
+
+
+def test_analyze_correct_payment_roles_need_no_repair() -> None:
+    client = _ScriptedClient([_role_swap_payload(swapped=False)])
+
+    report = analyze(b"img", client=client)
+
+    assert report.status is LayerStatus.OK
+    assert len(client.calls) == 1
+    assert report.findings == []
+
+
+def test_analyze_unresolved_role_swap_is_flagged_not_silently_swapped() -> None:
+    swapped = _role_swap_payload(swapped=True)
+    client = _ScriptedClient([swapped, swapped])
+
+    report = analyze(b"img", client=client)
+
+    assert report.status is LayerStatus.OK
+    assert len(client.calls) == 2
+    assert report.extraction is not None
+    assert report.extraction.insurance_share == 12031447
+    assert report.extraction.patient_copay == 30388453
+    finding = next(f for f in report.findings if f.code == "L3_AMOUNT_DISAGREEMENT")
+    codes = [issue["code"] for issue in finding.evidence["issues"]]
+    assert codes == ["PAYMENT_ROLE_SWAP_SUSPECTED"]
+
+
 def test_analyze_flags_share_column_copied_into_line_total() -> None:
     payload = json.loads(_valid_payload())
     payload["extraction"]["items"][0]["quantity"] = "10"
