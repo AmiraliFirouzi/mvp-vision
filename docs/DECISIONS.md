@@ -1112,3 +1112,21 @@
 6. **خارج از این گام:** آمار خام تفصیلی ELA/SRM/رنگ/Kurtosis و Detectorهای جدید (مرحلهٔ ۴)، و خروجی عمومی/داخلی (۲.۶).
 
 **پیامد:** اکنون برای هر Detector پیکسلی (حتی بدون یافته یا غیرقابل‌اجرا) یک `EvidenceItem` استاندارد با امتیاز خام، وضعیت `found`/`passed`/`not_applicable`، ناحیه/آرتیفکت در صورت یافته، دلیل قابلیت اجرا و متن محدودیت در `Layer2Report.detector_evidence` و `EvidencePackage.classical_evidence` ثبت می‌شود؛ VLM-B/بازبین می‌تواند تشخیص دهد یک روش اصلاً روی این تصویر کاربرد داشته یا نه و محدودیتش چیست. ریسک: برای تصاویر تخت/دیجیتال، `erasure` و `srm` عمداً `not_applicable` می‌شوند و نباید به‌عنوان «شاهد منفی» تفسیر شوند؛ آمار خام کامل‌تر (صدک‌ها، Mean/MAD و…) در مرحلهٔ ۴ اضافه خواهد شد.
+
+## ADR-061 — مدل‌های خروجی عمومی و داخلی و enumهای سیاست (`PublicResult`، `InternalResult`، `VLMReviewResult`) (مرحلهٔ ۲.۶ سند، WIP=1)
+
+**وضعیت:** Accepted · 2026-12-18
+
+**زمینه:** بخش‌های ۴ و ۵.۶/۵.۷ سند جدید خروجی عمومی کاربر (`RESUBMIT_REQUIRED | UNDER_REVIEW | NO_SIGNIFICANT_SIGNAL | TEMPORARILY_UNAVAILABLE`) و نتیجهٔ داخلی تیم (`NO_SIGNIFICANT_SIGNAL | SUSPICIOUS | HIGH_SUSPICION | INCONCLUSIVE | ANALYSIS_FAILED` + اولویت `LOW/MEDIUM/HIGH/CRITICAL` + وضعیت تحلیل `COMPLETE/PARTIAL/INSUFFICIENT/FAILED` + پوشش شواهد + تضادها + خروجی VLM-B) را تعریف کرده و مرحلهٔ ۲.۶ «ساخت خروجی عمومی و داخلی و مدل‌های مرتبط در `schemas.py`» را می‌خواهد. این تفکیک نباید با فیلد `Decision` موجود جایگزین شود.
+
+**تصمیم:**
+
+1. در `schemas.py` enumهای `StrEnum` با مقادیر دقیقاً مطابق متن سند (حروف بزرگ) اضافه شدند: `PublicStatus` (`RESUBMIT_REQUIRED`, `UNDER_REVIEW`, `NO_SIGNIFICANT_SIGNAL`, `TEMPORARILY_UNAVAILABLE`)، `InternalVerdict` (`NO_SIGNIFICANT_SIGNAL`, `SUSPICIOUS`, `HIGH_SUSPICION`, `INCONCLUSIVE`, `ANALYSIS_FAILED`)، `InternalPriority` (`LOW`, `MEDIUM`, `HIGH`, `CRITICAL`)، `AnalysisStatus` (`COMPLETE`, `PARTIAL`, `INSUFFICIENT`, `FAILED`) و `ReviewAssessment` (چهار مقدار assessment مجاز VLM-B؛ بدون `ANALYSIS_FAILED`).
+2. مدل‌ها (همگی `StrictModel` با `extra="forbid"`):
+   - `VLMReviewResult` با فیلدهای بخش ۵.۶: `assessment: ReviewAssessment`، `summary_fa: str`، `key_evidence_ids: list[str]`، `conflicts: list[dict[str, Any]]`، `missing_evidence: list[str]`، `recommended_public_action: PublicStatus`، `recommended_internal_priority: InternalPriority` (لیست‌ها پیش‌فرض خالی).
+   - `PublicResult` با `status: PublicStatus`، `message_fa` غیرخالی و `analysis_id` غیرخالی.
+   - `InternalResult` با `verdict: InternalVerdict`، `priority: InternalPriority`، `review_required: bool`، `analysis_status: AnalysisStatus`، `evidence_coverage: float = Field(ge=0, le=1)`، `conflicts: list[dict[str, Any]]` و `vlm_review: VLMReviewResult | None = None`.
+3. در این گام فقط قرارداد داده‌ها اضافه شد؛ هنوز موتور سیاست (`policy.py`)، خروجی‌گیری از `EvidencePackage` یا اتصال به `AnalysisReport`/API پیاده نشده است (مراحل ۳ و ۵). مقادیر enum طبق سند با حروف بزرگ‌اند (برخلاف `Decision`/`RiskLevel` قدیمی با حروف کوچک) و در JSON همین شکل ذخیره می‌شوند.
+4. **تست‌ها (`tests/test_schemas.py`، ۲ تست جدید):** `test_dual_output_enum_values` (بررسی دقیق ترتیب/مقادیر هر پنج enum)؛ `test_public_and_internal_results_round_trip_and_validation` (round-trip `PublicResult` و `InternalResult` شامل `vlm_review` تودرتو؛ پیش‌فرض لیست‌ها/`vlm_review=None`؛ رد `message_fa`/`analysis_id` خالی یا فاصله، فیلد اضافه، `status` نامعتبر، `evidence_coverage=1.5`، `verdict` نامعتبر و `assessment=ANALYSIS_FAILED`). مجموع **۶۱۳ passed + ۱ deselected** (در ۲۰٫۸۱s)، `ruff check .` پاک.
+
+**پیامد:** قرارداد خروجی دوگانه برای موتور سیاست، VLM-B (مرحلهٔ ۳) و API عمومی/داخلی (مرحلهٔ ۵) آماده است و تست‌ها مقادیر مجاز هر enum را قفل می‌کنند. ریسک: تا زمانی که موتور سیاست ساخته نشود این مدل‌ها فقط قرارداد هستند و کسی آن‌ها را پر نمی‌کند؛ `RiskLevel`/`Decision` قدیمی همچنان در `AnalysisReport`/`Layer4Report` باقی می‌مانند و در مرحلهٔ ۳/۵ باید نقش آن‌ها در کنار خروجی دوگانه شفاف شود (طبق سند `Decision` جایگزین خروجی دوگانه نیست).

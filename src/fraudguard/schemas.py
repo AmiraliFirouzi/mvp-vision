@@ -76,6 +76,52 @@ class DocumentType(StrEnum):
     UNKNOWN = "unknown"
 
 
+class PublicStatus(StrEnum):
+    """User-facing status values (zero-training plan §4.1)."""
+
+    RESUBMIT_REQUIRED = "RESUBMIT_REQUIRED"
+    UNDER_REVIEW = "UNDER_REVIEW"
+    NO_SIGNIFICANT_SIGNAL = "NO_SIGNIFICANT_SIGNAL"
+    TEMPORARILY_UNAVAILABLE = "TEMPORARILY_UNAVAILABLE"
+
+
+class InternalVerdict(StrEnum):
+    """Internal team verdict values (zero-training plan §4.2)."""
+
+    NO_SIGNIFICANT_SIGNAL = "NO_SIGNIFICANT_SIGNAL"
+    SUSPICIOUS = "SUSPICIOUS"
+    HIGH_SUSPICION = "HIGH_SUSPICION"
+    INCONCLUSIVE = "INCONCLUSIVE"
+    ANALYSIS_FAILED = "ANALYSIS_FAILED"
+
+
+class InternalPriority(StrEnum):
+    """Internal review queue priority (zero-training plan §4.3)."""
+
+    LOW = "LOW"
+    MEDIUM = "MEDIUM"
+    HIGH = "HIGH"
+    CRITICAL = "CRITICAL"
+
+
+class AnalysisStatus(StrEnum):
+    """Completeness of the analysis pipeline (zero-training plan §5.7)."""
+
+    COMPLETE = "COMPLETE"
+    PARTIAL = "PARTIAL"
+    INSUFFICIENT = "INSUFFICIENT"
+    FAILED = "FAILED"
+
+
+class ReviewAssessment(StrEnum):
+    """VLM-B assessment values allowed in ``VLMReviewResult`` (plan §5.6)."""
+
+    NO_SIGNIFICANT_SIGNAL = "NO_SIGNIFICANT_SIGNAL"
+    SUSPICIOUS = "SUSPICIOUS"
+    HIGH_SUSPICION = "HIGH_SUSPICION"
+    INCONCLUSIVE = "INCONCLUSIVE"
+
+
 class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -446,6 +492,45 @@ class EvidencePackage(StrictModel):
         if not value.strip():
             raise ValueError("analysis_id must not be blank")
         return value
+
+
+class VLMReviewResult(StrictModel):
+    """Structured VLM-B review output (zero-training plan §5.6)."""
+
+    assessment: ReviewAssessment
+    summary_fa: str
+    key_evidence_ids: list[str] = Field(default_factory=list)
+    conflicts: list[dict[str, Any]] = Field(default_factory=list)
+    missing_evidence: list[str] = Field(default_factory=list)
+    recommended_public_action: PublicStatus
+    recommended_internal_priority: InternalPriority
+
+
+class PublicResult(StrictModel):
+    """User-facing result; must never expose raw internals or thresholds (plan §5.7)."""
+
+    status: PublicStatus
+    message_fa: str = Field(min_length=1)
+    analysis_id: str = Field(min_length=1)
+
+    @field_validator("message_fa", "analysis_id")
+    @classmethod
+    def _non_blank_text(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("must not be blank")
+        return value
+
+
+class InternalResult(StrictModel):
+    """Internal team result; verdict/priority are independent from PublicResult (§5.7)."""
+
+    verdict: InternalVerdict
+    priority: InternalPriority
+    review_required: bool
+    analysis_status: AnalysisStatus
+    evidence_coverage: float = Field(ge=0.0, le=1.0)
+    conflicts: list[dict[str, Any]] = Field(default_factory=list)
+    vlm_review: VLMReviewResult | None = None
 
 
 class AnalysisReport(StrictModel):

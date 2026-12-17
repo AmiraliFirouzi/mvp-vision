@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | آخرین به‌روزرسانی | 2026-12-18 |
-| قدم فعال | **طرح جدید بدون آموزش (`insurance-fraud-zero-training-mvp-plan.md`، ADR-050)**: مرحلهٔ ۱ (اصلاح پایه) کامل ✅ + مرحلهٔ ۲.۱ `EvidenceItem` ✅ + ۲.۲ `AuditCheck` ✅ + ۲.۳ `EvidencePackage` ✅ + ۲.۴ امتیاز خام Detectorها ✅ + ۲.۵ قابلیت اجرا/محدودیت روش‌ها و EvidenceItem هر Detector پیکسلی (ADR-060) ✅ — **۶۱۱ تست سبز** (+۱ integration deselected)، `ruff check .` پاک؛ قدم بعدی: مرحلهٔ ۲.۶ خروجی عمومی/داخلی |
+| قدم فعال | **طرح جدید بدون آموزش (`insurance-fraud-zero-training-mvp-plan.md`، ADR-050)**: **مرحلهٔ ۱ (اصلاح پایه) کامل** ✅ + **مرحلهٔ ۲ (استانداردسازی شواهد) کامل** ✅ (۲.۱ `EvidenceItem` تا ۲.۶ خروجی عمومی/داخلی، ADR-056..061) — **۶۱۳ تست سبز** (+۱ integration deselected)، `ruff check .` پاک؛ قدم بعدی: مرحلهٔ ۳.۱ تفکیک VLM-A از تحلیل نهایی |
 | وضعیت کلی | ۵۵۶ تست سبز: Phase 1..6 (ADR-029..034) + گام ۱ (هویت خام/خط ارقام، ADR-035) + گام ۲ (کدهای بصری، ADR-036) + گام ۳ (تایپوگرافی نام، ADR-037) + گام ۴ (قرارداد ستون‌ها/ترمیم کیفیت، ADR-038) + گام ۵ (ممیزی پرداخت چندجزئی عمومی، ADR-039/040) + گام ۶ (آرشیو/تکرار claim-aware، ADR-041) + گام ۷ (پاسخ خام VLM + ابزار مقایسه مدل‌ها؛ ADR-042) + گام ۸ (جابه‌جایی نقش‌های پرداخت؛ ADR-043) + گام ۹ (Golden Set + ارزیاب آفلاین؛ ADR-044) + گام ۱۰ (Golden Set ۸ نمونه‌ای + Paint؛ ADR-045) + گام ۱۱ (`--real`؛ ADR-046) + گام ۱۲ (پاس خط ارقام + payable؛ ADR-047) + گام ۱۳ (کالیبراسیون مهر/غیرمالی + انتظار real؛ ADR-048) + گام ۱۴ (سنجش پایداری `--repeat` و متریک‌های stability؛ ADR-049)؛ `.env` محلی روی Gemini (`gemini-3.1-flash-lite`)؛ ارزیاب واقعی تک‌اجرا: ۸/۸؛ repeat=2: ۷/۸ strict با decision_stability=1.0 و precision/recall=1.0؛ رجیستر کامل پیشنهادها و وضعیت‌ها در همین سند |
 
 راهنما: ✅ Done · 🟡 In Progress · ⬜ Todo · ⛔ Blocked
@@ -32,13 +32,23 @@
 | 2.3 | افزودن `EvidencePackage` (analysis_id، image_quality، classical_evidence، extraction، audit_checks، missing_checks، analysis_coverage، archive_matches) + `AnalysisReport.evidence_package` + `pipeline.build_evidence_package` و ساخت خودکار بسته در `run_analysis`: تبدیل یافته‌های L0/L1/L2 به `EvidenceItem` (با bbox و overlay برای hotspot پیکسلی)، `image_quality`، `archive_matches` با claim_id/same_claim، شش بررسی هسته و محاسبهٔ `missing_checks`/`analysis_coverage` (بررسی‌های هسته + زیربررسی‌های تلاش‌شدهٔ لایه ۳؛ ERROR گم‌شده، SKIPPED/NOT_APPLICABLE از مخرج حذف) (ADR-058) | `schemas.py`, `pipeline.py` | +۶ تست در `test_schemas.py` و `test_pipeline_e2e.py` (بستهٔ تمیز + ذخیرهٔ ماسک‌شده، خطای VLM و missing checks، زیربررسی خطادار، archive_matches با claim، hotspot پیکسلی با bbox/artifact) — مجموع **۶۰۵ passed + ۱ deselected**، `ruff` پاک | ✅ انجام‌شده |
 | 2.4 | ذخیرهٔ امتیاز خام هر Detector: فیلد `Layer2Report.detector_scores` (نگاشت نام Detector به امتیاز خام `[0,100]` با اعتبارسنجی finite/بازه/نام غیرخالی)، پر شدن خودکار در `layer2_pixel.analyze` برای `ela`/`srm`/`erasure` و افزودن آن به `EvidencePackage.image_quality["detector_scores"]` (ADR-059) | `schemas.py`, `layers/layer2_pixel.py`, `pipeline.py` | +۲ تست جدید و به‌روزرسانی `test_layer2_pixel.py`, `test_schemas.py`, `test_pipeline_e2e.py` — مجموع **۶۰۷ passed + ۱ deselected**، `ruff` پاک | ✅ انجام‌شده |
 | 2.5 | ثبت قابلیت اجرا و محدودیت هر روش: افزودن `applicable`/`applicability_reason_fa`/`limitations_fa` به `PixelForensicsResult` (با الزام دلیل در `applicable=False`)، تعیین آن‌ها در ELA/SRM/Erasure (SRM روی تصویر تخت و Erasure روی سند تمام‌دیجیتال/خیلی کوچک → `applicable=False` با دلیل؛ متن محدودیت هر روش)، افزودن `Layer2Report.detector_evidence` (یک `EvidenceItem` استاندارد برای هر Detector با score/bbox/overlay/status/محدودیت) و ورود آن‌ها به `EvidencePackage.classical_evidence` (ADR-060) | `schemas.py`, `pixel/ela.py`, `pixel/srm.py`, `pixel/inpaint.py`, `layers/layer2_pixel.py`, `pipeline.py` | +۴ تست جدید/به‌روزرسانی در `test_schemas.py`, `test_layer2_pixel.py`, `test_pipeline_e2e.py` — مجموع **۶۱۱ passed + ۱ deselected**، `ruff` پاک | ✅ انجام‌شده |
-| 2.6 | ساخت خروجی عمومی و داخلی (`PublicResult`، `InternalResult` و مدل‌های مرتبط در `schemas.py`) | `schemas.py` | — | ⬜ **بعدی** |
+| 2.6 | ساخت خروجی عمومی و داخلی: enumهای `PublicStatus` (`RESUBMIT_REQUIRED/UNDER_REVIEW/NO_SIGNIFICANT_SIGNAL/TEMPORARILY_UNAVAILABLE`)، `InternalVerdict` (`NO_SIGNIFICANT_SIGNAL/SUSPICIOUS/HIGH_SUSPICION/INCONCLUSIVE/ANALYSIS_FAILED`)، `InternalPriority` (`LOW/MEDIUM/HIGH/CRITICAL`)، `AnalysisStatus` (`COMPLETE/PARTIAL/INSUFFICIENT/FAILED`) و `ReviewAssessment`؛ مدل‌های `VLMReviewResult` (بخش ۵.۶)، `PublicResult` (status/message_fa/analysis_id با متن غیرخالی) و `InternalResult` (verdict/priority/review_required/analysis_status/evidence_coverage∈[0,1]/conflicts/vlm_review) در `schemas.py` (ADR-061) | `schemas.py` | +۲ تست در `test_schemas.py` (مقادیر enumها، round-trip و اعتبارسنجی PublicResult/InternalResult/VLMReviewResult و رد مقادیر خارج از بازه/نامعتبر/فیلد اضافه) — مجموع **۶۱۳ passed + ۱ deselected**، `ruff` پاک | ✅ انجام‌شده |
+
+### مرحلهٔ ۳: اجرای VLM دو مرحله‌ای (بخش ۱۶ سند)
+
+| # | ویژگی | فایل‌ها | تست | وضعیت |
+|---|---|---|---|---|
+| 3.1 | تفکیک VLM-A از تحلیل نهایی (فراخوانی استخراج خنثی؛ حذف هشدارهای کلاسیک/context از prompt VLM-A طبق §۶.۱ و §۶.۴) | `layers/layer3_vlm.py`, `pipeline.py` | — | ⬜ **بعدی** |
+| 3.2 | حذف کامل هشدارهای کلاسیک از Prompt استخراج و انتقال context به VLM-B | `layers/layer3_vlm.py`, `pipeline.py` | — | ⬜ |
+| 3.3 | اتصال ممیزی پایتون به‌عنوان ورودی VLM-B (بستهٔ `EvidencePackage` + تصویر + برش‌ها + heatmap/overlay) | `pipeline.py`, `vlm/` | — | ⬜ |
+| 3.4 | ساخت VLM-B پس از ممیزی با ۱۰ قاعدهٔ سیستمی بخش ۸.۳ و خروجی ساختاریافته `VLMReviewResult` | `layers/` یا `vlm/`, `pipeline.py` | — | ⬜ |
+| 3.5 | اعتبارسنجی خروجی VLM-B و Fallback در موتور سیاست (بررسی key_evidence_ids، عدم ساخت/حذف شاهد، assessment سازگار، پیام عمومی امن؛ ترمیم یک‌باره در خطا؛ Fallback روی شواهد کلاسیک) | `policy.py` (جدید), `pipeline.py` | — | ⬜ |
+| 3.6 | تست ترتیب فراخوانی‌ها با Mockهای قابل ردیابی (کلاسیک ← VLM-A ← ممیزی ← VLM-B ← سیاست؛ Fallback با حفظ شواهد) | `tests/` | — | ⬜ |
 
 ### مرحله‌های بعدی (بخش ۱۶ سند)
 
 | مرحله | عنوان | وضعیت |
 |---|---|---|
-| ۳ | اجرای VLM دو مرحله‌ای: تفکیک VLM-A از تحلیل نهایی، حذف هشدار کلاسیک از prompt استخراج، اتصال ممیزی، ساخت `VLMReviewResult` و VLM-B بعد از ممیزی، اعتبارسنجی خروجی و Fallback، تست ترتیب | ⬜ |
 | ۴ | تقویت روش‌های کلاسیک: ELA چندکیفیتی/آمار کانال، SRM/نویز محلی، Kurtosis (`pixel/statistics.py`)، رنگ RGB/YCbCr (`pixel/color.py`)، Copy-Move (`pixel/copy_move.py`)، Resampling (`pixel/resampling.py`)، EvidenceItem برای inpaint/متادیتا/آرشیو | ⬜ |
 | ۵ | وب‌سایت و تیم بررسی: API عمومی/داخلی امن (FastAPI)، تفکیک پیام عمومی از نتیجهٔ داخلی، ثبت بازخورد تیم، داشبورد فقط ابزار تست | ⬜ |
 | ۶ | قابلیت‌های اختیاری: افزونهٔ DocTamper (DTD) جدا و غیراجباری + ارزیابی/ثبت Domain Shift | ⬜ |

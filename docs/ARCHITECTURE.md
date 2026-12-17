@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| نسخه سند | `0.37` — مهاجرت به طرح جدید بدون آموزش (ADR-050..060: … + `detector_scores` + قابلیت اجرا/محدودیت Detectorها و `detector_evidence`)؛ تاریخچهٔ معماری پیاده‌شده تا گام ۱۴ (ADR-049) |
+| نسخه سند | `0.38` — مهاجرت به طرح جدید بدون آموزش (ADR-050..061: … + قابلیت اجرا/محدودیت Detectorها + خروجی دوگانهٔ `PublicResult`/`InternalResult`/`VLMReviewResult`)؛ تاریخچهٔ معماری پیاده‌شده تا گام ۱۴ (ADR-049) |
 | آخرین به‌روزرسانی | 2026-12-18 |
 | وضعیت پیاده‌سازی | [`PROGRESS.md`](./PROGRESS.md) |
 | تصمیم‌های معماری | [`DECISIONS.md`](./DECISIONS.md) |
@@ -317,6 +317,10 @@ class BasePixelForensicsDetector(ABC):
 | `InvoiceItem` | `description`, `quantity`, `unit_price`, `line_total`, `insurance_share`, `patient_share` | ✅ H1 + ADR-030؛ مقادیر عددی `Decimal \| None` |
 | `Layer4Report` | `status`, `math_ok`, `items_subtotal_diff`, `subtotal_payable_diff`, `claim_document_diff`, `date_valid`, `weights_used`, `risk_score`, `risk_level`, `decision`, `findings`, `audit_checks` | ✅ I2 + ADR-052/057 (سه اختلاف تفکیک‌شده جای `total_diff` + لیست `AuditCheck`)؛ `RiskLevel` و `Decision` enum؛ `risk_score ∈ [0,100]` |
 | `EvidencePackage` | `analysis_id`, `image_quality`, `classical_evidence`, `extraction`, `audit_checks`, `missing_checks`, `analysis_coverage`, `archive_matches` | ✅ ADR-058؛ قرارداد بستهٔ ورودی VLM-B/سیاست (بخش ۵.۵)؛ `analysis_coverage ∈ [0,1]`؛ `analysis_id` غیرخالی؛ در `AnalysisReport.evidence_package` قرار می‌گیرد و در pipeline توسط `build_evidence_package` ساخته می‌شود |
+| `PublicStatus`/`InternalVerdict`/`InternalPriority`/`AnalysisStatus`/`ReviewAssessment` (enum) | مقادیر بند ۴/۵ سند: `RESUBMIT_REQUIRED/UNDER_REVIEW/NO_SIGNIFICANT_SIGNAL/TEMPORARILY_UNAVAILABLE`، `NO_SIGNIFICANT_SIGNAL/SUSPICIOUS/HIGH_SUSPICION/INCONCLUSIVE/ANALYSIS_FAILED`، `LOW/MEDIUM/HIGH/CRITICAL`، `COMPLETE/PARTIAL/INSUFFICIENT/FAILED`، `NO_SIGNIFICANT_SIGNAL/SUSPICIOUS/HIGH_SUSPICION/INCONCLUSIVE` | ✅ ADR-061؛ خروجی عمومی و داخلی از هم جدا هستند و نباید با `Decision` جایگزین شوند |
+| `VLMReviewResult` | `assessment`, `summary_fa`, `key_evidence_ids`, `conflicts`, `missing_evidence`, `recommended_public_action`, `recommended_internal_priority` | ✅ ADR-061؛ قرارداد خروجی VLM-B (بخش ۵.۶) |
+| `PublicResult` | `status`, `message_fa`, `analysis_id` | ✅ ADR-061؛ خروجی کاربر (بخش ۵.۷)؛ `message_fa`/`analysis_id` غیرخالی؛ نباید آستانه/Prompt/پاسخ خام داشته باشد |
+| `InternalResult` | `verdict`, `priority`, `review_required`, `analysis_status`, `evidence_coverage`, `conflicts`, `vlm_review` | ✅ ADR-061؛ نتیجهٔ داخلی (بخش ۵.۷)؛ `evidence_coverage ∈ [0,1]`؛ `vlm_review` اختیاری |
 | `AnalysisReport` | `run_id`, `created_at`, `claim_id`, `layer0..layer4`, `findings`, `risk_score`, `risk_level`, `decision`, `plain_report_fa`, `durations_ms`, `evidence_package` | ✅ I2 + I6 + ADR-058؛ `created_at` UTC-aware؛ `durations_ms` کلیدهای `layer0..layer4` نامنفی؛ `evidence_package` خروجی `build_evidence_package` (پیش‌فرض `None` برای سازگاری) |
 
 قواعد:

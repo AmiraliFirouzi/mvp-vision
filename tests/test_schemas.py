@@ -11,6 +11,7 @@ from pydantic import ValidationError
 from fraudguard.schemas import (
     AnalysisReport,
     AnalysisRequest,
+    AnalysisStatus,
     ArchiveEntry,
     AuditCheck,
     CheckStatus,
@@ -22,6 +23,9 @@ from fraudguard.schemas import (
     Finding,
     Hotspot,
     ImageInfo,
+    InternalPriority,
+    InternalResult,
+    InternalVerdict,
     InvoiceExtraction,
     InvoiceItem,
     Layer0Report,
@@ -32,10 +36,14 @@ from fraudguard.schemas import (
     LayerStatus,
     MetadataState,
     PixelForensicsResult,
+    PublicResult,
+    PublicStatus,
+    ReviewAssessment,
     RiskLevel,
     Severity,
     TimestampAnomaly,
     VisualAnomaly,
+    VLMReviewResult,
 )
 
 PHASH = "0123456789abcdef"
@@ -736,6 +744,130 @@ def test_layer2_report_detector_scores_defaults_and_validation() -> None:
     ):
         with pytest.raises(ValidationError):
             Layer2Report(detector_scores=bad_scores)
+
+
+def test_dual_output_enum_values() -> None:
+    assert [status.value for status in PublicStatus] == [
+        "RESUBMIT_REQUIRED",
+        "UNDER_REVIEW",
+        "NO_SIGNIFICANT_SIGNAL",
+        "TEMPORARILY_UNAVAILABLE",
+    ]
+    assert [verdict.value for verdict in InternalVerdict] == [
+        "NO_SIGNIFICANT_SIGNAL",
+        "SUSPICIOUS",
+        "HIGH_SUSPICION",
+        "INCONCLUSIVE",
+        "ANALYSIS_FAILED",
+    ]
+    assert [priority.value for priority in InternalPriority] == [
+        "LOW",
+        "MEDIUM",
+        "HIGH",
+        "CRITICAL",
+    ]
+    assert [status.value for status in AnalysisStatus] == [
+        "COMPLETE",
+        "PARTIAL",
+        "INSUFFICIENT",
+        "FAILED",
+    ]
+    assert [assessment.value for assessment in ReviewAssessment] == [
+        "NO_SIGNIFICANT_SIGNAL",
+        "SUSPICIOUS",
+        "HIGH_SUSPICION",
+        "INCONCLUSIVE",
+    ]
+
+
+def test_public_and_internal_results_round_trip_and_validation() -> None:
+    public = PublicResult(
+        status=PublicStatus.UNDER_REVIEW,
+        message_fa="سند شما برای بررسی بیشتر ثبت شد.",
+        analysis_id="run-1",
+    )
+    assert PublicResult.model_validate_json(public.model_dump_json()) == public
+
+    review = VLMReviewResult(
+        assessment=ReviewAssessment.SUSPICIOUS,
+        summary_fa="شواهد ناسازگاری مبلغ وجود دارد.",
+        key_evidence_ids=["ev-pixel-ela", "ev-l4-1"],
+        conflicts=[{"code": "L4_TOTAL_MISMATCH", "detail": "diff -850000"}],
+        missing_evidence=["typography"],
+        recommended_public_action=PublicStatus.UNDER_REVIEW,
+        recommended_internal_priority=InternalPriority.HIGH,
+    )
+    internal = InternalResult(
+        verdict=InternalVerdict.SUSPICIOUS,
+        priority=InternalPriority.HIGH,
+        review_required=True,
+        analysis_status=AnalysisStatus.PARTIAL,
+        evidence_coverage=0.75,
+        conflicts=[{"code": "L4_TOTAL_MISMATCH"}],
+        vlm_review=review,
+    )
+    restored = InternalResult.model_validate_json(internal.model_dump_json(indent=2))
+    assert restored == internal
+    assert restored.vlm_review == review
+    assert restored.evidence_coverage == 0.75
+
+    minimal_review = VLMReviewResult(
+        assessment=ReviewAssessment.INCONCLUSIVE,
+        summary_fa="اطلاعات کافی نیست.",
+        recommended_public_action=PublicStatus.RESUBMIT_REQUIRED,
+        recommended_internal_priority=InternalPriority.LOW,
+    )
+    assert minimal_review.key_evidence_ids == []
+    assert minimal_review.conflicts == []
+    assert minimal_review.missing_evidence == []
+
+    minimal_internal = InternalResult(
+        verdict=InternalVerdict.NO_SIGNIFICANT_SIGNAL,
+        priority=InternalPriority.LOW,
+        review_required=False,
+        analysis_status=AnalysisStatus.COMPLETE,
+        evidence_coverage=1.0,
+    )
+    assert minimal_internal.conflicts == []
+    assert minimal_internal.vlm_review is None
+
+    with pytest.raises(ValidationError):
+        PublicResult(
+            status=PublicStatus.UNDER_REVIEW, message_fa="   ", analysis_id="run-1"
+        )
+    with pytest.raises(ValidationError):
+        PublicResult(
+            status=PublicStatus.UNDER_REVIEW, message_fa="متن", analysis_id="   "
+        )
+    with pytest.raises(ValidationError):
+        PublicResult.model_validate(
+            {"status": "UNDER_REVIEW", "message_fa": "متن", "analysis_id": "a", "x": 1}
+        )
+    with pytest.raises(ValidationError):
+        PublicResult(status="UNKNOWN", message_fa="متن", analysis_id="run-1")  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        InternalResult(
+            verdict=InternalVerdict.SUSPICIOUS,
+            priority=InternalPriority.HIGH,
+            review_required=True,
+            analysis_status=AnalysisStatus.COMPLETE,
+            evidence_coverage=1.5,
+        )
+    with pytest.raises(ValidationError):
+        InternalResult(
+            verdict="BOGUS",  # type: ignore[arg-type]
+            priority=InternalPriority.HIGH,
+            review_required=True,
+            analysis_status=AnalysisStatus.COMPLETE,
+            evidence_coverage=0.5,
+        )
+    with pytest.raises(ValidationError):
+        VLMReviewResult(
+            assessment="ANALYSIS_FAILED",  # type: ignore[arg-type]
+            summary_fa="x",
+            recommended_public_action=PublicStatus.UNDER_REVIEW,
+            recommended_internal_priority=InternalPriority.LOW,
+        )
 
 
 def test_risk_and_decision_enum_values() -> None:
