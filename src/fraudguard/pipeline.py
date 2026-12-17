@@ -53,6 +53,7 @@ from fraudguard.schemas import (
 )
 from fraudguard.vlm.base import VLMClient
 from fraudguard.vlm.factory import build_vlm_client
+from fraudguard.vlm.review_input import prepare_vlm_review_input
 
 logger = logging.getLogger(__name__)
 
@@ -391,6 +392,8 @@ def build_evidence_package(
         "pixel_risk": layer2.pixel_risk,
         "hotspot_count": len(layer2.hotspots),
         "detector_scores": dict(layer2.detector_scores),
+        "heatmap_path": layer2.heatmap_path,
+        "overlay_path": layer2.overlay_path,
     }
     if image_size is not None:
         image_quality["width"] = image_size[0]
@@ -613,6 +616,23 @@ def run_analysis(
         image_size=(info.width, info.height),
         claim_id=request.claim_id,
     )
+    try:
+        review_input = prepare_vlm_review_input(
+            package=evidence_package,
+            rgb=rgb,
+            heatmap_file=settings.artifacts_dir / run_id / "heatmap.png",
+            overlay_file=settings.artifacts_dir / run_id / "overlay.png",
+        )
+    except Exception:
+        logger.exception("vlm review input preparation failed run_id=%s", run_id)
+    else:
+        logger.info(
+            "vlm review input prepared run_id=%s panels=%s crops=%d review_text_chars=%d",
+            run_id,
+            ",".join(review_input.panels),
+            len(review_input.crops),
+            len(review_input.review_text),
+        )
     report = AnalysisReport(
         run_id=run_id,
         created_at=datetime.now(UTC),

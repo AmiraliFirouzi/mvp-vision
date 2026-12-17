@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| نسخه سند | `0.39` — مهاجرت به طرح جدید بدون آموزش (ADR-050..062: … + خروجی دوگانه + VLM-A بدون context/هشدار کلاسیک)؛ تاریخچهٔ معماری پیاده‌شده تا گام ۱۴ (ADR-049) |
+| نسخه سند | `0.40` — مهاجرت به طرح جدید بدون آموزش (ADR-050..063: … + VLM-A بدون context کلاسیک + ماژول ورودی VLM-B `review_input.py`)؛ تاریخچهٔ معماری پیاده‌شده تا گام ۱۴ (ADR-049) |
 | آخرین به‌روزرسانی | 2026-12-18 |
 | وضعیت پیاده‌سازی | [`PROGRESS.md`](./PROGRESS.md) |
 | تصمیم‌های معماری | [`DECISIONS.md`](./DECISIONS.md) |
@@ -130,8 +130,10 @@ insurance-fraud-mvp/
 │   └── vlm/
 │       ├── __init__.py             # ✅
 │       ├── base.py                 # ✅ VLMClient (ABC) + VLMError
+│       ├── factory.py              # ✅ ADR-051: build_vlm_client مشترک pipeline/UI/ارزیاب
+│       ├── review_input.py         # ✅ ADR-063: ساخت ورودی کامل VLM-B (متن EvidencePackage + برگهٔ PNG پنل‌ها/برش‌ها)
 │       ├── openai_compatible.py    # ✅ OpenAICompatibleVLMClient (SDK openai، JSON mode، دما صفر)
-│       └── mock.py                 # ✅ MockVLMClient قطعی (sidecar یا seed هش)
+│       └── mock.py                 # ✅ MockVLMClient فقط‌سایدکار (بازخوانی {sha256}.mock.json)
 └── tests/
     ├── test_smoke.py               # ✅ J1: نسخه + رندر app.py با AppTest (RTL/هدر/فونت) بدون شبکه، ایزوله از .env
     ├── test_config.py              # ✅ J1: + تم TOML و وابستگی streamlit + J3-fix: log_dir و missing_vlm_fields
@@ -289,6 +291,7 @@ class BasePixelForensicsDetector(ABC):
 - **آرشیو و آرتیفکت‌ها (ADR-028/055):** آرشیو فقط با `layer0_quality.analyze` (جست‌وجوی تکراری قبل از ثبت) به‌روزرسانی می‌شود؛ آرتیفکت‌ها فقط در `artifacts_dir / run_id /`: `heatmap.png`/`overlay.png` از L2 و `report.json` از pipeline؛ نسخهٔ ذخیره‌شدهٔ گزارش با `privacy.sanitize_artifact_payload` ماسک می‌شود (نام‌ها/vendor، کد ملی، توضیح اقلام/مهر/روایت و بخش روایتِ `plain_report_fa` با `***`/ماسک رقم؛ در حالی که `AnalysisReport` برگشتی در حافظه کامل است). خطای `OSError` نوشتن گزارش لاگ می‌شود و تحلیل را نمی‌شکند. در خطای لایه ۰ آرشیو دست‌نخورده می‌ماند. در پایان هر تحلیل `retention.prune_old_artifacts(settings.artifacts_dir, settings.artifact_retention_days)` (پیش‌فرض ۳۰ روز) ورودی‌های کهنه‌تر را حذف می‌کند.
 - **ترکیب خروجی:** `scoring.score` روی خروجی ممیزی L4 اجرا و گزارش امتیازدهی‌شده در `AnalysisReport.layer4` می‌نشیند؛ `AnalysisReport.findings` تجمیع یافته‌های پنج لایه با ترتیب شدت نزولی سپس لایه صعودی (پایدار) است؛ `plain_report_fa` از `ReportComposer` ساخته می‌شود؛ `risk_score`/`risk_level`/`decision` از L4 امتیازدهی‌شده کپی می‌شوند و `created_at` UTC است.
 - **پاسخ خام VLM و ابزار مقایسه (ADR-042/055):** `layer3_vlm.analyze(..., trace=list)` و `inspect_identity_typography(..., trace=list)` هر فراخوانی را با `stage` (`main`/`repair`/`quality_repair`/`typography_locator`/`typography_comparator`/`digit_scripts`)، `model`، `mock` و `response_text` یا `error` در trace ثبت می‌کنند. `pipeline.run_analysis` پس از نوشتن `report.json` فقط وقتی `Settings.store_raw_vlm=True` باشد فایل `artifacts/<run_id>/vlm_raw.json` را با `run_id`، `created_at` (UTC ISO)، `model`، `mock`، `latency_ms` و `calls` می‌نویسد (پیش‌فرض `False`؛ بدون فایل خام)؛ رشته‌ها با `logs.redact_secrets` و `privacy.sanitize_vlm_response_text` (ماسک نام/کد ملی/نarrative/description/stamps) پاک‌سازی می‌شوند و خطای `OSError` نرم است. `scripts/compare_vlm_models.py` با `compare_models(...)`/CLI برای هر (مدل، تصویر) یک `Settings(vlm_mock_mode=False)` و آرشیو موقت ایزوله می‌سازد و خلاصه sanitized (`decision`، `risk_score`، `findings`، `layer3_latency_ms`، `vlm_raw_path` فقط در صورت وجود فایل، `error`) را در `comparison.json` ذخیره می‌کند؛ ذخیرهٔ raw فقط با `--store-raw-vlm`/`store_raw_vlm=True` است و کلید API هرگز در خروجی/آرتیفکت نوشته نمی‌شود. لاگ‌های pipeline هیچ PII استخراجی (نام/کد ملی/شرح اقلام/روایت) ندارند و نام فایل در لاگ به `file-<hash8><ext>` هش می‌شود.
+- **ورودی VLM-B (ADR-063):** پس از ساخت `evidence_package`، `pipeline.run_analysis` تابع `vlm.review_input.prepare_vlm_review_input(package=..., rgb=..., heatmap_file=artifacts/<run_id>/heatmap.png, overlay_file=.../overlay.png)` را صدا می‌زند (خطا نرم و لاگ می‌شود) و لاگ `vlm review input prepared run_id=... panels=... crops=... review_text_chars=...` را ثبت می‌کند. خروجی شامل `review_text` (JSON کامل `EvidencePackage` با `audit_checks`، `classical_evidence` دارای `applicable`/`limitations_fa`، `missing_checks`، `archive_matches`)، `sheet_png` (برگهٔ برچسب‌دار ORIGINAL/OVERLAY/HEATMAP/CROP با مقیاس حداکثر عرض ۴۸۰ پیکسل برای هر پنل)، `panels` و `crops` (حداکثر ۴ برش clamp/یکتا از bbox شواهد کلاسیک) است. فایل‌های `heatmap.png`/`overlay.png` در صورت وجود خوانده و در `evidence_package.image_quality["heatmap_path"/"overlay_path"]` هم ارجاع داده می‌شوند؛ فایل غایب/خراب نادیده گرفته می‌شود. هنوز فراخوانی VLM-B (مرحلهٔ ۳.۳) انجام نمی‌شود؛ برش‌های ناحیهٔ مبلغ/تاریخ بر اساس bbox فیلدهای VLM-A پس از افزودن `ExtractedField` (بخش ۵.۳/۶.۳) تکمیل خواهند شد.
 - **لاگ‌گیری (J3-fix، ADR-027 + ADR-028):** کتابخانه handler نمی‌سازد؛ `logs.configure_logging` فقط از داشبورد صدا زده می‌شود. `run_analysis` کلید API را در `register_secret` ثبت می‌کند و شروع تحلیل، خطای `load_image`/ساخت کلاینت VLM، `logger.exception` با traceback در fallback هر لایه، وضعیت/زمان لایه‌ها، لاگ شواهد `analysis evidence` (run_id، `pixel_risk`، hotspots شامل bbox/score/method، اعداد استخراج‌شده شامل `declared_total` و مقادیر هر ردیف، و یافته‌ها شامل layer/code/severity)، مسیر یا خطای نوشتن `report.json` و تصمیم/ریسک نهایی را لاگ می‌کند؛ `layer3_vlm` خطای VLM/پارس/ترمیم را لاگ می‌کند. `RedactingFormatter` سکرت‌های ثبت‌شده و الگوهای `AIza...`/`sk-...`/`Bearer ...`/`api_key=...` را در پیام و traceback ماسک می‌کند.
 
 ### گزارش فارسی (`report.py` — `ReportComposer`)

@@ -254,6 +254,8 @@ def test_clean_analysis_builds_evidence_package_and_persists_masked_copy(
     assert package.image_quality["pixel_risk"] == report.layer2.pixel_risk
     assert package.image_quality["detector_scores"] == report.layer2.detector_scores
     assert set(report.layer2.detector_scores) == {"ela", "srm", "erasure"}
+    assert package.image_quality["heatmap_path"] == report.layer2.heatmap_path
+    assert package.image_quality["overlay_path"] == report.layer2.overlay_path
     assert package.image_quality["width"] == 360
     assert package.image_quality["height"] == 260
     assert package.missing_checks == []
@@ -422,6 +424,44 @@ def test_evidence_package_converts_pixel_hotspot_with_bbox_and_artifact() -> Non
     assert item.status is CheckStatus.FOUND
     assert package.missing_checks == ["extraction", "math_audit", "date_audit"]
     assert package.analysis_coverage == 0.5
+
+
+def test_pipeline_prepares_vlm_review_input_from_package_and_artifacts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = _settings(tmp_path)
+    original = pipeline.prepare_vlm_review_input
+    captured: dict[str, object] = {}
+
+    def spy(**kwargs: object):
+        result = original(**kwargs)
+        captured["kwargs"] = kwargs
+        captured["result"] = result
+        return result
+
+    monkeypatch.setattr(pipeline, "prepare_vlm_review_input", spy)
+
+    report = run_analysis(
+        _request(),
+        settings=settings,
+        client=_ScriptedClient(_payload()),
+        run_id="run-review-pipeline",
+        today=TODAY,
+    )
+
+    kwargs = captured["kwargs"]
+    result = captured["result"]
+    assert kwargs["package"] is report.evidence_package
+    assert Path(kwargs["heatmap_file"]).is_file()
+    assert Path(kwargs["overlay_file"]).is_file()
+    assert result.package is report.evidence_package
+    assert result.panels == ["original", "overlay", "heatmap"]
+    assert result.review_text == json.dumps(
+        report.evidence_package.model_dump(mode="json"),
+        ensure_ascii=False,
+        indent=2,
+    )
+    assert result.sheet_png.startswith(b"\x89PNG")
 
 
 def test_file_path_input_autogenerates_run_id_and_records_filename(tmp_path: Path) -> None:
