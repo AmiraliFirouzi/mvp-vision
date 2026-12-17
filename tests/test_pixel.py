@@ -9,6 +9,7 @@ from PIL import Image, ImageDraw
 from fraudguard.pixel.base import BasePixelForensicsDetector
 from fraudguard.pixel.ela import ELADetector
 from fraudguard.pixel.fusion import fuse
+from fraudguard.pixel.inpaint import DocumentErasureDetector
 from fraudguard.pixel.srm import SRMDetector
 from fraudguard.schemas import Hotspot, PixelForensicsResult
 
@@ -245,14 +246,15 @@ def test_fuse_two_peaks_returns_sorted_hotspots() -> None:
 def test_fuse_drops_below_absolute_threshold_and_srm_only_peak() -> None:
     ela = _blank_map()
     srm = _blank_map()
-    # SRM alone contributes at most 0.4 to fused heat; below the 0.45 absolute gate.
+    # SRM alone contributes at most 0.4 to fused heat; the 0.40 gate is strict
+    # (heat > threshold), so an SRM-only peak never qualifies.
     srm[20:40, 30:50] = 1.0
-    # ELA peak below the gate: 0.6 * 0.7 = 0.42.
-    ela[70:80, 80:92] = 0.7
+    # ELA peak below the gate: 0.6 * 0.6 = 0.36.
+    ela[70:80, 80:92] = 0.6
 
     heat, hotspots, pixel_risk = fuse(_result("ela", ela), _result("srm", srm))
 
-    assert float(heat.max()) == pytest.approx(0.42, abs=1e-5)
+    assert float(heat.max()) == pytest.approx(0.40, abs=1e-5)
     assert hotspots == []
     assert pixel_risk == 0.0
 
@@ -350,3 +352,151 @@ def test_fuse_rejects_shape_mismatch() -> None:
 
     with pytest.raises(ValueError):
         fuse(ela, srm)
+
+
+def test_fuse_rejects_erasure_shape_mismatch() -> None:
+    ela = _result("ela", _blank_map(8, 8))
+    srm = _result("srm", _blank_map(8, 8))
+    erasure = _result("erasure", _blank_map(8, 10))
+
+    with pytest.raises(ValueError):
+        fuse(ela, srm, erasure=erasure)
+
+
+def _photographed_paper(
+    *, patch: tuple[int, int, int, int] | None = None
+) -> np.ndarray:
+    height, width = 150, 200
+    yy, xx = np.mgrid[0:height, 0:width]
+    paper = 228 + 12 * np.sin(xx / 60.0) + 8 * np.cos(yy / 45.0)
+    base = np.stack([paper, paper * 0.97, paper * 0.92], axis=2)
+    rng = np.random.default_rng(7)
+    noise = rng.normal(0, 2.5, size=base.shape)
+    rgb = np.clip(base + noise, 0, 255).astype(np.uint8)
+    if patch is not None:
+        x, y, w, h = patch
+        rgb[y : y + h, x : x + w] = (250, 250, 248)
+    return rgb
+
+
+ERASURE_PATCH = (80, 60, 20, 15)
+
+
+def test_erasure_detector_detects_flat_paint_patch_exactly() -> None:
+    clean = _photographed_paper()
+    painted = _photographed_paper(patch=ERASURE_PATCH)
+
+    result = DocumentErasureDetector().analyze(painted)
+    clean_result = DocumentErasureDetector().analyze(clean)
+
+    x, y, w, h = ERASURE_PATCH
+    core = (slice(y + 3, y + h - 3), slice(x + 3, x + w - 3))
+    outside = (slice(0, 40), slice(0, 60))
+    assert result.method == "erasure"
+    assert result.heatmap.shape == painted.shape[:2]
+    assert result.heatmap.dtype == np.float32
+    assert float(result.heatmap.min()) >= 0.0
+    assert float(result.heatmap.max()) <= 1.0
+    assert float(result.heatmap[core].mean()) > 0.5
+    assert float(result.heatmap[outside].mean()) == 0.0
+    assert float(result.heatmap[core].mean()) > 10.0 * max(
+        float(result.heatmap[outside].mean()), 1e-6
+    )
+    assert result.score > 0.0
+    assert float(clean_result.heatmap.max()) == 0.0
+    assert clean_result.score == 0.0
+
+
+def test_erasure_detector_is_deterministic() -> None:
+    painted = _photographed_paper(patch=ERASURE_PATCH)
+    detector = DocumentErasureDetector()
+
+    first = detector.analyze(painted)
+    second = detector.analyze(painted)
+
+    assert first.score == second.score
+    assert np.array_equal(first.heatmap, second.heatmap)
+
+
+@pytest.mark.parametrize(
+    "rgb",
+    [
+        np.full((120, 160, 3), 255, dtype=np.uint8),
+        np.full((120, 160, 3), 245, dtype=np.uint8),
+    ],
+)
+def test_erasure_detector_returns_zero_for_pure_digital_documents(
+    rgb: np.ndarray,
+) -> None:
+    result = DocumentErasureDetector().analyze(rgb)
+
+    assert result.score == 0.0
+    assert float(result.heatmap.max()) == 0.0
+
+
+def test_erasure_detector_returns_zero_for_clean_digital_print() -> None:
+    rgb = np.full((150, 200, 3), 255, dtype=np.uint8)
+    rgb[30:40, 40:160] = (30, 30, 30)
+    rgb[60:70, 40:120] = (60, 60, 60)
+    rgb[90:100, 40:140] = (90, 90, 90)
+
+    result = DocumentErasureDetector().analyze(rgb)
+
+    assert result.score == 0.0
+    assert float(result.heatmap.max()) == 0.0
+
+
+@pytest.mark.parametrize(
+    "rgb",
+    [
+        np.zeros((16, 16), dtype=np.uint8),
+        np.zeros((16, 16, 3), dtype=np.float32),
+        np.zeros((16, 16, 4), dtype=np.uint8),
+        np.zeros((0, 16, 3), dtype=np.uint8),
+    ],
+)
+def test_erasure_detector_rejects_invalid_rgb(rgb: np.ndarray) -> None:
+    with pytest.raises(ValueError):
+        DocumentErasureDetector().analyze(rgb)
+
+
+def test_fuse_erasure_signal_alone_creates_hotspot() -> None:
+    ela = _blank_map()
+    srm = _blank_map()
+    erasure = _blank_map()
+    erasure[40:55, 70:90] = 0.9
+
+    heat, hotspots, pixel_risk = fuse(
+        _result("ela", ela),
+        _result("srm", srm),
+        erasure=_result("erasure", erasure),
+    )
+
+    assert float(heat.max()) == pytest.approx(0.85 * 0.9, abs=1e-5)
+    assert len(hotspots) == 1
+    hotspot = hotspots[0]
+    assert hotspot.bbox == (70, 40, 20, 15)
+    assert hotspot.method == "erasure"
+    assert hotspot.score == pytest.approx(76.5, abs=1e-2)
+    assert pixel_risk > 0.0
+
+
+@pytest.mark.parametrize(
+    ("y_slice", "x_slice"),
+    [
+        (slice(10, 90), slice(1, 4)),  # vertical edge strip: 80x3 -> ratio > 10
+        (slice(1, 4), slice(10, 90)),  # horizontal edge strip: 3x80
+    ],
+)
+def test_fuse_filters_long_thin_edge_strip(
+    y_slice: slice, x_slice: slice
+) -> None:
+    ela = _blank_map()
+    srm = _blank_map()
+    ela[y_slice, x_slice] = 1.0
+
+    heat, hotspots, pixel_risk = fuse(_result("ela", ela), _result("srm", srm))
+
+    assert float(heat.max()) > 0.40
+    assert hotspots == []
+    assert pixel_risk == 0.0

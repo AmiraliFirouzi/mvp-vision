@@ -479,3 +479,21 @@
 7. **تست‌ها:** `test_schemas.py` (`VisualAnomaly` valid/invalid/extra/critical)، `test_config.py` (`vlm_max_tokens`/timeout)، `test_vlm.py` (`max_tokens` پیش‌فرض/سفارشی، `visual_anomalies=[]` در mock)، `test_layer3_vlm.py` (prompt ضدتصحیح و کدها، تبدیل anomalyها به `L3_*`، ترمیم severity=critical، نبود anomaly → خالی)، `test_scoring.py` (اثر مستقیم L3 در امتیاز و کف `MANUAL_REVIEW` برای دو کد high؛ medium بدون کف)، `test_pipeline_e2e.py` (context شامل L1 EXIF/editor markers و موقعیت hotspotها، ارسال واقعی context در prompt، رگرسیون scripted لکه سفید با جمع برابر → عدم `approve`) و به‌روزرسانی `test_app.py` برای `max_tokens`/timeout. مجموع ۴۲۵ تست passed (+۱ integration deselected)، `ruff check .` پاک.
 
 **پیامد:** لایه ۳ دیگر در امتیازدهی وزن مرده نیست، شواهد متادیتا و پیکسلی به VLM می‌رسد و VLM موظف است لکه‌های سفید/تفاوت فونت/دست‌کاری دستی/مهر مشکوک را به‌صورت یافته امتیازدار گزارش کند؛ با این حال سقف شدت `high` مانع صدور `critical` مستقیم توسط مدل می‌شود.
+
+---
+
+## ADR-032 — آشکارساز وصله‌ی پاک‌کن (`DocumentErasureDetector`) و ادغام سه‌سیگناله L2 (Phase 4 / P2)
+
+**وضعیت:** Accepted · 2026-12-17
+
+**زمینه:** آستانه مطلق ۰٫۴۵ در `fusion.py` عملاً `pixel_risk` را روی رسیدهای واقعی صفر می‌کرد و برای «لکه سفید/لاک‌گرفتگی Paint روی پس‌زمینه کاغذ» آشکارسازی وجود نداشت. از طرفی خطوط باریک و بلند لبه کاغذ/جدول در صورت پایین‌آمدن آستانه می‌توانستند hotspot کاذب بسازند.
+
+**تصمیم:**
+
+1. **`pixel/inpaint.py` — `DocumentErasureDetector` (`name="erasure"`):** واریانس محلی در پنجره ۷×۷ با `cv2.boxFilter` روی خاکستری float64؛ اگر میانه واریانس کل تصویر کمتر از `0.15` باشد (سند دیجیتال خالص/PDF/اسکن تخت) نقشه صفر و امتیاز صفر برگردانده می‌شود. در غیر این صورت `flat_mask = variance < 0.05`؛ رنگ پس‌زمینه محلی هر کانال با `cv2.medianBlur` کرنل ۳۱×۳۱ (محدود به ابعاد تصویر) تخمین زده می‌شود؛ فاصله اقلیدسی RGB هر پیکسل تخت از پس‌زمینه با `/24` به `[0,1]` نرمال و روی پیکسل‌های غیرتخت صفر می‌شود؛ `score` از `tail_score` روی میانگین بلوک ۱۶×۱۶.
+2. **ادغام سه‌سیگناله (`pixel/fusion.py`):** امضای `fuse(ela, srm, erasure=None)`؛ در نبود erasure فرمول قبلی `clip(0.6·ELA + 0.4·SRM, 0, 1)` دست‌نخورده می‌ماند (سازگاری کامل با تزریق دو detector در تست‌ها). با erasure: `heat = max(0.6·ELA + 0.4·SRM, 0.85·erasure)` (clip به `[0,1]`). بررسی یکسان‌بودن shape همه نقشه‌ها (در غیر این صورت `ValueError`).
+3. **آستانه ۰٫۴۰ و فیلترها:** آستانه مطلق به `0.40` رسید و مقایسه سخت‌گیرانه `heat > 0.40 + 1e-6` است تا قله صرفاً SRM (حداکثر ۰٫۴) هرگز hotspot نسازد. مؤلفه‌های با نسبت ابعاد `max(w/h, h/w) > 10` (خطوط باریک و بلند لبه کاغذ/جدول) حذف می‌شوند؛ حداقل مساحت `max(64, 0.0005·H·W)`، حداقل امتیاز ۴۰، NMS با IoU > 0.3 و سقف ۳ hotspot حفظ شد. `method` هر hotspot در صورت غلبه سیگنال erasure و میانگین آن `>= 0.5` برابر `"erasure"` است؛ در غیر این صورت قواعد قبلی `"fusion"`/`"ela"`/`"srm"`.
+4. **پیش‌فرض‌های L2 (`layers/layer2_pixel.py`):** detectorهای پیش‌فرض `[ELADetector(), SRMDetector(), DocumentErasureDetector()]`؛ detectorهای تزریقی همچنان باید حداقل `ela` و `srm` را بدهند و `erasure` اختیاری است (`fuse(results["ela"], results["srm"], erasure=results.get("erasure"))`).
+5. **تست‌ها:** کاغذ عکس‌برداری‌شده مصنوعی (گرادیان نور + نویز دوربین σ=2.5) با وصله تخت ۲۰×۱۵ رنگ Paint → هسته وصله در `DocumentErasureDetector` روشن، بیرون آن صفر و hotspot روش `erasure` در L2؛ تصویر سفید خالص و فاکتور چاپی دیجیتال تمیز → نقشه/امتیاز صفر و `pixel_risk == 0.0`؛ کاغذ عکس‌برداری‌شده تمیز بدون وصله → `pixel_risk == 0.0`؛ فیلتر نوار باریک ۸۰×۳ عمودی و افقی با نسبت > ۱۰؛ آستانه ۰٫۴۰ با قله صرفاً SRM/زیر آستانه؛ عدم تطابق shape با erasure؛ قطعیت detector. مجموع ۴۴۰ تست passed (+۱ integration deselected)، `ruff check .` پاک.
+
+**پیامد:** وصله‌های تخت Paint در عکس‌های کاغذی حتی وقتی ELA/SRM ضعیف‌اند از مسیر `erasure` دیده می‌شوند، در حالی که اسناد دیجیتال/چاپی تمیز همچنان `pixel_risk=0` می‌گیرند و خطوط باریک جدول/لبه کاغذ hotspot نمی‌سازند. محدودیت: وصله‌های هم‌رنگ با پس‌زمینه یا بسیار کوچک‌تر از حداقل مساحت/هسته تخت قابل تشخیص نیستند.

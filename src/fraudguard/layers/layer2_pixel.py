@@ -13,6 +13,7 @@ from fraudguard.config import Settings
 from fraudguard.pixel.base import BasePixelForensicsDetector, validate_rgb
 from fraudguard.pixel.ela import ELADetector
 from fraudguard.pixel.fusion import fuse
+from fraudguard.pixel.inpaint import DocumentErasureDetector
 from fraudguard.pixel.srm import SRMDetector
 from fraudguard.schemas import Finding, Hotspot, Layer2Report, LayerStatus, Severity
 
@@ -44,11 +45,17 @@ def analyze(
     if not _RUN_ID_PATTERN.fullmatch(run_id):
         raise ValueError("run_id must match [A-Za-z0-9_-]+")
 
-    active = list(detectors) if detectors is not None else [ELADetector(), SRMDetector()]
+    active = (
+        list(detectors)
+        if detectors is not None
+        else [ELADetector(), SRMDetector(), DocumentErasureDetector()]
+    )
     results = {result.method: result for result in (detector.analyze(rgb) for detector in active)}
     if "ela" not in results or "srm" not in results:
         raise ValueError("detectors must provide both 'ela' and 'srm' results")
-    heat, hotspots, pixel_risk = fuse(results["ela"], results["srm"])
+    heat, hotspots, pixel_risk = fuse(
+        results["ela"], results["srm"], erasure=results.get("erasure")
+    )
 
     run_dir = settings.artifacts_dir / run_id
     run_dir.mkdir(parents=True, exist_ok=True)

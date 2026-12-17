@@ -172,6 +172,49 @@ def test_layer2_recompressed_patch_keeps_medium_hotspot(tmp_path: Path) -> None:
     assert report.pixel_risk > 0.0
 
 
+def _photographed_paper(*, paint_patch: bool = False) -> np.ndarray:
+    height, width = 150, 200
+    yy, xx = np.mgrid[0:height, 0:width]
+    paper = 228 + 12 * np.sin(xx / 60.0) + 8 * np.cos(yy / 45.0)
+    base = np.stack([paper, paper * 0.97, paper * 0.92], axis=2)
+    rng = np.random.default_rng(7)
+    noise = rng.normal(0, 2.5, size=base.shape)
+    rgb = np.clip(base + noise, 0, 255).astype(np.uint8)
+    if paint_patch:
+        rgb[60:75, 80:100] = (250, 250, 248)
+    return rgb
+
+
+def test_layer2_paint_erasure_patch_creates_erasure_hotspot(tmp_path: Path) -> None:
+    settings = Settings(artifacts_dir=tmp_path / "artifacts")
+
+    report = analyze(
+        _photographed_paper(paint_patch=True), settings, run_id="erasure-run"
+    )
+
+    assert report.status == LayerStatus.WARNING
+    assert report.pixel_risk > 0.0
+    assert report.hotspots
+    assert any(
+        _overlaps(hotspot.bbox, (80, 60, 20, 15)) and hotspot.method == "erasure"
+        for hotspot in report.hotspots
+    )
+    assert report.findings
+    assert report.findings[0].code == "L2_SUSPICIOUS_REGION"
+    assert report.findings[0].layer == 2
+
+
+def test_layer2_clean_photographed_paper_has_zero_risk(tmp_path: Path) -> None:
+    settings = Settings(artifacts_dir=tmp_path / "artifacts")
+
+    report = analyze(_photographed_paper(), settings, run_id="photo-clean")
+
+    assert report.status == LayerStatus.OK
+    assert report.hotspots == []
+    assert report.findings == []
+    assert report.pixel_risk == 0.0
+
+
 def test_layer2_requires_ela_and_srm_detectors(tmp_path: Path) -> None:
     settings = Settings(artifacts_dir=tmp_path / "artifacts")
     ela = np.zeros((32, 32), dtype=np.float32)
