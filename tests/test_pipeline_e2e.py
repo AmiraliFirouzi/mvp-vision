@@ -661,6 +661,62 @@ def test_reupload_without_claim_id_flags_duplicate_but_does_not_accumulate(
     assert entries[0].claim_id is None
 
 
+def test_vlm_raw_artifact_is_written_and_sanitized(tmp_path: Path) -> None:
+    secret = "custom-secret-value-987654"
+    google_shape = "AIza" + "B" * 35
+    settings = _settings(tmp_path, vlm_api_key=secret)
+    payload = _payload(
+        narrative=f"echo {secret} api_key=plain123 {google_shape}"
+    )
+
+    report = run_analysis(
+        _request(),
+        settings=settings,
+        client=_ScriptedClient(payload),
+        run_id="run-raw-artifact",
+        today=TODAY,
+    )
+
+    raw_path = settings.artifacts_dir / "run-raw-artifact" / "vlm_raw.json"
+    assert raw_path.is_file()
+    raw_text = raw_path.read_text(encoding="utf-8")
+    assert secret not in raw_text
+    assert google_shape not in raw_text
+    assert "plain123" not in raw_text
+    data = json.loads(raw_text)
+    assert data["run_id"] == "run-raw-artifact"
+    assert data["model"] == "scripted-vlm"
+    assert data["mock"] is False
+    assert data["latency_ms"] == report.layer3.latency_ms
+    assert [call["stage"] for call in data["calls"]] == ["main"]
+    assert "***" in data["calls"][0]["response_text"]
+
+
+def test_vlm_raw_artifact_records_sanitized_error_on_vlm_failure(
+    tmp_path: Path,
+) -> None:
+    secret = "custom-secret-value-987654"
+    settings = _settings(tmp_path, vlm_api_key=secret)
+    client = _ScriptedClient(VLMError(f"provider rejected {secret}"))
+
+    report = run_analysis(
+        _request(),
+        settings=settings,
+        client=client,
+        run_id="run-raw-error",
+        today=TODAY,
+    )
+
+    assert report.layer3.status is LayerStatus.ERROR
+    raw_path = settings.artifacts_dir / "run-raw-error" / "vlm_raw.json"
+    assert raw_path.is_file()
+    raw_text = raw_path.read_text(encoding="utf-8")
+    assert secret not in raw_text
+    data = json.loads(raw_text)
+    assert data["calls"][0]["stage"] == "main"
+    assert "***" in data["calls"][0]["error"]
+
+
 def test_failed_vlm_analysis_is_not_archived(tmp_path: Path) -> None:
     settings = _settings(tmp_path)
     client = _ScriptedClient(VLMError("429 rate limit"))

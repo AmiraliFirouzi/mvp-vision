@@ -530,6 +530,35 @@ def test_analyze_quality_repair_fixes_sequential_quantities() -> None:
     assert report.findings == []
 
 
+def test_analyze_records_raw_trace_stages() -> None:
+    suspicious = _suspicious_zero_payload()
+    clean = _valid_payload()
+    client = _ScriptedClient([suspicious, clean])
+    trace: list[dict[str, object]] = []
+
+    report = analyze(b"img", client=client, trace=trace)
+
+    assert report.status is LayerStatus.OK
+    assert [entry["stage"] for entry in trace] == ["main", "quality_repair"]
+    assert trace[0]["response_text"] == suspicious
+    assert trace[1]["response_text"] == clean
+    assert trace[0]["model"] == "scripted-vlm"
+    assert trace[0]["mock"] is False
+
+
+def test_analyze_records_vlm_error_in_trace() -> None:
+    client = _ScriptedClient([VLMError("timeout")])
+    trace: list[dict[str, object]] = []
+
+    report = analyze(b"img", client=client, trace=trace)
+
+    assert report.status is LayerStatus.ERROR
+    assert len(trace) == 1
+    assert trace[0]["stage"] == "main"
+    assert "timeout" in str(trace[0]["error"])
+    assert "response_text" not in trace[0]
+
+
 def test_analyze_unresolved_suspicious_extraction_emits_agreement_finding() -> None:
     suspicious = _sequential_quantities_payload()
     client = _ScriptedClient([suspicious, suspicious])

@@ -311,6 +311,28 @@ def _visual_findings(anomalies: list[VisualAnomaly]) -> list[Finding]:
     return findings
 
 
+def _trace_call(
+    trace: list[dict[str, object]] | None,
+    stage: str,
+    client: VLMClient,
+    *,
+    response: str | None = None,
+    error: Exception | None = None,
+) -> None:
+    if trace is None:
+        return
+    entry: dict[str, object] = {
+        "stage": stage,
+        "model": client.model,
+        "mock": client.is_mock,
+    }
+    if response is not None:
+        entry["response_text"] = response
+    if error is not None:
+        entry["error"] = str(error)
+    trace.append(entry)
+
+
 def analyze(
     image_bytes: bytes,
     *,
@@ -318,6 +340,7 @@ def analyze(
     context: str | None = None,
     mime_type: str = "image/jpeg",
     typography_check: bool = False,
+    trace: list[dict[str, object]] | None = None,
 ) -> Layer3Report:
     """Ask the VLM for JSON extraction/narrative; soft-fail to ERROR after one repair."""
     if not image_bytes:
@@ -335,8 +358,11 @@ def analyze(
             user_prompt=user_prompt,
         )
     except VLMError as exc:
+        _trace_call(trace, "main", client, error=exc)
         logger.warning("VLM request failed (%s): %s", client.model, exc)
         raw = None
+    else:
+        _trace_call(trace, "main", client, response=raw)
     if raw is not None:
         try:
             parsed = _parse_response(raw)
@@ -354,8 +380,10 @@ def analyze(
                     user_prompt=repair_prompt,
                 )
             except VLMError as retry_exc:
+                _trace_call(trace, "repair", client, error=retry_exc)
                 logger.error("VLM repair request failed (%s): %s", client.model, retry_exc)
             else:
+                _trace_call(trace, "repair", client, response=raw_retry)
                 try:
                     parsed = _parse_response(raw_retry)
                     valid_raw = raw_retry
@@ -393,10 +421,12 @@ def analyze(
                 user_prompt=quality_prompt,
             )
         except VLMError as retry_exc:
+            _trace_call(trace, "quality_repair", client, error=retry_exc)
             logger.error(
                 "VLM quality repair request failed (%s): %s", client.model, retry_exc
             )
         else:
+            _trace_call(trace, "quality_repair", client, response=raw_retry)
             try:
                 retry_parsed = _parse_response(raw_retry)
             except ValueError as retry_exc:
@@ -419,7 +449,9 @@ def analyze(
         and all(finding.code != "L3_NAME_FONT_MISMATCH" for finding in findings)
     ):
         try:
-            extra_findings = inspect_identity_typography(image_bytes, client=client)
+            extra_findings = inspect_identity_typography(
+                image_bytes, client=client, trace=trace
+            )
         except Exception:
             logger.exception("typography inspection failed; continuing without it")
             extra_findings = []

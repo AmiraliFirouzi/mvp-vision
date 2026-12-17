@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| نسخه سند | `0.19` — همگام با ADR-041 (برنامه ۶ فازی + گام ۱ تا ۶؛ سیاست آرشیو/تکرار) |
+| نسخه سند | `0.20` — همگام با ADR-042 (برنامه ۶ فازی + گام ۱ تا ۷؛ ثبت پاسخ خام VLM و مقایسه مدل‌ها) |
 | آخرین به‌روزرسانی | 2026-12-17 |
 | وضعیت پیاده‌سازی | [`PROGRESS.md`](./PROGRESS.md) |
 | تصمیم‌های معماری | [`DECISIONS.md`](./DECISIONS.md) |
@@ -92,7 +92,10 @@ insurance-fraud-mvp/
 ├── .streamlit/config.toml          # ✅ J1: تم تیره + غیرفعال‌کردن gatherUsageStats
 ├── docs/                           # ✅ ARCHITECTURE, PROGRESS, DECISIONS, HANDOFF, PENDING_FIXES (بک‌لاگ P0/P1/P2)
 ├── data/archive.json               # ✅ آرشیو pHash (runtime، gitignore)
-├── artifacts/                      # ✅ خروجی runtime: {run_id}/heatmap.png و overlay.png (L2) + {run_id}/report.json (pipeline، ADR-028؛ gitignore)
+├── artifacts/                      # ✅ خروجی runtime: {run_id}/heatmap.png و overlay.png (L2) + {run_id}/report.json (ADR-028) + {run_id}/vlm_raw.json (پاسخ خام sanitized VLM، ADR-042؛ gitignore)
+├── scripts/
+│   ├── make_demo_samples.py        # ✅ J4/ADR-034: تولید بازتولیدپذیر ۴ نمونه دمو + sidecarهای mock
+│   └── compare_vlm_models.py       # ✅ ADR-042: ابزار مقایسه provider/مدل روی تصاویر با آرشیو ایزوله و خلاصه sanitized
 ├── logs/fraudguard.log             # ✅ J3-fix: لاگ چرخشی runtime با redaction سکرت‌ها (gitignore)
 ├── samples/                        # ✅ J4/ADR-034: ۴ نمونه دمو (داروخانه سالم، تعمیرگاه ویرایش‌شده، بیمارستان با وصله Paint، گزارش پلیس) + ۴ sidecar با نام {sha256}.mock.json
 ├── src/fraudguard/
@@ -126,8 +129,6 @@ insurance-fraud-mvp/
 │       ├── base.py                 # ✅ VLMClient (ABC) + VLMError
 │       ├── openai_compatible.py    # ✅ OpenAICompatibleVLMClient (SDK openai، JSON mode، دما صفر)
 │       └── mock.py                 # ✅ MockVLMClient قطعی (sidecar یا seed هش)
-├── scripts/
-│   └── make_demo_samples.py        # ✅ J4/ADR-034: تولید بازتولیدپذیر ۴ نمونه دمو + sidecarهای mock
 └── tests/
     ├── test_smoke.py               # ✅ J1: نسخه + رندر app.py با AppTest (RTL/هدر/فونت) بدون شبکه، ایزوله از .env
     ├── test_config.py              # ✅ J1: + تم TOML و وابستگی streamlit + J3-fix: log_dir و missing_vlm_fields
@@ -148,7 +149,8 @@ insurance-fraud-mvp/
     ├── test_report.py              # ✅ I5: بخش‌ها، ترتیب یافته‌ها، قالب اعداد، روایت VLM، خطای لایه
     ├── test_pipeline_e2e.py        # ✅ I6: E2E با mock/scripted، خطای نرم هر لایه، آرشیو/آرتیفکت، دوباره‌کاری، وزن‌ها
     ├── test_demo_samples.py        # ✅ J4/ADR-034: بازتولیدپذیری اسکریپت + E2E چهار نمونه دمو با sidecar mock
-    └── test_typography.py          # ✅ ADR-037: سگمنت خطوط، شیت/جفت PNG، پاس تایپوگرافی نام با client اسکریپت‌شده و pipeline
+    ├── test_typography.py          # ✅ ADR-037: سگمنت خطوط، شیت/جفت PNG، پاس تایپوگرافی نام با client اسکریپت‌شده و pipeline
+    └── test_compare_models.py      # ✅ ADR-042: تست آفلاین ابزار مقایسه مدل‌ها (runner جعلی، آرشیو ایزوله، ماسک کلید/خطا)
 ```
 
 ## ۵. لایه‌ها
@@ -280,6 +282,7 @@ class BasePixelForensicsDetector(ABC):
 - **زمینه لایه ۳:** خلاصه کیفی لایه‌های ۰ و ۲ (تاری، سند مشابه، وجود «الگوی ناهمگن موضعی» یا خطای لایه) به `context` داده می‌شود؛ تعداد یا عبارت «ناحیه مشکوک» افشا نمی‌شود تا VLM سوگیری نگیرد (ADR-028).
 - **آرشیو و آرتیفکت‌ها:** آرشیو فقط با `layer0_quality.analyze` (جست‌وجوی تکراری قبل از ثبت) به‌روزرسانی می‌شود؛ آرتیفکت‌ها فقط در `artifacts_dir / run_id /`: `heatmap.png`/`overlay.png` از L2 و `report.json` (خروجی `report.model_dump_json(indent=2)`، UTF-8، بدون کلید API) از pipeline؛ خطای `OSError` نوشتن گزارش لاگ می‌شود و تحلیل را نمی‌شکند (ADR-028). در خطای لایه ۰ آرشیو دست‌نخورده می‌ماند.
 - **ترکیب خروجی:** `scoring.score` روی خروجی ممیزی L4 اجرا و گزارش امتیازدهی‌شده در `AnalysisReport.layer4` می‌نشیند؛ `AnalysisReport.findings` تجمیع یافته‌های پنج لایه با ترتیب شدت نزولی سپس لایه صعودی (پایدار) است؛ `plain_report_fa` از `ReportComposer` ساخته می‌شود؛ `risk_score`/`risk_level`/`decision` از L4 امتیازدهی‌شده کپی می‌شوند و `created_at` UTC است.
+- **پاسخ خام VLM و ابزار مقایسه (ADR-042):** `layer3_vlm.analyze(..., trace=list)` و `inspect_identity_typography(..., trace=list)` هر فراخوانی را با `stage` (`main`/`repair`/`quality_repair`/`typography_locator`/`typography_comparator`)، `model`، `mock` و `response_text` یا `error` در trace ثبت می‌کنند. `pipeline.run_analysis` پس از نوشتن `report.json`، فایل `artifacts/<run_id>/vlm_raw.json` را با `run_id`، `created_at` (UTC ISO)، `model`، `mock`، `latency_ms` و `calls` می‌نویسد؛ تمام رشته‌ها با `logs.redact_secrets` ماسک می‌شوند و خطای `OSError` نرم است. `scripts/compare_vlm_models.py` با `compare_models(...)`/CLI برای هر (مدل، تصویر) یک `Settings(vlm_mock_mode=False)` و آرشیو موقت ایزوله می‌سازد و خلاصه sanitized (`decision`، `risk_score`، `findings`، `layer3_latency_ms`، `vlm_raw_path`، `error`) را در `comparison.json` ذخیره می‌کند؛ کلید API هرگز در خروجی/آرتیفکت نوشته نمی‌شود.
 - **لاگ‌گیری (J3-fix، ADR-027 + ADR-028):** کتابخانه handler نمی‌سازد؛ `logs.configure_logging` فقط از داشبورد صدا زده می‌شود. `run_analysis` کلید API را در `register_secret` ثبت می‌کند و شروع تحلیل، خطای `load_image`/ساخت کلاینت VLM، `logger.exception` با traceback در fallback هر لایه، وضعیت/زمان لایه‌ها، لاگ شواهد `analysis evidence` (run_id، `pixel_risk`، hotspots شامل bbox/score/method، اعداد استخراج‌شده شامل `declared_total` و مقادیر هر ردیف، و یافته‌ها شامل layer/code/severity)، مسیر یا خطای نوشتن `report.json` و تصمیم/ریسک نهایی را لاگ می‌کند؛ `layer3_vlm` خطای VLM/پارس/ترمیم را لاگ می‌کند. `RedactingFormatter` سکرت‌های ثبت‌شده و الگوهای `AIza...`/`sk-...`/`Bearer ...`/`api_key=...` را در پیام و traceback ماسک می‌کند.
 
 ### گزارش فارسی (`report.py` — `ReportComposer`)

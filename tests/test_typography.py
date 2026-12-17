@@ -191,6 +191,24 @@ def test_inspect_identity_typography_detects_font_mismatch() -> None:
     assert "فونت نام با متن مرجع متفاوت است." in finding.detail_fa
 
 
+def test_inspect_identity_typography_records_trace() -> None:
+    client = _QueueClient([_LOCATOR, _MISMATCH])
+    trace: list[dict[str, object]] = []
+
+    findings = typography.inspect_identity_typography(
+        _png_bytes(_synthetic_doc()), client=client, trace=trace
+    )
+
+    assert findings
+    assert [entry["stage"] for entry in trace] == [
+        "typography_locator",
+        "typography_comparator",
+    ]
+    assert trace[0]["response_text"] == _LOCATOR
+    assert trace[1]["response_text"] == _MISMATCH
+    assert trace[0]["model"] == "scripted-typography"
+
+
 def test_inspect_identity_typography_same_typography_returns_empty() -> None:
     client = _QueueClient([_LOCATOR, _MATCH])
 

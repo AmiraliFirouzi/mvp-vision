@@ -22,7 +22,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from fraudguard.schemas import Finding, Severity, StrictModel
-from fraudguard.vlm.base import VLMClient, VLMError
+from fraudguard.vlm.base import VLMClient
 
 logger = logging.getLogger(__name__)
 
@@ -266,8 +266,33 @@ def _normalize_confidence(value: object) -> float:
     return max(0.0, min(1.0, confidence))
 
 
+def _trace_call(
+    trace: list[dict[str, object]] | None,
+    stage: str,
+    client: VLMClient,
+    *,
+    response: str | None = None,
+    error: Exception | None = None,
+) -> None:
+    if trace is None:
+        return
+    entry: dict[str, object] = {
+        "stage": stage,
+        "model": client.model,
+        "mock": client.is_mock,
+    }
+    if response is not None:
+        entry["response_text"] = response
+    if error is not None:
+        entry["error"] = str(error)
+    trace.append(entry)
+
+
 def inspect_identity_typography(
-    image_bytes: bytes, *, client: VLMClient
+    image_bytes: bytes,
+    *,
+    client: VLMClient,
+    trace: list[dict[str, object]] | None = None,
 ) -> list[Finding]:
     """Return at most one ``L3_NAME_FONT_MISMATCH`` finding from a focused pass."""
     try:
@@ -285,17 +310,24 @@ def inspect_identity_typography(
         return []
     try:
         sheet = build_line_contact_sheet(rgb, boxes)
+    except Exception:
+        logger.exception("typography pass skipped: contact sheet build failed")
+        return []
+    try:
         locator_raw = client.complete(
             image_bytes=sheet,
             mime_type="image/png",
             system_prompt="",
             user_prompt=LOCATOR_PROMPT,
         )
-        locator = _LocatorResponse.model_validate(_parse_json(locator_raw))
-    except (VLMError, ValueError, TypeError) as exc:
+    except Exception as exc:
+        _trace_call(trace, "typography_locator", client, error=exc)
         logger.warning("typography locator skipped (%s): %s", client.model, exc)
         return []
-    except Exception as exc:
+    _trace_call(trace, "typography_locator", client, response=locator_raw)
+    try:
+        locator = _LocatorResponse.model_validate(_parse_json(locator_raw))
+    except (ValueError, TypeError) as exc:
         logger.warning("typography locator skipped (%s): %s", client.model, exc)
         return []
     holder_index = _parse_line_index(locator.holder_line, line_count=len(boxes))
@@ -304,17 +336,24 @@ def inspect_identity_typography(
         return []
     try:
         pair = build_pair_image(rgb, boxes[holder_index - 1], boxes[reference_index - 1])
+    except Exception:
+        logger.exception("typography pass skipped: pair image build failed")
+        return []
+    try:
         comparator_raw = client.complete(
             image_bytes=pair,
             mime_type="image/png",
             system_prompt="",
             user_prompt=COMPARATOR_PROMPT,
         )
-        comparison = _ComparisonResponse.model_validate(_parse_json(comparator_raw))
-    except (VLMError, ValueError, TypeError) as exc:
+    except Exception as exc:
+        _trace_call(trace, "typography_comparator", client, error=exc)
         logger.warning("typography comparator skipped (%s): %s", client.model, exc)
         return []
-    except Exception as exc:
+    _trace_call(trace, "typography_comparator", client, response=comparator_raw)
+    try:
+        comparison = _ComparisonResponse.model_validate(_parse_json(comparator_raw))
+    except (ValueError, TypeError) as exc:
         logger.warning("typography comparator skipped (%s): %s", client.model, exc)
         return []
     mismatch = (

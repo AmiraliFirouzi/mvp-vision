@@ -14,6 +14,7 @@ import re
 import time
 import uuid
 from datetime import UTC, date, datetime
+from pathlib import Path
 
 from fraudguard import scoring
 from fraudguard.archive import PhashArchive
@@ -26,7 +27,7 @@ from fraudguard.layers import (
     layer3_vlm,
     layer4_audit,
 )
-from fraudguard.logs import register_secret
+from fraudguard.logs import redact_secrets, register_secret
 from fraudguard.report import ReportComposer
 from fraudguard.schemas import (
     AnalysisReport,
@@ -266,6 +267,37 @@ def _record_archive_entry(
     return True
 
 
+def _sanitize_vlm_trace(
+    trace: list[dict[str, object]],
+) -> list[dict[str, object]]:
+    sanitized: list[dict[str, object]] = []
+    for item in trace:
+        entry: dict[str, object] = {}
+        for key, value in item.items():
+            entry[key] = redact_secrets(value) if isinstance(value, str) else value
+        sanitized.append(entry)
+    return sanitized
+
+
+def _write_vlm_raw_artifact(
+    path: Path,
+    *,
+    run_id: str,
+    report: AnalysisReport,
+    trace: list[dict[str, object]],
+) -> None:
+    payload = {
+        "run_id": run_id,
+        "created_at": datetime.now(UTC).isoformat(),
+        "model": report.layer3.model,
+        "mock": report.layer3.mock,
+        "latency_ms": report.layer3.latency_ms,
+        "calls": _sanitize_vlm_trace(trace),
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
 def _collect_findings(
     reports: tuple[
         Layer0Report, Layer1Report, Layer2Report, Layer3Report, Layer4Report
@@ -364,6 +396,7 @@ def run_analysis(
     context = _build_layer3_context(
         layer0, layer1, layer2, image_size=(info.width, info.height)
     )
+    vlm_trace: list[dict[str, object]] = []
     started = time.perf_counter()
     try:
         layer3 = layer3_vlm.analyze(
@@ -372,6 +405,7 @@ def run_analysis(
             context=context,
             mime_type=mime_type,
             typography_check=settings.vlm_typography_check,
+            trace=vlm_trace,
         )
     except Exception:
         logger.exception("layer3 failed run_id=%s; using error fallback", run_id)
@@ -464,6 +498,20 @@ def run_analysis(
         logger.exception("report artifact write failed run_id=%s path=%s", run_id, report_path)
     else:
         logger.info("report artifact saved run_id=%s path=%s", run_id, report_path.as_posix())
+    raw_path = settings.artifacts_dir / run_id / "vlm_raw.json"
+    try:
+        _write_vlm_raw_artifact(raw_path, run_id=run_id, report=report, trace=vlm_trace)
+    except OSError:
+        logger.exception(
+            "vlm raw artifact write failed run_id=%s path=%s", run_id, raw_path
+        )
+    else:
+        logger.info(
+            "vlm raw artifact saved run_id=%s path=%s calls=%d",
+            run_id,
+            raw_path.as_posix(),
+            len(vlm_trace),
+        )
     logger.info(
         "analysis done run_id=%s decision=%s risk_level=%s risk_score=%.2f findings=%d",
         run_id,
