@@ -201,4 +201,5 @@ def score(
         risk_level=risk_level,
         decision=decision,
         findings=list(layer4.findings),
+        audit_checks=list(layer4.audit_checks),
     )

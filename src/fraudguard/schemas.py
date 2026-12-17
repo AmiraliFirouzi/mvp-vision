@@ -146,6 +146,44 @@ class EvidenceItem(StrictModel):
         return self
 
 
+class AuditCheck(StrictModel):
+    """One deterministic layer-4 audit check (zero-training plan §5.4).
+
+    ``actual_value`` is the value being audited, ``expected_value`` the
+    reference/formula value, ``difference = actual_value - expected_value`` and
+    ``tolerance`` the allowed absolute deviation. ``status`` is ``passed`` when
+    within tolerance and ``found`` on a mismatch; ``formula`` optionally records
+    the rule that was checked.
+    """
+
+    check_name: str = Field(min_length=1)
+    actual_value: Decimal | None = None
+    expected_value: Decimal | None = None
+    difference: Decimal | None = None
+    tolerance: Decimal | None = Field(default=None, ge=0)
+    source_fields: list[str] = Field(default_factory=list)
+    status: CheckStatus
+    formula: str | None = None
+
+    @field_validator("check_name")
+    @classmethod
+    def _non_blank_check_name(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("check_name must not be blank")
+        return value
+
+    @model_validator(mode="after")
+    def _difference_matches_values(self) -> Self:
+        if (
+            self.actual_value is not None
+            and self.expected_value is not None
+            and self.difference is not None
+            and self.difference != self.actual_value - self.expected_value
+        ):
+            raise ValueError("difference must equal actual_value - expected_value")
+        return self
+
+
 class AnalysisRequest(StrictModel):
     file_path: Path | None = None
     file_bytes: bytes | None = None
@@ -357,6 +395,7 @@ class Layer4Report(StrictModel):
     risk_level: RiskLevel = RiskLevel.LOW
     decision: Decision = Decision.MANUAL_REVIEW
     findings: list[Finding] = Field(default_factory=list)
+    audit_checks: list[AuditCheck] = Field(default_factory=list)
 
 
 class AnalysisReport(StrictModel):

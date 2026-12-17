@@ -9,6 +9,8 @@ from typing import Any
 
 from fraudguard.persian import detect_digit_scripts, normalize_digits, parse_date
 from fraudguard.schemas import (
+    AuditCheck,
+    CheckStatus,
     DocumentType,
     Finding,
     InvoiceExtraction,
@@ -47,12 +49,20 @@ def _tampering_evidence() -> dict[str, str]:
     return {"fraud_label": TAMPERING_LABEL_FA}
 
 
+def _tolerance_for(reference: Decimal) -> Decimal:
+    return max(TOLERANCE_MIN, abs(reference) * TOLERANCE_RATE)
+
+
+def _doc_tolerance_for(reference: Decimal) -> Decimal:
+    return max(DOC_TOLERANCE_MIN, abs(reference) * TOLERANCE_RATE)
+
+
 def _within_tolerance(diff: Decimal, reference: Decimal) -> bool:
-    return abs(diff) <= max(TOLERANCE_MIN, abs(reference) * TOLERANCE_RATE)
+    return abs(diff) <= _tolerance_for(reference)
 
 
 def _within_doc_tolerance(diff: Decimal, reference: Decimal) -> bool:
-    return abs(diff) <= max(DOC_TOLERANCE_MIN, abs(reference) * TOLERANCE_RATE)
+    return abs(diff) <= _doc_tolerance_for(reference)
 
 
 def _payment_role_swap_resolves(extraction: InvoiceExtraction, payable: Decimal) -> bool:
@@ -221,6 +231,7 @@ def audit(
 ) -> Layer4Report:
     """Audit a VLM extraction against the claim using exact Decimal math and dates."""
     findings: list[Finding] = []
+    audit_checks: list[AuditCheck] = []
     math_problem = False
     computed_total: Decimal | None = None
     items_subtotal_diff: Decimal | None = None
@@ -276,7 +287,8 @@ def audit(
                 and item.line_total is not None
             ):
                 expected = item.quantity * item.unit_price
-                if expected != item.line_total:
+                line_passed = expected == item.line_total
+                if not line_passed:
                     math_problem = True
                     findings.append(
                         _finding(
@@ -294,6 +306,24 @@ def audit(
                             },
                         )
                     )
+                audit_checks.append(
+                    AuditCheck(
+                        check_name=f"item_line_total[{index}]",
+                        actual_value=item.line_total,
+                        expected_value=expected,
+                        difference=item.line_total - expected,
+                        tolerance=Decimal("0"),
+                        source_fields=[
+                            f"items[{index}].quantity",
+                            f"items[{index}].unit_price",
+                            f"items[{index}].line_total",
+                        ],
+                        status=(
+                            CheckStatus.PASSED if line_passed else CheckStatus.FOUND
+                        ),
+                        formula="line_total = quantity * unit_price",
+                    )
+                )
             shares_total = (item.insurance_share or Decimal("0")) + (
                 item.patient_share or Decimal("0")
             )
@@ -304,7 +334,8 @@ def audit(
                     expected_shares = item.insurance_share
                 else:
                     expected_shares = item.patient_share or Decimal("0")
-                if expected_shares != item.line_total:
+                shares_passed = expected_shares == item.line_total
+                if not shares_passed:
                     math_problem = True
                     findings.append(
                         _finding(
@@ -322,6 +353,25 @@ def audit(
                             },
                         )
                     )
+                share_source_fields = [f"items[{index}].line_total"]
+                if item.insurance_share is not None:
+                    share_source_fields.append(f"items[{index}].insurance_share")
+                if item.patient_share is not None:
+                    share_source_fields.append(f"items[{index}].patient_share")
+                audit_checks.append(
+                    AuditCheck(
+                        check_name=f"item_shares_total[{index}]",
+                        actual_value=item.line_total,
+                        expected_value=expected_shares,
+                        difference=item.line_total - expected_shares,
+                        tolerance=Decimal("0"),
+                        source_fields=share_source_fields,
+                        status=(
+                            CheckStatus.PASSED if shares_passed else CheckStatus.FOUND
+                        ),
+                        formula="line_total = insurance_share + patient_share",
+                    )
+                )
             if item.line_total is not None:
                 amounts.append(item.line_total)
             elif item.quantity is not None and item.unit_price is not None:
@@ -455,7 +505,10 @@ def audit(
             if subtotal is not None:
                 if computed_total is not None:
                     diff_items = computed_total - subtotal
-                    if diff_items != 0 and not _within_doc_tolerance(diff_items, subtotal):
+                    items_passed = not (
+                        diff_items != 0 and not _within_doc_tolerance(diff_items, subtotal)
+                    )
+                    if not items_passed:
                         items_subtotal_diff = diff_items
                         math_problem = True
                         findings.append(
@@ -479,6 +532,20 @@ def audit(
                                 },
                             )
                         )
+                    audit_checks.append(
+                        AuditCheck(
+                            check_name="items_subtotal",
+                            actual_value=computed_total,
+                            expected_value=subtotal,
+                            difference=diff_items,
+                            tolerance=_doc_tolerance_for(subtotal),
+                            source_fields=["extraction.items", "extraction.subtotal"],
+                            status=(
+                                CheckStatus.PASSED if items_passed else CheckStatus.FOUND
+                            ),
+                            formula="sum(items.line_total) = subtotal",
+                        )
+                    )
                 component_count = sum(
                     value is not None
                     for value in (
@@ -489,12 +556,18 @@ def audit(
                 )
                 if has_split_components and component_count >= 2:
                     split_expected = insurance + patient_copay + non_covered
-                    split_ok = (
-                        _within_doc_tolerance(subtotal - split_expected, split_expected)
-                        or _within_doc_tolerance(
-                            (subtotal - discount) - split_expected, split_expected
-                        )
+                    matched_split_expected: Decimal | None = None
+                    if _within_doc_tolerance(subtotal - split_expected, split_expected):
+                        matched_split_expected = subtotal
+                    elif _within_doc_tolerance(
+                        (subtotal - discount) - split_expected, split_expected
+                    ):
+                        matched_split_expected = subtotal - discount
+                    split_ok = matched_split_expected is not None
+                    split_check_expected = (
+                        matched_split_expected if matched_split_expected is not None else subtotal
                     )
+                    split_diff = split_expected - split_check_expected
                     if not split_ok:
                         math_problem = True
                         if items_subtotal_diff is None:
@@ -518,6 +591,29 @@ def audit(
                                 },
                             )
                         )
+                    audit_checks.append(
+                        AuditCheck(
+                            check_name="subtotal_split",
+                            actual_value=split_expected,
+                            expected_value=split_check_expected,
+                            difference=split_diff,
+                            tolerance=_doc_tolerance_for(split_expected),
+                            source_fields=[
+                                "extraction.subtotal",
+                                "extraction.discount",
+                                "extraction.insurance_share",
+                                "extraction.patient_copay",
+                                "extraction.non_covered_total",
+                            ],
+                            status=(
+                                CheckStatus.PASSED if split_ok else CheckStatus.FOUND
+                            ),
+                            formula=(
+                                "subtotal - discount = insurance_share + patient_copay "
+                                "+ non_covered_total"
+                            ),
+                        )
+                    )
                 if payable is not None:
                     payable_candidates = [
                         subtotal - discount + tax - insurance,
@@ -527,11 +623,19 @@ def audit(
                     if has_split_components:
                         payable_candidates.append(patient_copay + non_covered + tax)
                     expected_payable = payable_candidates[0]
-                    diff_payable = payable - expected_payable
-                    formula_ok = any(
-                        _within_doc_tolerance(payable - candidate, candidate)
-                        for candidate in payable_candidates
+                    matched_candidate = next(
+                        (
+                            candidate
+                            for candidate in payable_candidates
+                            if _within_doc_tolerance(payable - candidate, candidate)
+                        ),
+                        None,
                     )
+                    formula_ok = matched_candidate is not None
+                    check_expected_payable = (
+                        matched_candidate if matched_candidate is not None else expected_payable
+                    )
+                    diff_payable = payable - expected_payable
                     if not formula_ok and _payment_role_swap_resolves(extraction, payable):
                         findings.append(_payment_role_swap_finding(extraction, payable))
                     elif not formula_ok:
@@ -560,6 +664,31 @@ def audit(
                                 },
                             )
                         )
+                    audit_checks.append(
+                        AuditCheck(
+                            check_name="subtotal_payable",
+                            actual_value=payable,
+                            expected_value=check_expected_payable,
+                            difference=payable - check_expected_payable,
+                            tolerance=_doc_tolerance_for(check_expected_payable),
+                            source_fields=[
+                                "extraction.payable_total",
+                                "extraction.subtotal",
+                                "extraction.discount",
+                                "extraction.tax_and_fees",
+                                "extraction.insurance_share",
+                                "extraction.patient_copay",
+                                "extraction.non_covered_total",
+                            ],
+                            status=(
+                                CheckStatus.PASSED if formula_ok else CheckStatus.FOUND
+                            ),
+                            formula=(
+                                "payable_total = subtotal - discount + tax_and_fees "
+                                "- insurance_share (or equivalent candidates)"
+                            ),
+                        )
+                    )
             elif not adjustments_present:
                 reference_total = (
                     document_total if document_total is not None else declared_total
@@ -569,7 +698,10 @@ def audit(
                 )
                 if computed_total is not None and reference_total is not None:
                     diff_total = computed_total - reference_total
-                    if diff_total != 0 and not _within_tolerance(diff_total, reference_total):
+                    total_passed = not (
+                        diff_total != 0 and not _within_tolerance(diff_total, reference_total)
+                    )
+                    if not total_passed:
                         items_subtotal_diff = diff_total
                         math_problem = True
                         findings.append(
@@ -593,10 +725,25 @@ def audit(
                                 },
                             )
                         )
+                    audit_checks.append(
+                        AuditCheck(
+                            check_name="items_total",
+                            actual_value=computed_total,
+                            expected_value=reference_total,
+                            difference=diff_total,
+                            tolerance=_tolerance_for(reference_total),
+                            source_fields=["extraction.items", reference_source],
+                            status=(
+                                CheckStatus.PASSED if total_passed else CheckStatus.FOUND
+                            ),
+                            formula="sum(items.line_total) = document_total",
+                        )
+                    )
             elif has_split_components and payable is not None:
                 split_payable = patient_copay + non_covered + tax
                 diff_split = payable - split_payable
-                if not _within_doc_tolerance(diff_split, split_payable):
+                split_payable_passed = _within_doc_tolerance(diff_split, split_payable)
+                if not split_payable_passed:
                     if _payment_role_swap_resolves(extraction, payable):
                         findings.append(_payment_role_swap_finding(extraction, payable))
                     else:
@@ -621,28 +768,66 @@ def audit(
                                 },
                             )
                         )
-            if (
-                document_total is not None
-                and declared_total is not None
-                and document_total != declared_total
-                and not _within_tolerance(document_total - declared_total, declared_total)
-            ):
-                claim_document_diff = document_total - declared_total
-                math_problem = True
-                findings.append(
-                    _finding(
-                        "L4_CLAIM_TOTAL_MISMATCH",
-                        Severity.HIGH,
-                        "تفاوت جمع کل سند با ادعای بیمه",
-                        "جمع کل چاپ‌شده روی سند با مبلغ اعلام‌شده در درخواست بیمه برابر نیست؛ "
-                        f"{TAMPERING_LABEL_FA} است.",
-                        {
-                            "extraction_total": str(document_total),
-                            "extraction_source": document_source,
-                            "claimed_total": str(declared_total),
-                            "diff": str(claim_document_diff),
-                            **_tampering_evidence(),
-                        },
+                audit_checks.append(
+                    AuditCheck(
+                        check_name="split_payable",
+                        actual_value=payable,
+                        expected_value=split_payable,
+                        difference=diff_split,
+                        tolerance=_doc_tolerance_for(split_payable),
+                        source_fields=[
+                            "extraction.payable_total",
+                            "extraction.patient_copay",
+                            "extraction.non_covered_total",
+                            "extraction.tax_and_fees",
+                        ],
+                        status=(
+                            CheckStatus.PASSED
+                            if split_payable_passed
+                            else CheckStatus.FOUND
+                        ),
+                        formula=(
+                            "payable_total = patient_copay + non_covered_total + tax_and_fees"
+                        ),
+                    )
+                )
+            if document_total is not None and declared_total is not None:
+                claim_diff = document_total - declared_total
+                claim_passed = not (
+                    document_total != declared_total
+                    and not _within_tolerance(claim_diff, declared_total)
+                )
+                if not claim_passed:
+                    claim_document_diff = claim_diff
+                    math_problem = True
+                    findings.append(
+                        _finding(
+                            "L4_CLAIM_TOTAL_MISMATCH",
+                            Severity.HIGH,
+                            "تفاوت جمع کل سند با ادعای بیمه",
+                            "جمع کل چاپ‌شده روی سند با مبلغ اعلام‌شده در درخواست بیمه برابر نیست؛ "
+                            f"{TAMPERING_LABEL_FA} است.",
+                            {
+                                "extraction_total": str(document_total),
+                                "extraction_source": document_source,
+                                "claimed_total": str(declared_total),
+                                "diff": str(claim_document_diff),
+                                **_tampering_evidence(),
+                            },
+                        )
+                    )
+                audit_checks.append(
+                    AuditCheck(
+                        check_name="claim_document",
+                        actual_value=document_total,
+                        expected_value=declared_total,
+                        difference=claim_diff,
+                        tolerance=_tolerance_for(declared_total),
+                        source_fields=[document_source, "request.declared_total"],
+                        status=(
+                            CheckStatus.PASSED if claim_passed else CheckStatus.FOUND
+                        ),
+                        formula="document_total = claimed_total",
                     )
                 )
         findings.extend(_identity_findings(extraction))
@@ -746,4 +931,5 @@ def audit(
         claim_document_diff=claim_document_diff,
         date_valid=date_valid,
         findings=findings,
+        audit_checks=audit_checks,
     )

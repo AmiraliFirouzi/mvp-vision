@@ -697,6 +697,37 @@ def test_risk_score_is_clamped_to_100() -> None:
     assert result.decision is Decision.REFER_INSPECTION
 
 
+def test_score_preserves_audit_checks() -> None:
+    from fraudguard.schemas import AuditCheck, CheckStatus
+
+    check = AuditCheck(
+        check_name="subtotal_payable",
+        actual_value=Decimal("0"),
+        expected_value=Decimal("850000"),
+        difference=Decimal("-850000"),
+        tolerance=Decimal("4250"),
+        source_fields=["extraction.payable_total"],
+        status=CheckStatus.FOUND,
+    )
+    layer4 = _layer4(
+        math_ok=False,
+        subtotal_payable_diff=Decimal("-850000"),
+        findings=[_finding(Severity.HIGH, layer=4, code="L4_TOTAL_MISMATCH")],
+    ).model_copy(update={"audit_checks": [check]})
+
+    result = scoring.score(
+        _layer0(),
+        _layer1(),
+        _layer2(),
+        _layer3(),
+        layer4,
+        _settings(),
+    )
+
+    assert result.audit_checks == [check]
+    assert layer4.audit_checks == [check]
+
+
 def test_score_preserves_audit_fields_without_mutating_input() -> None:
     layer4 = _layer4(
         status=LayerStatus.WARNING,

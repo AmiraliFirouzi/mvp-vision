@@ -12,6 +12,7 @@ from fraudguard.schemas import (
     AnalysisReport,
     AnalysisRequest,
     ArchiveEntry,
+    AuditCheck,
     CheckStatus,
     Decision,
     DocumentType,
@@ -573,6 +574,51 @@ def test_evidence_item_applicability_consistency() -> None:
     )
     assert error_item.status is CheckStatus.ERROR
     assert error_item.applicable is True
+
+
+def test_audit_check_round_trip_defaults_and_validation() -> None:
+    check = AuditCheck(
+        check_name="subtotal_payable",
+        actual_value=Decimal("0"),
+        expected_value=Decimal("850000"),
+        difference=Decimal("-850000"),
+        tolerance=Decimal("4250"),
+        source_fields=["extraction.payable_total", "extraction.subtotal"],
+        status=CheckStatus.FOUND,
+        formula="payable_total = subtotal - insurance_share",
+    )
+    restored = AuditCheck.model_validate_json(check.model_dump_json(indent=2))
+    assert restored == check
+    assert restored.actual_value == Decimal("0")
+    assert restored.difference == Decimal("-850000")
+    assert restored.tolerance == Decimal("4250")
+
+    minimal = AuditCheck(check_name="date_valid", status=CheckStatus.NOT_APPLICABLE)
+    assert minimal.actual_value is None
+    assert minimal.expected_value is None
+    assert minimal.difference is None
+    assert minimal.tolerance is None
+    assert minimal.source_fields == []
+    assert minimal.formula is None
+
+    with pytest.raises(ValidationError, match="difference"):
+        AuditCheck(
+            check_name="bad",
+            actual_value=Decimal("10"),
+            expected_value=Decimal("5"),
+            difference=Decimal("1"),
+            status=CheckStatus.FOUND,
+        )
+    with pytest.raises(ValidationError):
+        AuditCheck(check_name="   ", status=CheckStatus.PASSED)
+    with pytest.raises(ValidationError):
+        AuditCheck(check_name="neg", tolerance=Decimal("-1"), status=CheckStatus.PASSED)
+    with pytest.raises(ValidationError):
+        AuditCheck(
+            check_name="extra",
+            status=CheckStatus.PASSED,
+            unknown_field="x",
+        )
 
 
 def test_risk_and_decision_enum_values() -> None:

@@ -5,6 +5,7 @@ import pytest
 
 from fraudguard.layers import layer4_audit
 from fraudguard.schemas import (
+    CheckStatus,
     DocumentType,
     InvoiceExtraction,
     InvoiceItem,
@@ -56,6 +57,60 @@ def test_consistent_invoice_passes() -> None:
     assert report.findings == []
 
 
+def test_clean_invoice_audit_checks_record_formula_values_and_status() -> None:
+    report = layer4_audit.audit(
+        _extraction(),
+        declared_total=Decimal("250000"),
+        today=TODAY,
+    )
+
+    checks = {check.check_name: check for check in report.audit_checks}
+    assert set(checks) == {"item_line_total[0]", "items_total", "claim_document"}
+    line = checks["item_line_total[0]"]
+    assert line.actual_value == Decimal("250000")
+    assert line.expected_value == Decimal("250000")
+    assert line.difference == Decimal("0")
+    assert line.tolerance == Decimal("0")
+    assert line.status is CheckStatus.PASSED
+    assert line.source_fields == [
+        "items[0].quantity",
+        "items[0].unit_price",
+        "items[0].line_total",
+    ]
+    assert line.formula == "line_total = quantity * unit_price"
+
+    total = checks["items_total"]
+    assert total.actual_value == Decimal("250000")
+    assert total.expected_value == Decimal("250000")
+    assert total.difference == Decimal("0")
+    assert total.tolerance == Decimal("1250")
+    assert total.status is CheckStatus.PASSED
+    assert total.source_fields == ["extraction.items", "extraction.declared_total"]
+
+    claim = checks["claim_document"]
+    assert claim.actual_value == Decimal("250000")
+    assert claim.expected_value == Decimal("250000")
+    assert claim.difference == Decimal("0")
+    assert claim.tolerance == Decimal("1250")
+    assert claim.status is CheckStatus.PASSED
+    assert claim.source_fields == [
+        "extraction.declared_total",
+        "request.declared_total",
+    ]
+
+
+def test_audit_checks_tolerate_small_differences_but_record_them() -> None:
+    report = layer4_audit.audit(_extraction(declared_total="250500"), today=TODAY)
+
+    checks = {check.check_name: check for check in report.audit_checks}
+    total = checks["items_total"]
+    assert total.status is CheckStatus.PASSED
+    assert total.actual_value == Decimal("250000")
+    assert total.expected_value == Decimal("250500")
+    assert total.difference == Decimal("-500")
+    assert total.tolerance == Decimal("1252.5")
+
+
 def test_line_total_mismatch_is_flagged() -> None:
     report = layer4_audit.audit(
         _extraction(items=[_item(line_total="300000")], declared_total="300000"),
@@ -65,6 +120,12 @@ def test_line_total_mismatch_is_flagged() -> None:
     assert report.items_subtotal_diff is None
     assert report.subtotal_payable_diff is None
     assert report.claim_document_diff is None
+    checks = {check.check_name: check for check in report.audit_checks}
+    line = checks["item_line_total[0]"]
+    assert line.status is CheckStatus.FOUND
+    assert line.actual_value == Decimal("300000")
+    assert line.expected_value == Decimal("250000")
+    assert line.difference == Decimal("50000")
     finding = next(f for f in report.findings if f.code == "L4_LINE_TOTAL_MISMATCH")
     assert finding.severity is Severity.HIGH
     assert finding.layer == 4
@@ -81,6 +142,13 @@ def test_total_mismatch_sets_negative_diff() -> None:
     assert report.items_subtotal_diff == Decimal("-50000")
     assert report.subtotal_payable_diff is None
     assert report.claim_document_diff is None
+    checks = {check.check_name: check for check in report.audit_checks}
+    total = checks["items_total"]
+    assert total.status is CheckStatus.FOUND
+    assert total.actual_value == Decimal("250000")
+    assert total.expected_value == Decimal("300000")
+    assert total.difference == Decimal("-50000")
+    assert total.tolerance == Decimal("1500")
     finding = next(f for f in report.findings if f.code == "L4_TOTAL_MISMATCH")
     assert finding.evidence["diff"] == "-50000"
     assert layer4_audit.TAMPERING_LABEL_FA in finding.detail_fa
@@ -106,6 +174,13 @@ def test_claim_total_mismatch_is_flagged() -> None:
     assert report.items_subtotal_diff is None
     assert report.subtotal_payable_diff is None
     assert report.claim_document_diff == Decimal("-10000")
+    checks = {check.check_name: check for check in report.audit_checks}
+    claim = checks["claim_document"]
+    assert claim.status is CheckStatus.FOUND
+    assert claim.actual_value == Decimal("250000")
+    assert claim.expected_value == Decimal("260000")
+    assert claim.difference == Decimal("-10000")
+    assert claim.tolerance == Decimal("1300")
     finding = next(f for f in report.findings if f.code == "L4_CLAIM_TOTAL_MISMATCH")
     assert finding.evidence["diff"] == "-10000"
     assert layer4_audit.TAMPERING_LABEL_FA in finding.detail_fa
@@ -658,6 +733,13 @@ def test_multi_component_split_mismatch_is_total_mismatch() -> None:
     assert split_finding.evidence["computed"] == "1900"
     assert split_finding.evidence["declared"] == "2100"
     assert split_finding.evidence["diff"] == "-200"
+    checks = {check.check_name: check for check in report.audit_checks}
+    split_check = checks["subtotal_split"]
+    assert split_check.status is CheckStatus.FOUND
+    assert split_check.actual_value == Decimal("1900")
+    assert split_check.expected_value == Decimal("2100")
+    assert split_check.difference == Decimal("-200")
+    assert "extraction.subtotal" in split_check.source_fields
 
 
 def test_components_without_subtotal_check_payable_formula() -> None:
@@ -763,6 +845,18 @@ def test_hospital_payable_diff_minus_850000_does_not_set_zero_items_diff() -> No
     assert report.items_subtotal_diff is None
     assert report.subtotal_payable_diff == Decimal("-850000")
     assert report.claim_document_diff is None
+    checks = {check.check_name: check for check in report.audit_checks}
+    assert set(checks) == {"item_line_total[0]", "items_subtotal", "subtotal_payable"}
+    assert checks["items_subtotal"].status is CheckStatus.PASSED
+    assert checks["items_subtotal"].difference == Decimal("0")
+    payable_check = checks["subtotal_payable"]
+    assert payable_check.status is CheckStatus.FOUND
+    assert payable_check.actual_value == Decimal("0")
+    assert payable_check.expected_value == Decimal("850000")
+    assert payable_check.difference == Decimal("-850000")
+    assert payable_check.tolerance == Decimal("4250")
+    assert "extraction.payable_total" in payable_check.source_fields
+    assert payable_check.formula is not None
     finding = next(f for f in report.findings if f.code == "L4_TOTAL_MISMATCH")
     assert finding.severity is Severity.HIGH
     assert finding.evidence["source"] == "extraction.payable_total"
