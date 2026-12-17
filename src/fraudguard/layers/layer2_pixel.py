@@ -87,6 +87,9 @@ def analyze(
         overlay_path=_display_path(settings.artifacts_dir, run_id, "overlay.png"),
         hotspots=hotspots,
         pixel_risk=pixel_risk,
+        detector_scores={
+            method: float(result.score) for method, result in results.items()
+        },
         findings=findings,
     )
 

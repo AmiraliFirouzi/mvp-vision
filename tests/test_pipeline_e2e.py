@@ -252,6 +252,8 @@ def test_clean_analysis_builds_evidence_package_and_persists_masked_copy(
     assert package.image_quality["blur_score"] == report.layer0.blur_score
     assert package.image_quality["is_blurry"] is False
     assert package.image_quality["pixel_risk"] == report.layer2.pixel_risk
+    assert package.image_quality["detector_scores"] == report.layer2.detector_scores
+    assert set(report.layer2.detector_scores) == {"ela", "srm", "erasure"}
     assert package.image_quality["width"] == 360
     assert package.image_quality["height"] == 260
     assert package.missing_checks == []

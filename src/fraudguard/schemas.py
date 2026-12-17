@@ -283,12 +283,25 @@ class PixelForensicsResult(StrictModel):
 
 
 class Layer2Report(StrictModel):
+    """Layer-2 pixel result including each detector's raw score (ADR-059)."""
+
     status: LayerStatus = LayerStatus.OK
     heatmap_path: str | None = None
     overlay_path: str | None = None
     hotspots: list[Hotspot] = Field(default_factory=list)
     pixel_risk: float = Field(default=0.0, ge=0, le=100)
+    detector_scores: dict[str, float] = Field(default_factory=dict)
     findings: list[Finding] = Field(default_factory=list)
+
+    @field_validator("detector_scores")
+    @classmethod
+    def _valid_detector_scores(cls, value: dict[str, float]) -> dict[str, float]:
+        for name, score in value.items():
+            if not name.strip():
+                raise ValueError("detector score names must not be blank")
+            if not np.isfinite(score) or score < 0 or score > 100:
+                raise ValueError("detector scores must be finite within [0, 100]")
+        return value
 
 
 class InvoiceItem(StrictModel):

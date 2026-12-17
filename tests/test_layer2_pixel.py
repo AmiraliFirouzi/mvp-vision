@@ -52,12 +52,32 @@ def _overlaps(bbox: tuple[int, int, int, int], patch: tuple[int, int, int, int])
 
 
 class _FixedDetector(BasePixelForensicsDetector):
-    def __init__(self, name: str, heatmap: np.ndarray) -> None:
+    def __init__(self, name: str, heatmap: np.ndarray, *, score: float = 0.0) -> None:
         self.name = name
         self._heatmap = heatmap
+        self._score = score
 
     def analyze(self, rgb: np.ndarray) -> PixelForensicsResult:
-        return PixelForensicsResult(method=self.name, score=0.0, heatmap=self._heatmap)
+        return PixelForensicsResult(
+            method=self.name, score=self._score, heatmap=self._heatmap
+        )
+
+
+def test_layer2_records_each_detector_raw_score(tmp_path: Path) -> None:
+    rgb = _clean_rgb()
+    heat = np.zeros(rgb.shape[:2], dtype=np.float32)
+    settings = Settings(artifacts_dir=tmp_path / "artifacts")
+    detectors = [
+        _FixedDetector("ela", heat, score=12.5),
+        _FixedDetector("srm", heat, score=34.25),
+        _FixedDetector("erasure", heat, score=56.75),
+    ]
+
+    report = analyze(rgb, settings, run_id="scores", detectors=detectors)
+
+    assert report.detector_scores == {"ela": 12.5, "srm": 34.25, "erasure": 56.75}
+    restored = Layer2Report.model_validate_json(report.model_dump_json())
+    assert restored.detector_scores == report.detector_scores
 
 
 def test_layer2_clean_image_produces_no_hotspots(tmp_path: Path) -> None:
@@ -69,6 +89,8 @@ def test_layer2_clean_image_produces_no_hotspots(tmp_path: Path) -> None:
     assert report.hotspots == []
     assert report.findings == []
     assert report.pixel_risk == 0.0
+    assert set(report.detector_scores) == {"ela", "srm", "erasure"}
+    assert all(0.0 <= score <= 100.0 for score in report.detector_scores.values())
     assert report.heatmap_path == "artifacts/clean_run/heatmap.png"
     assert report.overlay_path == "artifacts/clean_run/overlay.png"
     assert not Path(report.heatmap_path).is_absolute()

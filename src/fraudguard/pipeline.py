@@ -390,6 +390,7 @@ def build_evidence_package(
         "layer0_status": layer0.status.value,
         "pixel_risk": layer2.pixel_risk,
         "hotspot_count": len(layer2.hotspots),
+        "detector_scores": dict(layer2.detector_scores),
     }
     if image_size is not None:
         image_quality["width"] = image_size[0]

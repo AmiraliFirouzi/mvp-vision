@@ -1076,3 +1076,19 @@
 4. **خارج از این گام:** ورودی VLM-B/موتور سیاست در مرحلهٔ ۳؛ تکمیل EvidenceItem برای همهٔ Detectorها (PASSED/امتیاز خام/محدودیت) در ۲.۴ و ۲.۵.
 
 **پیامد:** اکنون هر تحلیل یک `EvidencePackage` کامل و قابل‌سریال‌سازی دارد که در `report.json` (نسخهٔ ماسک‌شده) هم ذخیره می‌شود و ورودی آماده برای VLM-B و سیاست Fallback است؛ `missing_checks`/`analysis_coverage` به‌صراحت کفایت تحلیل را نشان می‌دهند. ریسک: `classical_evidence` فعلاً فقط یافته‌های L0-L2 را به‌صورت `found` برمی‌گرداند و بررسی‌های PASSED کلاسیک تا گام ۲.۴/۲.۵ در آن نیستند؛ نام‌گذاری بررسی‌های هسته در مستندات ثبت شده و تغییر آن نیازمند به‌روزرسانی تست‌ها و ADR است.
+
+## ADR-059 — ذخیرهٔ امتیاز خام هر Detector پیکسلی در `Layer2Report` و `EvidencePackage` (مرحلهٔ ۲.۴ سند، WIP=1)
+
+**وضعیت:** Accepted · 2026-12-18
+
+**زمینه:** مرحلهٔ دوم بخش ۱۶ بند ۴ سند جدید «ذخیره‌ی امتیاز هر Detector» را می‌خواهد. در کد قبلی `layer2_pixel.analyze` نتایج هر Detector (`ELA`, `SRM`, `DocumentErasureDetector`) را در دیکشنری محلی `results` نگه می‌داشت و فقط برای `fuse` استفاده می‌کرد؛ `Layer2Report` تنها `pixel_risk` تلفیقی و `hotspots` را داشت و امتیاز خام هر Detector از خروجی استاندارد/گزارش حذف می‌شد.
+
+**تصمیم:**
+
+1. `schemas.Layer2Report` فیلد `detector_scores: dict[str, float] = Field(default_factory=dict)` گرفت؛ validator مقادیر را finite و در بازهٔ `[0, 100]` و نام کلیدها را غیرخالی الزامی می‌کند (مقادیر منفی/بزرگ‌تر از ۱۰۰/`NaN`/نام خالی رد می‌شوند).
+2. `layers/layer2_pixel.analyze` پس از اجرای Detectorها، `detector_scores={method: float(result.score) for method, result in results.items()}` را در `Layer2Report` برمی‌گرداند؛ برای اجرای پیش‌فرض کلیدها `ela`، `srm` و `erasure` هستند (و برای Detectorهای تزریقی دقیقاً متدهای ارائه‌شده). `pixel_risk` تلفیقی و یافته‌ها بدون تغییر ماندند.
+3. `pipeline.build_evidence_package` مقدار `dict(layer2.detector_scores)` را در `image_quality["detector_scores"]` قرار می‌دهد تا بستهٔ شواهد/گزارش ذخیره‌شده امتیاز خام هر Detector را برای VLM-B و بازبینی داشته باشد.
+4. **تست‌ها:** `tests/test_layer2_pixel.py` (`test_layer2_records_each_detector_raw_score` با Detectorهای تزریقی و امتیازهای `12.5/34.25/56.75` + round-trip؛ به‌روزرسانی تست تصویر تمیز برای وجود کلیدهای `ela/srm/erasure` و بازهٔ معتبر)؛ `tests/test_schemas.py::test_layer2_report_detector_scores_defaults_and_validation` (پیش‌فرض `{}`، round-trip، رد `-1`، `100.1`، `NaN`، نام خالی)؛ `tests/test_pipeline_e2e.py` (بررسی `image_quality["detector_scores"] == layer2.detector_scores` و کلیدهای سه‌گانه در بستهٔ تمیز). مجموع **۶۰۷ passed + ۱ deselected** (در ۲۱٫۲۹s)، `ruff check .` پاک.
+5. **خارج از این گام:** ثبت `applicable`/`applicability_reason_fa`/`limitations_fa` و آمار تفصیلی هر روش در ۲.۵ و مراحل بعد (۹.۲ تا ۹.۸)؛ در این گام فقط امتیاز خام در خروجی استاندارد ذخیره شد.
+
+**پیامد:** امتیاز خام ELA/SRM/Erasure (و هر Detector تزریقی دیگر) اکنون در `Layer2Report.detector_scores`، `report.json` (ماسک‌شده) و `EvidencePackage.image_quality["detector_scores"]` قابل مشاهده و قابل تست است. ریسک: `detector_scores` فعلاً فقط امتیاز `tail_score` را ذخیره می‌کند نه آمار کامل توزیع (صدک‌ها/میانگین کانال‌ها) که در مرحلهٔ ۴ تقویت کلاسیک‌ها اضافه می‌شوند؛ افزودن Detector جدید باید کلید آن را در همین نگاشت ثبت کند.

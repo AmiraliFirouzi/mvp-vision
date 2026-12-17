@@ -682,6 +682,27 @@ def test_evidence_package_round_trip_defaults_and_validation() -> None:
         EvidencePackage(analysis_id="x", unknown_field="y")
 
 
+def test_layer2_report_detector_scores_defaults_and_validation() -> None:
+    report = Layer2Report()
+    assert report.detector_scores == {}
+
+    parsed = Layer2Report(pixel_risk=10.0, detector_scores={"ela": 12.5, "erasure": 0.0})
+    assert parsed.detector_scores == {"ela": 12.5, "erasure": 0.0}
+    assert (
+        Layer2Report.model_validate_json(parsed.model_dump_json()).detector_scores
+        == parsed.detector_scores
+    )
+
+    for bad_scores in (
+        {"ela": -1.0},
+        {"ela": 100.1},
+        {"ela": float("nan")},
+        {"   ": 10.0},
+    ):
+        with pytest.raises(ValidationError):
+            Layer2Report(detector_scores=bad_scores)
+
+
 def test_risk_and_decision_enum_values() -> None:
     assert [level.value for level in RiskLevel] == ["low", "medium", "high", "critical"]
     assert [decision.value for decision in Decision] == [
