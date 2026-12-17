@@ -1,0 +1,40 @@
+{
+  "extraction": {
+    "document_type": "auto_repair",
+    "vendor_name": "تعمیرگاه امید",
+    "invoice_number": "AR-5521",
+    "issue_date_raw": "1405/09/26",
+    "items": [
+      {
+        "description": "اجرت تعویض روغن",
+        "quantity": "1",
+        "unit_price": "1800000",
+        "line_total": "1300000"
+      },
+      {
+        "description": "فیلتر روغن",
+        "quantity": "1",
+        "unit_price": "450000",
+        "line_total": "450000"
+      },
+      {
+        "description": "لنت ترمز جلو",
+        "quantity": "1",
+        "unit_price": "3200000",
+        "line_total": "3200000"
+      }
+    ],
+    "subtotal": null,
+    "discount": null,
+    "tax_and_fees": null,
+    "insurance_share": null,
+    "payable_total": null,
+    "declared_total": "4950000",
+    "stamps": [
+      "مهر تعمیرگاه"
+    ],
+    "handwritten": false
+  },
+  "visual_anomalies": [],
+  "narrative_fa": "فاکتور تعمیرگاه با مهر و امضا دیده می‌شود و ارقام اجرت با قیمت واحد هم‌خوان نیست."
+}

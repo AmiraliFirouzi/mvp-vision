@@ -1,0 +1,21 @@
+{
+  "extraction": {
+    "document_type": "police_report",
+    "vendor_name": "پلیس راهور",
+    "invoice_number": "PR-1405-0912",
+    "issue_date_raw": "1405/09/26",
+    "items": [],
+    "subtotal": null,
+    "discount": null,
+    "tax_and_fees": null,
+    "insurance_share": null,
+    "payable_total": null,
+    "declared_total": null,
+    "stamps": [
+      "مهر پلیس راهور"
+    ],
+    "handwritten": false
+  },
+  "visual_anomalies": [],
+  "narrative_fa": "برگه گزارش حادثه پلیس با شرح تصادف و مهر رسمی دیده می‌شود و جدول مالی ندارد."
+}

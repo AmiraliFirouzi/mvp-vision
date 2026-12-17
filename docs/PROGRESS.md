@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | آخرین به‌روزرسانی | 2026-12-17 |
-| قدم فعال | برنامه ۶ فازی `docs/PENDING_FIXES.md` — **Phase 1 تا Phase 5 (ADR-029..033) کامل**؛ ۴۴۴ تست سبز |
-| وضعیت کلی | ۴۴۴ تست سبز (+۱ integration deselected): Phase 1 (کف حکم Fail-Safe + حذف جمع همه‌یا‌هیچ + متن دقیق گزارش، ADR-029)، Phase 2 (اسناد متنوع بیمه، ADR-030)، Phase 3 (VLM بازرس بصری، ADR-031)، Phase 4 (`DocumentErasureDetector` + ادغام سه‌سیگناله L2، ADR-032) و Phase 5 (ناهمخوانی EXIF Thumbnail در L1 + expander اختیاری ادعای کاربر در UI، ADR-033)؛ ریپوی عمومی GitHub: `AmiraliFirouzi/mvp-vision` |
+| قدم فعال | برنامه ۶ فازی `docs/PENDING_FIXES.md` — **Phase 1 تا Phase 6 (ADR-029..034) کامل**؛ ۴۴۹ تست سبز (+۱ integration deselected)، `ruff check .` پاک |
+| وضعیت کلی | ۴۴۹ تست سبز: Phase 1 (کف حکم Fail-Safe + متن دقیق گزارش، ADR-029)، Phase 2 (اسناد متنوع بیمه + معادلات مالی چندسطحی، ADR-030)، Phase 3 (VLM بازرس بصری + `VisualAnomaly`/`L3_*` + context کامل، ADR-031)، Phase 4 (`DocumentErasureDetector` + fusion سه‌سیگناله، ADR-032)، Phase 5 (ناهمخوانی EXIF Thumbnail + expander اختیاری ادعا، ADR-033) و Phase 6 (۴ نمونه دمو J4 + sidecar + `test_demo_samples.py` + کرنل ۵۱ erasure، ADR-034)؛ ریپوی عمومی GitHub: `AmiraliFirouzi/mvp-vision` |
 
 راهنما: ✅ Done · 🟡 In Progress · ⬜ Todo · ⛔ Blocked
 
@@ -109,10 +109,10 @@
 | J3 | تب آزمایشگاه + سایدبار session-only + حذف اطلاعات ادعای اختیاری از UI + بازطراحی ظاهر (ADR-026): JSON خام، EXIF/XMP، heatmap، hotspot، وزن‌ها، مدل/زمان لایه‌ها، سوابق تکراری و آرشیو، تنظیم `mock_mode`/provider/مدل/کلید/آستانه‌ها | `app.py` | `test_app.py` — ۲۲ تست (۱۳ helper + ۹ سناریوی AppTest)؛ مجموع ۳۶۲ passed + ۱ deselected | ✅ |
 | J3-fix | بازخورد کاربر (ADR-027): لاگ‌گیری چرخشی با redaction (`logs.py` + `Settings.log_dir`)، خواندن `.env` در داشبورد (`build_settings = Settings()`)، پیام دقیق متغیرهای غایب VLM، حذف کامل سایدبار/تنظیمات، نوار حالت فقط‌خواندنی، حکم صریح + همه دلایل، expander «لاگ سیستم»، تست‌های AppTest واقعی‌تر (EXIF ویرایش + VLM اسکریپت‌شده، آپلود تکراری، `.env` واقعی/ناقص، عدم درز کلید) | `src/fraudguard/logs.py`, `config.py`, `pipeline.py`, `layers/layer3_vlm.py`, `vlm/openai_compatible.py`, `app.py`, `.gitignore` | `test_logs.py` — ۴ تست؛ `test_app.py` — ۲۰ تست؛ مجموع ۳۶۶ passed + ۱ deselected | ✅ |
 | J3-fix-2 | سخت‌گیری صنعت بیمه (ADR-028): کف حکم `REJECT` برای یافته‌های HIGH تناقض عددی (`L4_LINE_TOTAL_MISMATCH`/`L4_TOTAL_MISMATCH`/`L4_CLAIM_TOTAL_MISMATCH`) با حفظ امتیاز/سطح وزنی، برچسب «نشانه احتمال دست‌کاری مبلغ در سند» در detail و evidence، کالیبراسیون L2 (آستانه مطلق ۰٫۴۵، حداقل امتیاز ۴۰، سقف ۳ هات‌اسپات، حذف `p97`)، نرمال‌سازی مبالغ VLM با `parse_money` پیش از اعتبارسنجی، حذف جمله شمارشی «n ناحیه مشکوک» از context، ذخیره `artifacts/<run_id>/report.json` و لاگ شواهد (`pixel_risk`/hotspots/اعداد/یافته‌ها)، gitignore کردن `tdata/` | `scoring.py`, `layers/layer4_audit.py`, `layers/layer3_vlm.py`, `layers/layer2_pixel.py`, `pixel/fusion.py`, `pipeline.py`, `.gitignore` | `test_scoring.py`، `test_layer4_audit.py`، `test_layer3_vlm.py`، `test_pixel.py`، `test_layer2_pixel.py`، `test_pipeline_e2e.py` — مجموع ۳۷۸ passed + ۱ deselected | ✅ |
-| J4 | ۳ نمونه دمو ساختگی + اسکریپت بازتولیدپذیر | `scripts/make_demo_samples.py`, `samples/` | `test_demo_samples.py` | ⬜ بعد از اصلاحات `PENDING_FIXES.md` |
+| J4 | ۴ نمونه دمو ساختگی + اسکریپت بازتولیدپذیر + sidecarهای mock (Phase 6، ADR-034) | `scripts/make_demo_samples.py`, `samples/` | `test_demo_samples.py` — ۵ تست (مجموع ۴۴۹ passed) | ✅ |
 | J5 | `README.md` + اسکرین‌شات + دستور اجرا | `README.md` | — | 🟡 README عمومی اجرا (MVP Vision) نوشته شد؛ اسکرین‌شات باقی است |
 | − | **بک‌لاگ اصلاحات این مرحله (قبل از J4):** P0 جلوگیری از approve اشتباه (`math_ok`/`date_valid`/استخراج ناقص → حداقل manual_review؛ `L4_EXTRACTION_INCOMPLETE`؛ جداسازی متن گزارش)، P1 تفکیک `subtotal`/`tax`/`payable_total`، P2 پاس دوم رونویسی دقیق ارقام و `L3_AMOUNT_DISAGREEMENT` | `docs/PENDING_FIXES.md` | تست‌ها طبق بک‌لاگ | ⬜ **اولویت بعدی** |
-| J6 | جمع‌بندی اسناد قدم ۵ + کالیبراسیون آستانه‌ها + بازبینی نهایی | `docs/` | — | ⬜ |
+| J6 | جمع‌بندی اسناد قدم ۵ + کالیبراسیون آستانه‌ها + بازبینی نهایی (Phase 6، ADR-034؛ آستانه تاری ۱۰۰ و همینگ ۸ بدون تغییر ماند) | `docs/` | — | ✅ |
 
 ## برنامه بازطراحی ۶ فازی (`docs/PENDING_FIXES.md`)
 
@@ -125,7 +125,7 @@
 | Phase 3 (P1) | VLM بازرس بصری: `VisualAnomaly`، context کامل L0+L1+L2، prompt ضدتصحیح، `vlm_max_tokens`/timeout (ADR-031) | `schemas.py`, `pipeline.py`, `layers/layer3_vlm.py`, `config.py`, `.env.example`, `vlm/openai_compatible.py`, `vlm/mock.py`, `scoring.py` | +۱۴ تست در `test_schemas.py`, `test_config.py`, `test_vlm.py`, `test_layer3_vlm.py`, `test_scoring.py`, `test_pipeline_e2e.py` و به‌روزرسانی `test_app.py` — مجموع ۴۲۵ passed | ✅ Done |
 | Phase 4 (P2) | `DocumentErasureDetector` + fusion سه‌سیگناله + آستانه ۰٫۴۰ و فیلتر نسبت ابعاد (ADR-032) | `pixel/inpaint.py`, `pixel/fusion.py`, `layers/layer2_pixel.py` | +۱۵ تست در `test_pixel.py`, `test_layer2_pixel.py` — مجموع ۴۴۰ passed | ✅ Done |
 | Phase 5 (P2) | EXIF Thumbnail Mismatch در L1 + expander اختیاری ادعای کاربر در UI (ADR-033) | `layers/layer1_metadata.py`, `app.py` | +۴ تست در `test_layer1_metadata.py`, `test_app.py` و به‌روزرسانی چیدمان اولیه — مجموع ۴۴۴ passed | ✅ Done |
-| Phase 6 (J4+J6) | ۴ نمونه دمو واقع‌گرایانه + `scripts/make_demo_samples.py` + `test_demo_samples.py` + به‌روزرسانی اسناد | `scripts/`, `samples/`, `tests/`, `docs/` | طبق `PENDING_FIXES.md` | ⬜ |
+| Phase 6 (J4+J6) | ۴ نمونه دمو واقع‌گرایانه + `scripts/make_demo_samples.py` + `test_demo_samples.py` + به‌روزرسانی اسناد (ADR-034) | `scripts/make_demo_samples.py`, `samples/`, `tests/test_demo_samples.py`, `pixel/inpaint.py`, `docs/` | +۵ تست در `test_demo_samples.py` (بازتولیدپذیری بایت‌به‌بایت + ۴ نمونه E2E) — مجموع ۴۴۹ passed | ✅ Done |
 
 ## گزارش اجرای تست‌ها
 
@@ -214,5 +214,7 @@
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | Phase 4 (ADR-032) |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest -o addopts="-m 'not integration'" -q` | **444 passed, 1 deselected** in 10.14s | Phase 5 (P2، ADR-033): `L1_THUMBNAIL_MISMATCH` (HIGH) برای thumbnail متفاوت EXIF و بدون یافته برای thumbnail یکسان؛ فیلدهای خالی پیش‌فرض ادعا + parse مبلغ/تاریخ در `app.py` + سناریوی AppTest مبلغ ادعای مغایر → `L4_CLAIM_TOTAL_MISMATCH`، `reject` و «مشکوک به تقلب» |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | Phase 5 (ADR-033) |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest -o addopts="-m 'not integration'" -q` | **449 passed, 1 deselected** in 11.38s | Phase 6 (J4+J6، ADR-034): ۴ نمونه دمو + sidecar در `samples/`؛ `01` approve/risk 0، `02` reject (Photoshop + line mismatch)، `03` reject (erasure hotspot + `L3_WHITE_OUT_ERASE` + `L4_TOTAL_MISMATCH`؛ کرنل median ۵۱)، `04` manual_review (police_report)؛ بازتولیدپذیری بایت‌به‌بایت اسکریپت |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | Phase 6 (ADR-034) |
 
 > پس از هر قدم، یک ردیف جدید با خروجی خلاصه pytest اضافه شود (تعداد passed/failed و زمان).

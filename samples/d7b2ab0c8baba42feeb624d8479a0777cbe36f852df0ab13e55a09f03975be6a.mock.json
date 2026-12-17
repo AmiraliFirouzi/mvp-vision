@@ -1,0 +1,42 @@
+{
+  "extraction": {
+    "document_type": "hospital_bill",
+    "vendor_name": "بیمارستان مهر",
+    "invoice_number": "HB-1405-314",
+    "issue_date_raw": "1405/09/26",
+    "items": [
+      {
+        "description": "هزینه بستری",
+        "quantity": "1",
+        "unit_price": "1800000",
+        "line_total": "1800000"
+      },
+      {
+        "description": "خدمات پرستاری",
+        "quantity": "1",
+        "unit_price": "50000",
+        "line_total": "50000"
+      }
+    ],
+    "subtotal": "1850000",
+    "discount": null,
+    "tax_and_fees": null,
+    "insurance_share": "1000000",
+    "payable_total": "350000",
+    "declared_total": "350000",
+    "stamps": [
+      "مهر بیمارستان"
+    ],
+    "handwritten": false
+  },
+  "visual_anomalies": [
+    {
+      "code": "WHITE_OUT_ERASE",
+      "severity": "high",
+      "title_fa": "لکه سفید پاک‌کن روی رقم مبلغ",
+      "detail_fa": "لکه سفید تخت روی رقم اول مبلغ قابل پرداخت دیده می‌شود.",
+      "location_hint": "ستون مبلغ قابل پرداخت"
+    }
+  ],
+  "narrative_fa": "صورت‌حساب بیمارستان روی کاغذ عکاسی‌شده با مهر رسمی دیده می‌شود و روی رقم مبلغ قابل پرداخت لکه سفید وجود دارد."
+}

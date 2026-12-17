@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| نسخه سند | `0.11` — همگام با ADR-033 (Phase 1 تا 5 از برنامه ۶ فازی؛ قدم ۵ در جریان) |
+| نسخه سند | `0.12` — همگام با ADR-034 (برنامه ۶ فازی کامل؛ قدم ۵ کامل) |
 | آخرین به‌روزرسانی | 2026-12-17 |
 | وضعیت پیاده‌سازی | [`PROGRESS.md`](./PROGRESS.md) |
 | تصمیم‌های معماری | [`DECISIONS.md`](./DECISIONS.md) |
@@ -93,7 +93,7 @@ insurance-fraud-mvp/
 ├── data/archive.json               # ✅ آرشیو pHash (runtime، gitignore)
 ├── artifacts/                      # ✅ خروجی runtime: {run_id}/heatmap.png و overlay.png (L2) + {run_id}/report.json (pipeline، ADR-028؛ gitignore)
 ├── logs/fraudguard.log             # ✅ J3-fix: لاگ چرخشی runtime با redaction سکرت‌ها (gitignore)
-├── samples/                        # [قدم ۵] ۳ نمونه دمو تولیدشده با اسکریپت
+├── samples/                        # ✅ J4/ADR-034: ۴ نمونه دمو (داروخانه سالم، تعمیرگاه ویرایش‌شده، بیمارستان با وصله Paint، گزارش پلیس) + ۴ sidecar با نام {sha256}.mock.json
 ├── src/fraudguard/
 │   ├── __init__.py                 # ✅
 │   ├── config.py                   # ✅ تنظیمات و آستانه‌ها (Pydantic Settings)
@@ -125,7 +125,7 @@ insurance-fraud-mvp/
 │       ├── openai_compatible.py    # ✅ OpenAICompatibleVLMClient (SDK openai، JSON mode، دما صفر)
 │       └── mock.py                 # ✅ MockVLMClient قطعی (sidecar یا seed هش)
 ├── scripts/
-│   └── make_demo_samples.py        # [قدم ۵] تولید ۳ نمونه دمو
+│   └── make_demo_samples.py        # ✅ J4/ADR-034: تولید بازتولیدپذیر ۴ نمونه دمو + sidecarهای mock
 └── tests/
     ├── test_smoke.py               # ✅ J1: نسخه + رندر app.py با AppTest (RTL/هدر/فونت) بدون شبکه، ایزوله از .env
     ├── test_config.py              # ✅ J1: + تم TOML و وابستگی streamlit + J3-fix: log_dir و missing_vlm_fields
@@ -144,7 +144,8 @@ insurance-fraud-mvp/
     ├── test_layer4_audit.py        # ✅ I3: تلورانس، ردیف/جمع/ادعا، تاریخ‌ها، SKIPPED
     ├── test_scoring.py             # ✅ I4: وزن‌ها، بازنرمال‌سازی، پنالتی، آستانه‌ها، تصمیم
     ├── test_report.py              # ✅ I5: بخش‌ها، ترتیب یافته‌ها، قالب اعداد، روایت VLM، خطای لایه
-    └── test_pipeline_e2e.py        # ✅ I6: E2E با mock/scripted، خطای نرم هر لایه، آرشیو/آرتیفکت، دوباره‌کاری، وزن‌ها
+    ├── test_pipeline_e2e.py        # ✅ I6: E2E با mock/scripted، خطای نرم هر لایه، آرشیو/آرتیفکت، دوباره‌کاری، وزن‌ها
+    └── test_demo_samples.py        # ✅ J4/ADR-034: بازتولیدپذیری اسکریپت + E2E چهار نمونه دمو با sidecar mock
 ```
 
 ## ۵. لایه‌ها
@@ -224,7 +225,7 @@ class BasePixelForensicsDetector(ABC):
 
 - **ELA:** ✅ ذخیره مجدد JPEG با کیفیت ۹۰ در حافظه، اختلاف مطلق میانگین کانال‌ها ×۲۰ (clip به ۲۵۵ و ÷۲۵۵)، میانگین بلوک‌های ۱۶×۱۶ (padding edge) و `cv2.resize` به ابعاد ورودی. امتیاز: `tail_score` = `100 × clip((p99.5 − p50) / 0.5, 0, 1)` روی نقشه بلوکی.
 - **SRM:** ✅ پنج کرنل بالاگذر ۳×۳ و ۵×۵ مرتبه اول (لاپلاسین، SRM 3×3، جهت‌دار افقی/عمودی، ۵×۵) با `cv2.filter2D` روی خاکستری float32، میانگین قدرمطلق پاسخ‌ها → نقشه باقی‌مانده، نرمال‌سازی با صدک ۹۹ به `[0,1]`، امتیاز با همان `tail_score` روی بلوک‌های ۱۶×۱۶.
-- **پاک‌کن سند (ADR-032):** ✅ `pixel/inpaint.py` → `DocumentErasureDetector` (`name="erasure"`): واریانس محلی ۷×۷؛ اگر میانه واریانس کل تصویر `< 0.15` (سند دیجیتال خالص) نقشه صفر؛ وگرنه `flat_mask = variance < 0.05`، پس‌زمینه محلی با `medianBlur` ۳۱×۳۱ هر کانال، فاصله رنگی RGB پیکسل‌های تخت از پس‌زمینه با مقیاس `/24` در `[0,1]` و امتیاز `tail_score` روی بلوک‌های ۱۶×۱۶. detectorهای پیش‌فرض L2: `ELADetector`, `SRMDetector`, `DocumentErasureDetector`.
+- **پاک‌کن سند (ADR-032/034):** ✅ `pixel/inpaint.py` → `DocumentErasureDetector` (`name="erasure"`): واریانس محلی ۷×۷؛ اگر میانه واریانس کل تصویر `< 0.15` (سند دیجیتال خالص) نقشه صفر؛ وگرنه `flat_mask = variance < 0.05`، پس‌زمینه محلی با `medianBlur` ۵۱×۵۱ هر کانال (محدود به ابعاد تصویر؛ ADR-034 برای وصله‌های بزرگ‌تر)، فاصله رنگی RGB پیکسل‌های تخت از پس‌زمینه با مقیاس `/24` در `[0,1]` و امتیاز `tail_score` روی بلوک‌های ۱۶×۱۶. detectorهای پیش‌فرض L2: `ELADetector`, `SRMDetector`, `DocumentErasureDetector`.
 - **ادغام:** ✅ `fuse(ela, srm, erasure=None)` (ADR-032) — بدون erasure: `heat = clip(0.6·ELA + 0.4·SRM, 0, 1)`؛ با erasure: `heat = max(0.6·ELA + 0.4·SRM, 0.85·erasure)` clip به `[0,1]`؛ ماسک آستانه مطلق `heat > 0.40 + 1e-6` (سخت‌گیرانه تا قله صرفاً SRM با سقف ۰٫۴ رد شود؛ بدون صدک نسبی)؛ `cv2.connectedComponentsWithStats`؛ حذف مؤلفه‌های کوچک‌تر از `max(64, 0.0005·H·W)`، hotspotهای با `score < 40` و کادرهای با نسبت ابعاد `> 10`؛ هر hotspot: `bbox=(x,y,w,h)`، `score = 100·min(1, mean(heat[bbox]))`، `method` = `"erasure"` اگر سیگنال erasure غالب و میانگین آن ≥ ۰٫۵، `"fusion"` اگر میانگین ELA و SRM در bbox هر دو ≥ ۰٫۵ وگرنه بیشترین (`"ela"`/`"srm"`)؛ NMS با `IoU > 0.3` و حداکثر ۳ hotspot؛ `pixel_risk = 100·clip(0.5·(top score/100) + 0.5·mean(heat), 0, 1)` یا ۰ بدون hotspot.
 - **آرتیفکت‌ها:** ✅ `artifacts_dir/{run_id}/heatmap.png` (رنگ JET) و `overlay.png` (کادر قرمز + برچسب امتیاز)؛ `report.json` کامل گزارش نیز در همین پوشه توسط `pipeline.run_analysis` نوشته می‌شود (ADR-028). گزارش لایه ۲ فقط مسیر نسبی POSIX را نگه می‌دارد (`artifacts/{run_id}/...`؛ اگر `artifacts_dir` مطلق باشد زیر نام همان پوشه) تا JSON سبک بماند.
 - **یافته‌ها:** ✅ هر hotspot یک `L2_SUSPICIOUS_REGION` با `severity=HIGH` اگر `score >= 60` وگرنه `MEDIUM`، `layer=2`، `evidence={"bbox": list(bbox), "score": score, "method": method}`؛ `status=WARNING` در صورت وجود یافته وگرنه `OK`.
@@ -354,7 +355,7 @@ risk = clamp( Σ wᵢ · sᵢ + penalties , 0 , 100 )      Σ wᵢ = 1 , sᵢ �
 ## ۹. استراتژی تست
 
 - `pytest` با تصاویر ساختگی تولیدشده در کد (PIL/numpy) یا `tmp_path`؛ ریپو باینری سنگین ندارد. عکس‌های واقعی `tdata/` gitignored و خصوصی‌اند و تست رگرسیون ADR-028 با fixture مصنوعی/scripted انجام می‌شود.
-- هر لایه تست واحد دارد + تست قرارداد Pydantic + یک تست End-to-End روی سه نمونه دمو.
+- هر لایه تست واحد دارد + تست قرارداد Pydantic + تست End-to-End روی چهار نمونه دمو (`tests/test_demo_samples.py` با `MockVLMClient(sidecar_dir=samples/)` و `today=2026-12-17`) + تست بازتولیدپذیری بایت‌به‌بایت `scripts/make_demo_samples.py`.
 - رابط کاربری با `streamlit.testing.v1.AppTest` در `tests/test_app.py`/`test_smoke.py` تست می‌شود (chdir به `tmp_path` و حذف موقت `FRAUDGUARD_*` تا `.env`/`data/`/`artifacts/`/`logs/` پروژه دست نخورند) و هیچ درخواست شبکه‌ای ندارد؛ سناریوهای J3-fix شامل تصویر با EXIF ویرایش + کلاینت VLM اسکریپت‌شده واقعی (ناسازگاری جمع)، آپلود تکراری و تشخیص آرشیو، `.env` واقعی/ناقص، و بررسی عدم درز کلید در HTML/JSON/لاگ است.
 - لاگ‌گیری در `tests/test_logs.py` تست می‌شود: idempotence، ماسک‌شدن سکرت ثبت‌شده و الگوها در پیام و traceback، خواندن tail، و ثبت traceback خطای لایه در pipeline.
 - هیچ تستی شبکه نمی‌زند: VLM همیشه mock؛ تست اختیاری provider واقعی با marker `integration` و `skipif` بدون کلید.

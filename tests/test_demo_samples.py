@@ -1,0 +1,173 @@
+"""End-to-end tests for the four demo samples and their reproducible generator."""
+
+from __future__ import annotations
+
+import importlib.util
+from datetime import date
+from pathlib import Path
+from types import ModuleType
+
+from fraudguard.config import Settings
+from fraudguard.pipeline import run_analysis
+from fraudguard.schemas import (
+    AnalysisReport,
+    AnalysisRequest,
+    Decision,
+    DocumentType,
+    LayerStatus,
+    MetadataState,
+    Severity,
+)
+from fraudguard.vlm.mock import MockVLMClient
+
+ROOT = Path(__file__).resolve().parents[1]
+SAMPLES = ROOT / "samples"
+TODAY = date(2026, 12, 17)  # equivalent to the samples' 1405/09/26
+
+PHARMACY = "01_pharmacy_clean.jpg"
+AUTO_REPAIR = "02_auto_repair_edited_exif.jpg"
+HOSPITAL = "03_hospital_paint_erased.jpg"
+POLICE = "04_police_report.jpg"
+SAMPLE_FILES = (PHARMACY, AUTO_REPAIR, HOSPITAL, POLICE)
+
+
+def _load_script() -> ModuleType:
+    script_path = ROOT / "scripts" / "make_demo_samples.py"
+    spec = importlib.util.spec_from_file_location("make_demo_samples", script_path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _run_sample(name: str, tmp_path: Path) -> AnalysisReport:
+    settings = Settings(
+        _env_file=None,
+        artifacts_dir=tmp_path / "artifacts",
+        archive_path=tmp_path / "archive.json",
+        vlm_mock_mode=True,
+    )
+    return run_analysis(
+        AnalysisRequest(file_path=SAMPLES / name),
+        settings=settings,
+        client=MockVLMClient(sidecar_dir=SAMPLES),
+        run_id=f"demo-{name[:2]}",
+        today=TODAY,
+    )
+
+
+def test_make_demo_samples_is_reproducible(tmp_path: Path) -> None:
+    script = _load_script()
+    generated_dir = tmp_path / "samples"
+
+    generated = script.generate_samples(generated_dir)
+
+    committed = sorted(path for path in SAMPLES.iterdir() if path.is_file())
+    assert sorted(path.name for path in generated) == [path.name for path in committed]
+    assert {path.name for path in committed} >= set(SAMPLE_FILES)
+    assert len([p for p in committed if p.name.endswith(".mock.json")]) == 4
+    for path in committed:
+        assert (generated_dir / path.name).read_bytes() == path.read_bytes()
+
+
+def test_pharmacy_clean_demo_is_approved(tmp_path: Path) -> None:
+    report = _run_sample(PHARMACY, tmp_path)
+
+    assert report.layer1.status is LayerStatus.OK
+    assert report.layer1.metadata_state is MetadataState.INTACT
+    assert report.layer2.pixel_risk == 0.0
+    assert report.layer2.hotspots == []
+    assert report.layer3.status is LayerStatus.OK
+    assert report.layer3.extraction is not None
+    assert report.layer3.extraction.document_type is DocumentType.MEDICAL_PRESCRIPTION
+    assert report.layer3.findings == []
+    assert report.layer4.math_ok is True
+    assert report.layer4.date_valid is True
+    assert report.layer4.findings == []
+    assert report.findings == []
+    assert report.decision is Decision.APPROVE
+    assert report.risk_score == 0.0
+    assert "- تصمیم پیشنهادی: تأیید" in report.plain_report_fa
+    assert "یافته‌ای ثبت نشد." in report.plain_report_fa
+
+
+def test_auto_repair_edited_demo_is_rejected(tmp_path: Path) -> None:
+    report = _run_sample(AUTO_REPAIR, tmp_path)
+
+    assert report.layer1.metadata_state is MetadataState.EDITED
+    assert "Adobe Photoshop" in report.layer1.editor_markers
+    assert report.layer3.extraction is not None
+    assert report.layer3.extraction.document_type is DocumentType.AUTO_REPAIR
+    assert report.layer4.math_ok is False
+    codes = {finding.code for finding in report.findings}
+    assert "L1_EDITOR_MARKERS" in codes
+    assert "L4_LINE_TOTAL_MISMATCH" in codes
+    editor_finding = next(f for f in report.findings if f.code == "L1_EDITOR_MARKERS")
+    assert editor_finding.severity is Severity.HIGH
+    line_finding = next(f for f in report.findings if f.code == "L4_LINE_TOTAL_MISMATCH")
+    assert line_finding.severity is Severity.HIGH
+    assert "نشانه احتمال دست‌کاری مبلغ در سند" in line_finding.detail_fa
+    assert report.decision is Decision.REJECT
+    assert "- تصمیم پیشنهادی: رد" in report.plain_report_fa
+
+
+def test_hospital_paint_erased_demo_flags_all_three_layers(tmp_path: Path) -> None:
+    report = _run_sample(HOSPITAL, tmp_path)
+
+    assert report.layer3.extraction is not None
+    assert report.layer3.extraction.document_type is DocumentType.HOSPITAL_BILL
+
+    assert report.layer2.pixel_risk > 0.0
+    assert report.layer2.hotspots
+    erasure_hotspots = [h for h in report.layer2.hotspots if h.method == "erasure"]
+    assert erasure_hotspots
+    assert any(
+        130 <= hotspot.bbox[0] <= 150 and 515 <= hotspot.bbox[1] <= 540
+        for hotspot in erasure_hotspots
+    )
+    assert any(
+        finding.code == "L2_SUSPICIOUS_REGION" and finding.severity is Severity.HIGH
+        for finding in report.layer2.findings
+    )
+
+    layer3_codes = {finding.code for finding in report.layer3.findings}
+    assert "L3_WHITE_OUT_ERASE" in layer3_codes
+    white_out = next(f for f in report.layer3.findings if f.code == "L3_WHITE_OUT_ERASE")
+    assert white_out.severity is Severity.HIGH
+    assert white_out.layer == 3
+    assert white_out.evidence["location_hint"] == "ستون مبلغ قابل پرداخت"
+
+    layer4_codes = {finding.code for finding in report.layer4.findings}
+    assert "L4_TOTAL_MISMATCH" in layer4_codes
+    total_finding = next(
+        finding for finding in report.layer4.findings if finding.code == "L4_TOTAL_MISMATCH"
+    )
+    assert total_finding.severity is Severity.HIGH
+    assert "نشانه احتمال دست‌کاری مبلغ در سند" in total_finding.detail_fa
+    assert report.layer4.math_ok is False
+
+    assert report.decision in {Decision.REJECT, Decision.MANUAL_REVIEW}
+    assert report.decision is Decision.REJECT
+    assert report.decision is not Decision.APPROVE
+    assert "- تصمیم پیشنهادی: رد" in report.plain_report_fa
+    assert "لکه سفید پاک‌کن روی رقم مبلغ" in report.plain_report_fa
+    assert "ناحیه" in report.plain_report_fa
+
+
+def test_police_report_demo_is_manual_review(tmp_path: Path) -> None:
+    report = _run_sample(POLICE, tmp_path)
+
+    assert report.layer3.extraction is not None
+    assert report.layer3.extraction.document_type is DocumentType.POLICE_REPORT
+    assert report.layer3.extraction.items == []
+    assert report.layer4.status is LayerStatus.WARNING
+    assert report.layer4.math_ok is True
+    assert report.layer4.date_valid is True
+    codes = [finding.code for finding in report.layer4.findings]
+    assert codes == ["L4_NON_FINANCIAL_DOCUMENT"]
+    finding = report.layer4.findings[0]
+    assert finding.severity is Severity.INFO
+    assert finding.evidence["document_type"] == "police_report"
+    assert report.decision is Decision.MANUAL_REVIEW
+    assert report.decision is not Decision.APPROVE
+    assert "- تصمیم پیشنهادی: بررسی دستی" in report.plain_report_fa

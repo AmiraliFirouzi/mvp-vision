@@ -22,7 +22,7 @@ from fraudguard.pixel.base import (
 from fraudguard.schemas import PixelForensicsResult
 
 _VARIANCE_WINDOW = 7
-_BACKGROUND_KERNEL = 31
+_BACKGROUND_KERNEL = 51
 _FLAT_VARIANCE_EPS = 0.05
 _MIN_BACKGROUND_MEDIAN_VARIANCE = 0.15
 _COLOR_DIFF_SCALE = 24.0
@@ -35,9 +35,10 @@ class DocumentErasureDetector(BasePixelForensicsDetector):
     1. Local variance in 7x7 windows; if the whole image's median variance is
        near zero (a pure digital document), return a zero map.
     2. ``flat_mask = variance < eps`` selects overly smooth/digital pixels.
-    3. Estimate local paper colour with a large median blur (31x31) and combine
-       the flat pixels' colour difference from that background into a [0, 1]
-       map. ``score`` comes from ``tail_score`` on the 16x16 block mean.
+    3. Estimate local paper colour with a large median blur (51x51, capped to
+       the image size) and combine the flat pixels' colour difference from that
+       background into a [0, 1] map. ``score`` comes from ``tail_score`` on the
+       16x16 block mean.
     """
 
     name = "erasure"

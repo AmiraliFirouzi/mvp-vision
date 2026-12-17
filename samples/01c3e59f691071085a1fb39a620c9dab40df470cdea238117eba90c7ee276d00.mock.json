@@ -1,0 +1,38 @@
+{
+  "extraction": {
+    "document_type": "medical_prescription",
+    "vendor_name": "داروخانه مهر",
+    "invoice_number": "RX-1405-001",
+    "issue_date_raw": "1405/09/26",
+    "items": [
+      {
+        "description": "قرص آتورواستاتین",
+        "quantity": "2",
+        "unit_price": "85000",
+        "line_total": "170000",
+        "insurance_share": "119000",
+        "patient_share": "51000"
+      },
+      {
+        "description": "شربت سرفه",
+        "quantity": "1",
+        "unit_price": "145000",
+        "line_total": "145000",
+        "insurance_share": "101500",
+        "patient_share": "43500"
+      }
+    ],
+    "subtotal": "315000",
+    "discount": null,
+    "tax_and_fees": "15000",
+    "insurance_share": "220500",
+    "payable_total": "109500",
+    "declared_total": "109500",
+    "stamps": [
+      "مهر سازمان بیمه"
+    ],
+    "handwritten": false
+  },
+  "visual_anomalies": [],
+  "narrative_fa": "نسخه داروخانه با اقلام چاپی، مهر سازمان بیمه و جمع‌های منظم دیده می‌شود."
+}
