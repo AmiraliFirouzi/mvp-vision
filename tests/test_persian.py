@@ -1,3 +1,4 @@
+from datetime import date
 from decimal import Decimal
 
 import jdatetime
@@ -8,6 +9,8 @@ from fraudguard.persian import (
     format_money_fa,
     normalize_digits,
     normalize_text,
+    parse_date,
+    parse_gregorian_date,
     parse_jalali_date,
     parse_money,
     to_persian_digits,
@@ -36,6 +39,9 @@ def test_to_persian_digits_only_changes_ascii_digits() -> None:
         ("125000ریال", Decimal("125000")),
         ("۱۲٫۵", Decimal("12.5")),
         ("-1,000", Decimal("-1000")),
+        ("1,250.50 USD", Decimal("1250.50")),
+        ("$99", Decimal("99")),
+        ("150.00 EUR", Decimal("150.00")),
         ("  ", None),
         ("", None),
         (None, None),
@@ -73,3 +79,51 @@ def test_format_money_fa_uses_persian_digits_and_separator() -> None:
 
 def test_format_date_fa_pads_and_converts_digits() -> None:
     assert format_date_fa(jdatetime.date(1405, 9, 6)) == "۱۴۰۵/۰۹/۰۶"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("2026-12-17", date(2026, 12, 17)),
+        ("2026/12/17", date(2026, 12, 17)),
+        ("2026.12.17", date(2026, 12, 17)),
+        ("۲۰۲۶-۱۲-۱۷", date(2026, 12, 17)),
+        ("2026-02-30", None),
+        ("2026-12-17T10:00:00", None),
+        ("17/12/2026", None),
+        ("", None),
+        (None, None),
+    ],
+)
+def test_parse_gregorian_date(text: str | None, expected: date | None) -> None:
+    assert parse_gregorian_date(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("1405/09/26", (date(2026, 12, 17), "jalali")),
+        ("۱۴۰۵/۰۹/۲۶", (date(2026, 12, 17), "jalali")),
+        ("2026-12-17", (date(2026, 12, 17), "gregorian")),
+        ("2026/12/17", (date(2026, 12, 17), "gregorian")),
+        ("2026-02-30", None),
+        ("1405/13/01", None),
+        ("3000-01-01", None),
+        ("1000/01/01", None),
+        ("not a date", None),
+        (None, None),
+    ],
+)
+def test_parse_date_detects_calendar_by_year_range(
+    text: str | None, expected: tuple[date, str] | None
+) -> None:
+    assert parse_date(text) == expected
+
+
+def test_parse_date_equates_jalali_and_gregorian_equivalents() -> None:
+    jalali = parse_date("1405/09/26")
+    gregorian = parse_date("2026-12-17")
+    assert jalali is not None and gregorian is not None
+    assert jalali[0] == gregorian[0] == date(2026, 12, 17)
+    assert jalali[1] == "jalali"
+    assert gregorian[1] == "gregorian"

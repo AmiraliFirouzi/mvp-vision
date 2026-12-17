@@ -172,6 +172,9 @@ def test_analyze_prompt_contents() -> None:
     assert "declared_total" in system_prompt
     assert "extraction" in system_prompt
     assert "narrative_fa" in system_prompt
+    assert "شمسی یا میلادی" in system_prompt
+    assert "ارقام انگلیسی" in system_prompt
+    assert "فارسی یا انگلیسی" in system_prompt
     user_prompt = call["user_prompt"]
     assert isinstance(user_prompt, str)
     assert "خلاصه شواهد لایه‌های ۰ و ۲" in user_prompt

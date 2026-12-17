@@ -1,11 +1,19 @@
-"""Normalization and parsing helpers for Persian invoice text (digits, money, Jalali dates)."""
+"""Normalization and parsing helpers for Persian/international invoice text.
+
+Digits may be Latin, Persian or Arabic-Indic; dates may be Jalali or Gregorian
+(year-first numeric formats only, so ambiguous day/month orders are never guessed).
+"""
 
 from __future__ import annotations
 
+import datetime as dt
 import re
 from decimal import Decimal, InvalidOperation
+from typing import Literal
 
 import jdatetime
+
+DateCalendar = Literal["jalali", "gregorian"]
 
 _PERSIAN_DIGITS = "۰۱۲۳۴۵۶۷۸۹"
 _ARABIC_DIGITS = "٠١٢٣٤٥٦٧٨٩"
@@ -20,6 +28,12 @@ _MONEY_SEPARATORS = "٬,،\u200c\u200e\u200f \t"
 _MONEY_RE = re.compile(r"^[+-]?\d+(?:\.\d+)?$")
 _DATE_RE = re.compile(r"^(\d{4})[/\-.](\d{1,2})[/\-.](\d{1,2})$")
 _UNITS = ("ریال", "تومان", "تومن")
+_CURRENCY_WORDS_RE = re.compile(r"(?i)\b(?:usd|eur|gbp|jpy|cny|irr|irt|rial|rials|toman)\b")
+_CURRENCY_SYMBOLS = "$€£¥"
+_JALALI_YEAR_MIN = 1200
+_JALALI_YEAR_MAX = 1699
+_GREGORIAN_YEAR_MIN = 1700
+_GREGORIAN_YEAR_MAX = 2200
 
 
 def normalize_digits(text: str) -> str:
@@ -48,6 +62,8 @@ def parse_money(text: str | None) -> Decimal | None:
     value = normalize_text(text).strip()
     if not value:
         return None
+    value = _CURRENCY_WORDS_RE.sub("", value).strip()
+    value = value.translate(str.maketrans("", "", _CURRENCY_SYMBOLS)).strip()
     for unit in _UNITS:
         if value.endswith(unit):
             value = value[: -len(unit)].strip()
@@ -63,18 +79,59 @@ def parse_money(text: str | None) -> Decimal | None:
         return None
 
 
-def parse_jalali_date(text: str | None) -> jdatetime.date | None:
-    """Parse ``YYYY/MM/DD`` (Persian digits allowed) into a Jalali date."""
+def _date_parts(text: str | None) -> tuple[int, int, int] | None:
     if text is None:
         return None
     match = _DATE_RE.match(normalize_digits(text).strip())
     if match is None:
         return None
     year, month, day = (int(part) for part in match.groups())
+    return year, month, day
+
+
+def parse_jalali_date(text: str | None) -> jdatetime.date | None:
+    """Parse ``YYYY/MM/DD`` (Persian digits allowed) into a Jalali date."""
+    parts = _date_parts(text)
+    if parts is None:
+        return None
     try:
-        return jdatetime.date(year, month, day)
+        return jdatetime.date(*parts)
     except ValueError:
         return None
+
+
+def parse_gregorian_date(text: str | None) -> dt.date | None:
+    """Parse a year-first Gregorian date (``YYYY-MM-DD``, ``/`` or ``.`` separators)."""
+    parts = _date_parts(text)
+    if parts is None:
+        return None
+    try:
+        return dt.date(*parts)
+    except ValueError:
+        return None
+
+
+def parse_date(text: str | None) -> tuple[dt.date, DateCalendar] | None:
+    """Parse a Jalali or Gregorian date and return ``(gregorian_date, calendar)``.
+
+    Calendar is chosen by year range (Jalali 1200-1699, Gregorian 1700-2200) so
+    cross-calendar comparisons happen on one Gregorian timeline.
+    """
+    parts = _date_parts(text)
+    if parts is None:
+        return None
+    year = parts[0]
+    if _GREGORIAN_YEAR_MIN <= year <= _GREGORIAN_YEAR_MAX:
+        try:
+            return dt.date(*parts), "gregorian"
+        except ValueError:
+            return None
+    if _JALALI_YEAR_MIN <= year <= _JALALI_YEAR_MAX:
+        try:
+            return jdatetime.date(*parts).togregorian(), "jalali"
+        except ValueError:
+            return None
+    return None
 
 
 def format_money_fa(value: Decimal, unit: str = "ریال") -> str:

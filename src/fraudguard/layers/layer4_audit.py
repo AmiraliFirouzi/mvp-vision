@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
 
-import jdatetime
-
-from fraudguard.persian import parse_jalali_date
+from fraudguard.persian import parse_date
 from fraudguard.schemas import (
     Finding,
     InvoiceExtraction,
@@ -56,10 +55,10 @@ def audit(
     *,
     declared_total: Decimal | None = None,
     declared_date: str | None = None,
-    today: jdatetime.date | None = None,
+    today: date | None = None,
     max_age_days: int = DEFAULT_MAX_AGE_DAYS,
 ) -> Layer4Report:
-    """Audit a VLM extraction against the claim using exact Decimal math and Jalali dates."""
+    """Audit a VLM extraction against the claim using exact Decimal math and dates."""
     findings: list[Finding] = []
     math_problem = False
     computed_total: Decimal | None = None
@@ -182,25 +181,26 @@ def audit(
     date_valid: bool | None = None
     if raw_dates:
         date_problem = False
-        parsed_dates: list[tuple[str, jdatetime.date]] = []
-        reference_today = today if today is not None else jdatetime.date.today()
+        parsed_dates: list[tuple[str, date, str]] = []
+        reference_today = today if today is not None else date.today()
         for source, raw in raw_dates:
-            parsed = parse_jalali_date(raw)
+            parsed = parse_date(raw)
             if parsed is None:
                 date_problem = True
                 findings.append(
                     _finding(
                         "L4_DATE_INVALID",
                         Severity.HIGH,
-                        "تاریخ شمسی نامعتبر",
+                        "تاریخ نامعتبر",
                         f"تاریخ «{raw}» در فیلد {source} قابل خواندن به‌عنوان "
-                        "تاریخ شمسی معتبر نیست.",
+                        "تاریخ شمسی یا میلادی معتبر نیست.",
                         {"source": source, "raw": raw},
                     )
                 )
                 continue
-            parsed_dates.append((source, parsed))
-            if parsed > reference_today:
+            gregorian, calendar = parsed
+            parsed_dates.append((source, gregorian, calendar))
+            if gregorian > reference_today:
                 date_problem = True
                 findings.append(
                     _finding(
@@ -208,11 +208,16 @@ def audit(
                         Severity.HIGH,
                         "تاریخ آینده",
                         "تاریخ سند بعد از تاریخ امروز است.",
-                        {"source": source, "raw": raw, "today": reference_today.isoformat()},
+                        {
+                            "source": source,
+                            "raw": raw,
+                            "calendar": calendar,
+                            "today": reference_today.isoformat(),
+                        },
                     )
                 )
             else:
-                age_days = (reference_today.togregorian() - parsed.togregorian()).days
+                age_days = (reference_today - gregorian).days
                 if age_days > max_age_days:
                     date_problem = True
                     findings.append(
@@ -225,6 +230,7 @@ def audit(
                             {
                                 "source": source,
                                 "raw": raw,
+                                "calendar": calendar,
                                 "age_days": age_days,
                                 "max_age_days": max_age_days,
                             },
@@ -240,7 +246,9 @@ def audit(
                     "تاریخ چاپ‌شده روی سند با تاریخ اعلام‌شده در درخواست بیمه برابر نیست.",
                     {
                         "extraction_date": parsed_dates[0][1].isoformat(),
+                        "extraction_calendar": parsed_dates[0][2],
                         "claimed_date": parsed_dates[1][1].isoformat(),
+                        "claimed_calendar": parsed_dates[1][2],
                     },
                 )
             )

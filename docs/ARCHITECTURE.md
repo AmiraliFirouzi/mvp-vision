@@ -99,7 +99,7 @@ insurance-fraud-mvp/
 │   ├── schemas.py                  # ✅ لایه‌های ۰ تا ۴ + AnalysisReport (Pydantic v2)
 │   ├── imaging.py                  # ✅ بارگذاری امن، pHash، همینگ
 │   ├── archive.py                  # ✅ آرشیو JSON با نوشتن اتمیک
-│   ├── persian.py                  # ✅ نرمال‌سازی ارقام/حروف، پارس مبلغ و تاریخ شمسی (jdatetime)
+│   ├── persian.py                  # ✅ نرمال‌سازی ارقام/حروف، پارس مبلغ بین‌المللی و تاریخ شمسی/میلادی
 │   ├── scoring.py                  # [قدم ۴] وزن تطبیقی + امتیاز نهایی
 │   ├── report.py                   # [قدم ۴] ReportComposer: گزارش فارسی قطعی
 │   ├── pipeline.py                 # [قدم ۴] Orchestrator
@@ -135,7 +135,7 @@ insurance-fraud-mvp/
     ├── test_layer2_pixel.py        # ✅ آرتیفکت‌ها، hotspot/یافته، overlay، run_id
     ├── test_vlm.py                 # ✅ قرارداد VLM + MockVLMClient + OpenAICompatibleVLMClient (+ تست integration)
     ├── test_layer3_vlm.py          # ✅ H5: prompt/context، code fence، ترمیم JSON، شکست نرم
-    ├── test_persian.py             # ✅ I1: نرمال‌سازی، پارس مبلغ/تاریخ
+    ├── test_persian.py             # ✅ I1: نرمال‌سازی، پارس مبلغ/تاریخ شمسی و میلادی
     ├── test_layer4_audit.py        # ✅ I3: تلورانس، ردیف/جمع/ادعا، تاریخ‌ها، SKIPPED
     ├── test_scoring.py             # [قدم ۴]
     ├── test_report.py              # [قدم ۴]
@@ -234,7 +234,7 @@ class BasePixelForensicsDetector(ABC):
 
 - **کلاینت:** قرارداد `VLMClient(ABC)` با `complete()` و `VLMError` ✅؛ `OpenAICompatibleVLMClient` ✅ با `base_url`, `api_key`, `model`, `timeout`, `max_retries` (SDK `openai`، `response_format={"type":"json_object"}`، `temperature=0`) برای OpenAI، Groq (`https://api.groq.com/openai/v1`، مدل بینایی رایگان `qwen/qwen3.8-27b`)، Gemini (endpoint سازگار OpenAI: `https://generativelanguage.googleapis.com/v1beta/openai/`)، OpenRouter و vLLM/Ollama محلی؛ خطای SDK/محتوای خالی → `VLMError`. حالت پیش‌فرض `vlm_mock_mode=True` (کلیدهای `FRAUDGUARD_VLM_*` در `config.py` یا فایل محلی `.env` که gitignore است). پیکربندی محلی فعلی Gemini با مدل `gemini-4-hydrogen` است و تست واقعی لایه ۳ با آن موفق شد؛ Groq به‌عنوان جایگزین سازگار پشتیبانی می‌شود. نمونه متغیرها در `.env.example` است.
 - **خروجی ساختاریافته:** ✅ درخواست با `response_format={"type": "json_object"}` و طرح JSON در prompt؛ حذف code fence اختیاری، `json.loads` و اعتبارسنجی با مدل خصوصی `_VLMResponse(StrictModel)` (`extraction`, `narrative_fa`)؛ در صورت خرابی (`ValueError` شامل JSON/اعتبارسنجی) حداکثر یک تلاش ترمیم با prompt + خلاصه خطا + پاسخ قبلی؛ `VLMError` بدون ترمیم؛ در نهایت شکست نرم (`status=ERROR`، `extraction=None`، `narrative_fa=None`)؛ `latency_ms >= 0` با `time.monotonic()`.
-- **قواعد prompt:** ✅ `SYSTEM_PROMPT` فارسی، VLM را صریحاً از جمع/ضرب/تفریق/تقسیم و هر محاسبه‌ای منع می‌کند و فقط `declared_total` چاپ‌شده روی سند را می‌خواند. هر عدد محاسبه‌شده در گزارش نهایی از لایه ۴ می‌آید.
+- **قواعد prompt:** ✅ `SYSTEM_PROMPT` فارسی، VLM را صریحاً از جمع/ضرب/تفریق/تقسیم و هر محاسبه‌ای منع می‌کند و فقط `declared_total` چاپ‌شده روی سند را می‌خواند. هر عدد محاسبه‌شده در گزارش نهایی از لایه ۴ می‌آید. مدل مطلع می‌شود که تاریخ ممکن است شمسی یا میلادی و اعداد/زبان سند فارسی یا انگلیسی باشد؛ `issue_date_raw` عیناً ثبت می‌شود و فیلدهای عددی با ارقام انگلیسی نوشته می‌شوند.
 - **روایت فارسی:** VLM فقط دربارهٔ مشاهدات بصری/سندی می‌نویسد (مهر نامرتب، بازنویسی تاریخ، تناقض نام فروشنده). گزارش عددی نهایی با قالب قطعی در `ReportComposer` ساخته می‌شود.
 - **Mock:** ✅ `MockVLMClient` — اگر فایل `{sha256(image_bytes)}.mock.json` در `sidecar_dir` وجود داشته باشد متن همان را برمی‌گرداند (خطای خواندن → `VLMError`)، وگرنه JSON قطعی با seed از هش فایل (`extraction` با `Decimal` سازگار با لایه ۴ + `narrative_fa` فارسی بدون رقم) می‌سازد؛ همیشه `mock=True` در گزارش ثبت می‌شود. تست‌ها فقط از mock استفاده می‌کنند.
 
@@ -247,7 +247,7 @@ class BasePixelForensicsDetector(ABC):
 | خروجی | `Layer4Report` |
 
 - **پول:** ✅ همه محاسبات با `Decimal` (I3). جمع ردیف‌ها از `line_total` یا `quantity × unit_price`؛ مقایسه با `declared_total` (سند یا ادعا) با تلورانس `max(1 واحد پول, 0.5% × |مرجع|)`؛ اختلاف دقیق در `total_diff` و یافته ثبت می‌شود؛ مقادیر صفر/منفی یافته می‌سازند.
-- **تاریخ شمسی:** ✅ نرمال‌سازی ارقام فارسی/عربی و حروف (`ي→ی`, `ك→ک`)، پشتیبانی از `YYYY/MM/DD`, `YYYY-MM-DD`, `YYYY.MM.DD`؛ اعتبارسنجی با سازنده `jdatetime` (روز معتبر، سال کبیسه)، رد تاریخ آینده و تاریخ قدیمی‌تر از `max_invoice_age_days` (پیش‌فرض ۷۳۰)؛ تفاوت تاریخ سند و ادعا یافته MEDIUM.
+- **تاریخ:** ✅ شمسی یا میلادی (سال‌اول: `YYYY/MM/DD`، `YYYY-MM-DD`، `YYYY.MM.DD`؛ ارقام فارسی/عربی/لاتین)؛ تقویم از بازه سال تشخیص داده می‌شود (جلالی ۱۲۰۰–۱۶۹۹، میلادی ۱۷۰۰–۲۲۰۰، فرمت مبهم → نامعتبر)؛ اعتبارسنجی با `jdatetime`/`datetime` (روز معتبر، سال کبیسه)، مقایسه روی خط زمانی میلادی، رد تاریخ آینده و تاریخ قدیمی‌تر از `max_invoice_age_days` (پیش‌فرض ۷۳۰)؛ `1405/09/26` و `2026-12-17` معادل‌اند و تفاوت تاریخ سند و ادعا (پس تبدیل) یافته MEDIUM است (ADR-020).
 - **ناسازگاری‌ها:** ✅ اقلام با تعداد/مبلغ صفر یا منفی، `line_total ≠ quantity × unit_price`، جمع ردیف‌ها ≠ جمع اظهارشده، ادعای بیمه ≠ جمع سند، تاریخ نامعتبر/آینده/قدیمی/ناهمخوان (`L4_*`، I3).
 - **امتیاز تطبیقی:** جزئیات در بخش ۷.
 - **قطعیت:** این لایه تابع خالص است (بدون I/O) و خروجی‌اش با ورودی یکسان همیشه یکی است.

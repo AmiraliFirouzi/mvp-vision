@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | آخرین به‌روزرسانی | 2026-12-17 |
-| قدم فعال | قدم ۴ — ویژگی I3 کامل، I4 بعدی |
-| وضعیت کلی | ۲۳۱ تست سبز؛ `persian.py`، قرارداد/تنظیمات لایه ۴ و ممیزی ریاضی/شمسی آماده‌اند |
+| قدم فعال | قدم ۴ — ویژگی I3 کامل (+ پشتیبانی تاریخ میلادی/ارقام انگلیسی)، I4 بعدی |
+| وضعیت کلی | ۲۵۸ تست سبز؛ `persian.py`، قرارداد/تنظیمات لایه ۴ و ممیزی ریاضی/تاریخ شمسی-میلادی آماده‌اند |
 
 راهنما: ✅ Done · 🟡 In Progress · ⬜ Todo · ⛔ Blocked
 
@@ -89,9 +89,9 @@
 
 | # | ویژگی | فایل‌ها | تست | وضعیت |
 |---|---|---|---|---|
-| I1 | `persian.py`: نرمال‌سازی ارقام/حروف، پارس مبلغ و تاریخ شمسی | `persian.py`, `pyproject.toml`, `requirements.txt` | `test_persian.py` — ۲۵ تست (مجموع ۲۰۰ passed) | ✅ |
+| I1 | `persian.py`: نرمال‌سازی ارقام/حروف، پارس مبلغ و تاریخ شمسی/میلادی | `persian.py`, `pyproject.toml`, `requirements.txt` | `test_persian.py` — ۴۸ تست (مجموع ۲۵۸ passed) | ✅ |
 | I2 | قرارداد لایه ۴ و گزارش نهایی + تنظیمات وزن/آستانه | `schemas.py`, `config.py` | `test_schemas.py`, `test_config.py` — ۱۵ تست (مجموع ۲۱۵ passed) | ✅ |
-| I3 | ممیزی ریاضی/شمسی + یافته‌های `L4_*` | `layers/layer4_audit.py`, `config.py` | `test_layer4_audit.py` — ۱۶ تست (مجموع ۲۳۱ passed) | ✅ |
+| I3 | ممیزی ریاضی/شمسی-میلادی + یافته‌های `L4_*` | `layers/layer4_audit.py`, `config.py` | `test_layer4_audit.py` — ۲۰ تست (مجموع ۲۵۸ passed) | ✅ |
 | I4 | امتیازدهی تطبیقی + سطح ریسک/تصمیم | `scoring.py` | `test_scoring.py` | ⬜ **بعدی** |
 | I5 | گزارش فارسی قطعی (`ReportComposer`) | `report.py` | `test_report.py` | ⬜ |
 | I6 | Orchestrator + تست E2E + جمع‌بندی اسناد | `pipeline.py` | `test_pipeline_e2e.py` | ⬜ |
@@ -156,5 +156,7 @@
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | I2 |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest` | **231 passed, 1 deselected** in 3.38s | I3: +۱۶ تست ممیزی لایه ۴ (سند سالم، ناسازگاری ردیف/جمع/ادعا، تلورانس، مقادیر غیرمثبت، تاریخ نامعتبر/آینده/قدیمی/ناهمخوان، SKIPPED، سریال‌سازی) + `max_invoice_age_days` در config |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | I3 |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest` | **258 passed, 1 deselected** in 3.42s | ADR-020: +۲۷ تست پشتیبانی جهانی (تاریخ میلادی/شمسی معادل، تشخیص تقویم، تاریخ میلادی آینده/نامعتبر/قدیمی، ارقام لاتین و واحدهای بین‌المللی؛ +۳ assert در prompt لایه ۳) |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | ADR-020 |
 
 > پس از هر قدم، یک ردیف جدید با خروجی خلاصه pytest اضافه شود (تعداد passed/failed و زمان).

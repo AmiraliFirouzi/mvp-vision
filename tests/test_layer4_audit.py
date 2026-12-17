@@ -1,11 +1,10 @@
+from datetime import date
 from decimal import Decimal
-
-import jdatetime
 
 from fraudguard.layers import layer4_audit
 from fraudguard.schemas import InvoiceExtraction, InvoiceItem, LayerStatus, Severity
 
-TODAY = jdatetime.date(1405, 10, 1)
+TODAY = date(2026, 12, 22)  # equivalent to 1405/10/01
 
 
 def _item(
@@ -156,8 +155,52 @@ def test_date_mismatch_between_sources_is_flagged() -> None:
     assert report.date_valid is False
     finding = next(f for f in report.findings if f.code == "L4_DATE_MISMATCH")
     assert finding.severity is Severity.MEDIUM
-    assert finding.evidence["extraction_date"] == "1405-09-26"
-    assert finding.evidence["claimed_date"] == "1405-09-27"
+    assert finding.evidence["extraction_date"] == "2026-12-17"
+    assert finding.evidence["extraction_calendar"] == "jalali"
+    assert finding.evidence["claimed_date"] == "2026-12-18"
+    assert finding.evidence["claimed_calendar"] == "jalali"
+
+
+def test_gregorian_dates_pass() -> None:
+    report = layer4_audit.audit(
+        _extraction(issue_date_raw="2026-12-17"),
+        declared_date="2026/12/17",
+        today=TODAY,
+    )
+    assert report.status is LayerStatus.OK
+    assert report.date_valid is True
+    assert report.findings == []
+
+
+def test_equivalent_jalali_and_gregorian_dates_are_not_a_mismatch() -> None:
+    report = layer4_audit.audit(
+        _extraction(issue_date_raw="1405/09/26"),
+        declared_date="2026-12-17",
+        today=TODAY,
+    )
+    assert report.date_valid is True
+    assert report.findings == []
+
+
+def test_gregorian_future_and_invalid_dates_are_flagged() -> None:
+    future = layer4_audit.audit(_extraction(issue_date_raw="2026-12-30"), today=TODAY)
+    assert future.date_valid is False
+    finding = next(f for f in future.findings if f.code == "L4_DATE_FUTURE")
+    assert finding.evidence["calendar"] == "gregorian"
+
+    invalid = layer4_audit.audit(_extraction(issue_date_raw="2026-02-30"), today=TODAY)
+    assert invalid.date_valid is False
+    assert any(f.code == "L4_DATE_INVALID" for f in invalid.findings)
+
+
+def test_gregorian_old_date_is_flagged() -> None:
+    report = layer4_audit.audit(
+        _extraction(issue_date_raw="2026-10-01"), today=TODAY, max_age_days=30
+    )
+    assert report.date_valid is False
+    finding = next(f for f in report.findings if f.code == "L4_DATE_TOO_OLD")
+    assert finding.evidence["calendar"] == "gregorian"
+    assert finding.evidence["age_days"] == 82
 
 
 def test_missing_everything_is_skipped() -> None:
