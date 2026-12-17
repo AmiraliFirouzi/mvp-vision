@@ -21,7 +21,7 @@ from __future__ import annotations
 import argparse
 import json
 import tempfile
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable, Sequence
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -148,10 +148,20 @@ def _evaluate_case(
     runner: Callable[..., AnalysisReport],
     today: date,
     workdir: Path,
+    repeat_index: int = 1,
+    repeats: int = 1,
 ) -> dict[str, Any]:
     case_id = str(case["id"])
     image_path = samples_dir / str(case["file"])
-    archive_path = workdir / "archives" / f"{case_id}.json"
+    archive_name = (
+        f"{case_id}.json" if repeats == 1 else f"{case_id}-r{repeat_index}.json"
+    )
+    archive_path = workdir / "archives" / archive_name
+    run_id = (
+        f"golden-{case_id}"
+        if repeats == 1
+        else f"golden-{case_id}-r{repeat_index}"
+    )
     if mode == "real":
         assert base_settings is not None
         settings = base_settings.model_copy(
@@ -185,13 +195,15 @@ def _evaluate_case(
             AnalysisRequest(file_path=image_path, claim_id=f"GOLD-{case_id}"),
             settings=settings,
             client=client,
-            run_id=f"golden-{case_id}",
+            run_id=run_id,
             today=today,
         )
     except Exception as exc:  # noqa: BLE001
         return {
             "id": case_id,
             "file": str(case["file"]),
+            "repeat_index": repeat_index,
+            "expected_document_type": case.get("document_type"),
             "document_type": None,
             "expected_decision": case["expected_decision"],
             "actual_decision": None,
@@ -234,6 +246,8 @@ def _evaluate_case(
     return {
         "id": case_id,
         "file": str(case["file"]),
+        "repeat_index": repeat_index,
+        "expected_document_type": case.get("document_type"),
         "document_type": actual_document_type,
         "expected_decision": case["expected_decision"],
         "actual_decision": actual_decision,
@@ -251,17 +265,106 @@ def _evaluate_case(
     }
 
 
-def _metrics(results: Sequence[dict[str, Any]]) -> dict[str, Any]:
-    total = len(results)
-    passed = sum(1 for item in results if item["passed"])
-    tp = sum(
-        1 for item in results if item["expected_flagged"] and item["actual_flagged"]
+def _aggregate_case(
+    case: dict[str, Any], runs: list[dict[str, Any]]
+) -> dict[str, Any]:
+    if len(runs) == 1:
+        aggregate = dict(runs[0])
+        aggregate.update(
+            {
+                "runs": 1,
+                "runs_passed": 1 if runs[0]["passed"] else 0,
+                "pass_rate": 1.0 if runs[0]["passed"] else 0.0,
+                "decision_stable": True,
+                "findings_stable": True,
+                "decision_counts": {str(runs[0]["actual_decision"]): 1},
+                "finding_frequency": {
+                    code: 1 for code in runs[0]["found_findings"]
+                },
+                "run_records": runs,
+            }
+        )
+        return aggregate
+    decisions = [run["actual_decision"] for run in runs]
+    findings = [tuple(run["found_findings"]) for run in runs]
+    risk_levels = [run["risk_level"] for run in runs]
+    risk_scores = [
+        run["risk_score"]
+        for run in runs
+        if isinstance(run["risk_score"], (int, float))
+    ]
+    math_values = {run["math_ok"] for run in runs}
+    doc_types = [run["document_type"] for run in runs]
+    unique_decisions = list(dict.fromkeys(decisions))
+    unique_risk_levels = list(dict.fromkeys(risk_levels))
+    unique_doc_types = list(dict.fromkeys(doc_types))
+    actual_decision = (
+        unique_decisions[0] if len(unique_decisions) == 1 else "mixed"
     )
+    actual_flagged = (
+        actual_decision != "approve" if len(unique_decisions) == 1 else True
+    )
+    runs_passed = sum(1 for run in runs if run["passed"])
+    mean_risk = round(sum(risk_scores) / len(risk_scores), 2) if risk_scores else None
+    first = runs[0]
+    return {
+        "id": first["id"],
+        "file": first["file"],
+        "expected_document_type": first.get("expected_document_type"),
+        "document_type": (
+            unique_doc_types[0] if len(unique_doc_types) == 1 else "mixed"
+        ),
+        "expected_decision": first["expected_decision"],
+        "actual_decision": actual_decision,
+        "risk_level": (
+            unique_risk_levels[0] if len(unique_risk_levels) == 1 else "mixed"
+        ),
+        "risk_score": mean_risk,
+        "risk_score_mean": mean_risk,
+        "math_ok": next(iter(math_values)) if len(math_values) == 1 else None,
+        "found_findings": sorted(
+            {code for run in runs for code in run["found_findings"]}
+        ),
+        "common_findings": sorted(
+            set.intersection(*(set(run["found_findings"]) for run in runs))
+        ),
+        "required_findings": first["required_findings"],
+        "forbidden_findings": first["forbidden_findings"],
+        "expected_flagged": first["expected_flagged"],
+        "actual_flagged": actual_flagged,
+        "artifacts_dir": first["artifacts_dir"],
+        "passed": runs_passed == len(runs),
+        "failures": [
+            failure for run in runs for failure in run["failures"]
+        ],
+        "decision_counts": {
+            str(key): value for key, value in Counter(decisions).items()
+        },
+        "finding_frequency": dict(
+            Counter(
+                code for run in runs for code in run["found_findings"]
+            )
+        ),
+        "runs": len(runs),
+        "runs_passed": runs_passed,
+        "pass_rate": round(runs_passed / len(runs), 4),
+        "decision_stable": len(set(decisions)) == 1,
+        "findings_stable": len(set(findings)) == 1,
+        "run_records": runs,
+    }
+
+
+def _metrics(
+    cases: Sequence[dict[str, Any]], runs: Sequence[dict[str, Any]]
+) -> dict[str, Any]:
+    total = len(cases)
+    passed = sum(1 for item in cases if item["passed"])
+    tp = sum(1 for item in runs if item["expected_flagged"] and item["actual_flagged"])
     fp = sum(
-        1 for item in results if not item["expected_flagged"] and item["actual_flagged"]
+        1 for item in runs if not item["expected_flagged"] and item["actual_flagged"]
     )
     fn = sum(
-        1 for item in results if item["expected_flagged"] and not item["actual_flagged"]
+        1 for item in runs if item["expected_flagged"] and not item["actual_flagged"]
     )
     return {
         "total": total,
@@ -270,6 +373,13 @@ def _metrics(results: Sequence[dict[str, Any]]) -> dict[str, Any]:
         "flagged_precision": round(tp / (tp + fp), 4) if tp + fp else None,
         "flagged_recall": round(tp / (tp + fn), 4) if tp + fn else None,
     }
+
+
+def _stability(cases: Sequence[dict[str, Any]], key: str) -> float | None:
+    if not cases:
+        return None
+    stable = sum(1 for case in cases if case[key])
+    return round(stable / len(cases), 4)
 
 
 def evaluate_golden_set(
@@ -281,15 +391,21 @@ def evaluate_golden_set(
     mode: str = "mock",
     settings: Settings | None = None,
     artifacts_dir: Path | str | None = None,
+    repeats: int = 1,
 ) -> dict[str, Any]:
     """Run all Golden Set cases and return a JSON-serializable summary.
 
     ``mode="mock"`` runs offline with mock sidecars and temporary artifacts.
     ``mode="real"`` uses ``settings`` (default ``Settings()``) with the real VLM
     and persists artifacts under ``artifacts_dir`` when provided.
+    ``repeats > 1`` runs every case multiple times with isolated archives and
+    adds per-case decision/finding stability plus run-level pass metrics; a
+    case counts as ``passed`` only when all of its runs pass.
     """
     if mode not in {"mock", "real"}:
         raise ValueError("mode must be 'mock' or 'real'")
+    if repeats < 1:
+        raise ValueError("repeats must be >= 1")
     samples_path = Path(samples_dir)
     selected = tuple(cases) if cases is not None else GOLDEN_CASES
     base_settings: Settings | None = None
@@ -305,7 +421,7 @@ def evaluate_golden_set(
         else:
             artifacts_root = workdir / "artifacts"
         for case in selected:
-            results.append(
+            runs = [
                 _evaluate_case(
                     case,
                     samples_path,
@@ -315,20 +431,45 @@ def evaluate_golden_set(
                     runner=runner,
                     today=today,
                     workdir=workdir,
+                    repeat_index=index,
+                    repeats=repeats,
                 )
-            )
-    by_type: dict[str, list[dict[str, Any]]] = defaultdict(list)
+                for index in range(1, repeats + 1)
+            ]
+            results.append(_aggregate_case(case, runs))
+    all_runs = [run for case in results for run in case["run_records"]]
+    by_type_cases: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    by_type_runs: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for item in results:
-        by_type[str(item["document_type"] or "unknown")].append(item)
-    overall = _metrics(results)
+        doc_type = str(
+            item.get("expected_document_type")
+            or item.get("document_type")
+            or "unknown"
+        )
+        by_type_cases[doc_type].append(item)
+        for run in item["run_records"]:
+            by_type_runs[doc_type].append(run)
+    overall = _metrics(results, all_runs)
+    runs_passed = sum(1 for run in all_runs if run["passed"])
     return {
         "generated_at": datetime.now(UTC).isoformat(),
         "today": today.isoformat(),
         "mode": mode,
         "model": "mock-vlm" if mode == "mock" else base_settings.vlm_model,
+        "repeats": repeats,
         **overall,
+        "runs_total": len(all_runs),
+        "runs_passed": runs_passed,
+        "run_pass_rate": (
+            round(runs_passed / len(all_runs), 4) if all_runs else None
+        ),
+        "decision_stability": _stability(results, "decision_stable"),
+        "findings_stability": _stability(results, "findings_stable"),
         "by_document_type": {
-            doc_type: _metrics(items) for doc_type, items in sorted(by_type.items())
+            doc_type: _metrics(
+                by_type_cases[doc_type], by_type_runs[doc_type]
+            )
+            for doc_type in sorted(by_type_cases)
         },
         "cases": results,
     }
@@ -359,7 +500,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=None,
         help="Persistent artifacts dir for --real (default: <output dir>/golden_set_artifacts)",
     )
+    parser.add_argument(
+        "--repeat",
+        type=int,
+        default=1,
+        help="Run each case N times and report stability/pass-rate (default: 1)",
+    )
     args = parser.parse_args(argv)
+    if args.repeat < 1:
+        parser.error("--repeat must be >= 1")
     today = date.fromisoformat(args.today) if args.today else DEFAULT_TODAY
     output_path = Path(args.output)
     if args.real:
@@ -387,9 +536,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             mode="real",
             settings=base_settings,
             artifacts_dir=artifacts_root,
+            repeats=args.repeat,
         )
     else:
-        summary = evaluate_golden_set(args.samples, today=today)
+        summary = evaluate_golden_set(
+            args.samples, today=today, repeats=args.repeat
+        )
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(
         json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
@@ -399,9 +551,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             {
                 "mode": summary["mode"],
                 "model": summary["model"],
+                "repeats": summary["repeats"],
                 "total": summary["total"],
                 "passed": summary["passed"],
                 "pass_rate": summary["pass_rate"],
+                "runs_passed": summary["runs_passed"],
+                "runs_total": summary["runs_total"],
+                "run_pass_rate": summary["run_pass_rate"],
+                "decision_stability": summary["decision_stability"],
+                "findings_stability": summary["findings_stability"],
                 "flagged_precision": summary["flagged_precision"],
                 "flagged_recall": summary["flagged_recall"],
             },

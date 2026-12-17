@@ -225,9 +225,10 @@
 | ۱۱ | حالت ارزیابی واقعی VLM (`--real`) در ارزیاب Golden Set + آرتیفکت ماندگار/خطای ماسک‌شده + خط پایه واقعی Gemini روی ۸ نمونه | ADR-046 | ✅ انجام‌شده |
 | ۱۲ | پاس مستقل بازبینی خط ارقام (`digit_scripts`) + جلوگیری از کپی `payable_total` در `patient_copay` (`PAYABLE_COPIED_INTO_PATIENT_COPAY`) | ADR-047 | ✅ انجام‌شده |
 | ۱۳ | کالیبراسیون مهر/امضای سند غیرمالی (مهر تنها → `manual_review`، مهر + جعل HIGH → `reject`) + انتظارات واقعی جدا از mock در Golden Set | ADR-048 | ✅ انجام‌شده |
-| ۱۴ | سنجش پایداری/نوسان خروجی مدل واقعی (چند اجرا/میانگین‌گیری) + سیاست اطمینان/کالیبراسیون یافته‌های بصری | — | ⬜ بعدی |
+| ۱۴ | سنجش پایداری چنداجرایی Golden Set (`repeats`/`--repeat`) + تجمیع تصمیم/یافته و متریک‌های stability | ADR-049 | ✅ انجام‌شده |
+| ۱۵ | مدیریت ۴۲۹/backoff و تأخیر بین تکرارها در ارزیاب واقعی + سیاست اطمینان/کالیبراسیون یافته‌های بصری | — | ⬜ بعدی |
 
-وضعیت تست جاری: **۵۵۳ passed + ۱ deselected** (`pytest -o addopts="-m 'not integration'" -q`) و `ruff check .` پاک. ارزیاب آفلاین Golden Set: `8/8 passed` با `flagged_precision=flagged_recall=1.0`. ارزیاب واقعی (`gemini-3.1-flash-lite`) پس از گام ۱۳: **`8/8 passed`، `pass_rate=1.0`، `flagged_precision=flagged_recall=1.0`** (exit 0). آرشیو محلی `data/archive.json` پیش از probe گام ۸ با پشتیبان `data/archive.backup-20261217.json` خالی شد (هر دو gitignored).
+وضعیت تست جاری: **۵۵۶ passed + ۱ deselected** (`pytest -o addopts="-m 'not integration'" -q`) و `ruff check .` پاک. ارزیاب آفلاین Golden Set: `8/8 passed` با `flagged_precision=flagged_recall=1.0`. ارزیاب واقعی (`gemini-3.1-flash-lite`) تک‌اجرا: `8/8 passed` با precision=recall=1.0؛ با `--repeat 2`: `7/8` case (۱۴/۱۶ اجرا)، `decision_stability=1.0`، `findings_stability=0.875`، precision=recall=1.0 (case گواهی به‌خاطر ۴۲۹ سرویس ناقص شد). آرشیو محلی `data/archive.json` پیش از probe گام ۸ با پشتیبان `data/archive.backup-20261217.json` خالی شد (هر دو gitignored).
 
 ---
 

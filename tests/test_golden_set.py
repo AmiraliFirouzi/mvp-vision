@@ -7,6 +7,8 @@ import json
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
+import pytest
+
 from fraudguard.config import Settings
 from fraudguard.schemas import Decision, DocumentType, RiskLevel
 
@@ -272,3 +274,122 @@ def test_golden_set_real_mode_redacts_runner_errors(tmp_path: Path) -> None:
     assert any(failure.startswith("runner_error:") for failure in case["failures"])
     assert secret not in json.dumps(summary, ensure_ascii=False)
     assert "***" in case["failures"][0]
+
+
+def test_golden_set_mock_repeat_aggregates_stability() -> None:
+    script = _load_script()
+
+    summary = script.evaluate_golden_set(
+        script.DEFAULT_SAMPLES_DIR,
+        cases=[script.GOLDEN_CASES[0]],
+        mode="mock",
+        repeats=2,
+    )
+
+    assert summary["repeats"] == 2
+    assert summary["total"] == 1
+    assert summary["passed"] == 1
+    assert summary["runs_total"] == 2
+    assert summary["runs_passed"] == 2
+    assert summary["run_pass_rate"] == 1.0
+    assert summary["decision_stability"] == 1.0
+    assert summary["findings_stability"] == 1.0
+    case = summary["cases"][0]
+    assert case["runs"] == 2
+    assert case["runs_passed"] == 2
+    assert case["pass_rate"] == 1.0
+    assert case["decision_stable"] is True
+    assert case["findings_stable"] is True
+    assert case["decision_counts"] == {"approve": 2}
+    assert len(case["run_records"]) == 2
+    assert all(run["passed"] for run in case["run_records"])
+
+
+def test_golden_set_repeat_detects_unstable_runner(tmp_path: Path) -> None:
+    script = _load_script()
+    calls = {"n": 0}
+
+    def fake_runner(
+        request: object,
+        *,
+        settings: Settings,
+        client: object,
+        run_id: str,
+        today: object,
+    ) -> SimpleNamespace:
+        calls["n"] += 1
+        if calls["n"] % 2 == 1:
+            return SimpleNamespace(
+                decision=Decision.APPROVE,
+                risk_level=RiskLevel.LOW,
+                risk_score=0.0,
+                layer4=SimpleNamespace(math_ok=True),
+                layer3=SimpleNamespace(
+                    extraction=SimpleNamespace(
+                        document_type=DocumentType.MEDICAL_PRESCRIPTION
+                    )
+                ),
+                findings=[],
+            )
+        return SimpleNamespace(
+            decision=Decision.REJECT,
+            risk_level=RiskLevel.MEDIUM,
+            risk_score=24.0,
+            layer4=SimpleNamespace(math_ok=False),
+            layer3=SimpleNamespace(
+                extraction=SimpleNamespace(
+                    document_type=DocumentType.MEDICAL_PRESCRIPTION
+                )
+            ),
+            findings=[SimpleNamespace(code="L4_TOTAL_MISMATCH")],
+        )
+
+    base = Settings(
+        _env_file=None,
+        vlm_mock_mode=False,
+        vlm_base_url="https://example.invalid/v1",
+        vlm_api_key="test-secret-value-12345",
+        vlm_model="gemini-test-model",
+    )
+    summary = script.evaluate_golden_set(
+        script.DEFAULT_SAMPLES_DIR,
+        cases=[script.GOLDEN_CASES[0]],
+        mode="real",
+        settings=base,
+        artifacts_dir=tmp_path / "real",
+        repeats=2,
+        runner=fake_runner,
+    )
+
+    assert calls["n"] == 2
+    assert summary["repeats"] == 2
+    assert summary["runs_total"] == 2
+    assert summary["runs_passed"] == 1
+    assert summary["run_pass_rate"] == 0.5
+    assert summary["passed"] == 0
+    assert summary["decision_stability"] == 0.0
+    assert summary["findings_stability"] == 0.0
+    assert summary["flagged_precision"] == 0.0
+    assert summary["flagged_recall"] is None
+    case = summary["cases"][0]
+    assert case["passed"] is False
+    assert case["actual_decision"] == "mixed"
+    assert case["decision_counts"] == {"approve": 1, "reject": 1}
+    assert case["risk_level"] == "mixed"
+    assert case["risk_score_mean"] == 12.0
+    assert case["math_ok"] is None
+    assert case["found_findings"] == ["L4_TOTAL_MISMATCH"]
+    assert case["common_findings"] == []
+    assert case["finding_frequency"] == {"L4_TOTAL_MISMATCH": 1}
+    assert case["failures"]
+
+
+def test_golden_set_rejects_non_positive_repeat() -> None:
+    script = _load_script()
+
+    with pytest.raises(ValueError):
+        script.evaluate_golden_set(
+            script.DEFAULT_SAMPLES_DIR,
+            cases=[script.GOLDEN_CASES[0]],
+            repeats=0,
+        )
