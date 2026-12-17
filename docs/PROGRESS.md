@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | آخرین به‌روزرسانی | 2026-12-17 |
-| قدم فعال | قدم ۳ — ویژگی H5 کامل، H6 بعدی |
-| وضعیت کلی | ۱۷۵ تست سبز؛ خط لوله لایه ۳ (prompt فارسی + ترمیم JSON + شکست نرم) آماده است |
+| قدم فعال | قدم ۳ کامل — قدم ۴ (لایه ۴ + Orchestrator) بعدی |
+| وضعیت کلی | ۱۷۵ تست سبز + تست واقعی Gemini سبز؛ لایه ۳ (prompt فارسی + ترمیم JSON + شکست نرم) و کلاینت‌های mock/OpenAI-compatible آماده‌اند |
 
 راهنما: ✅ Done · 🟡 In Progress · ⬜ Todo · ⛔ Blocked
 
@@ -15,8 +15,8 @@
 | ۰ | اسکلت پروژه + ۴ سند زنده | ✅ | `insurance-fraud-mvp/docs/` |
 | ۱ | اسکلت کد + لایه ۰ (کیفیت/تکرار) + لایه ۱ (EXIF/XMP) + تست | ✅ | `schemas.py`, `layer0`, `layer1`, ۷۱ تست سبز |
 | ۲ | لایه ۲: ELA + SRM + heatmap + hotspot | ✅ | `pixel/`, `layer2_pixel.py`, overlay قرمز؛ ۱۳۰ تست سبز (مجموع) |
-| ۳ | لایه ۳: کلاینت VLM + mock + گزارش فارسی | 🟡 در جریان | `vlm/`, `layer3_vlm.py` |
-| ۴ | لایه ۴: ممیزی ریاضی/شمسی + امتیاز تطبیقی + Orchestrator | ⬜ | `scoring.py`, `pipeline.py`, تست E2E |
+| ۳ | لایه ۳: کلاینت VLM + mock + گزارش فارسی | ✅ | `vlm/`, `layer3_vlm.py`, `.env.example` |
+| ۴ | لایه ۴: ممیزی ریاضی/شمسی + امتیاز تطبیقی + Orchestrator | ⬜ **بعدی** | `scoring.py`, `pipeline.py`, تست E2E |
 | ۵ | داشبورد Streamlit + ۳ نمونه دمو | ⬜ | `app.py`, `scripts/make_demo_samples.py`, `README.md` |
 
 ## قدم ۰ — اسکلت و مستندات
@@ -79,18 +79,22 @@
 | H3 | کلاینت `MockVLMClient` قطعی با sidecar | `vlm/mock.py` | `test_vlm.py` — ۷ تست (مجموع ۱۵۵ passed) | ✅ |
 | H4 | کلاینت `OpenAICompatibleVLMClient` + وابستگی `openai` + `.env` | `vlm/openai_compatible.py`, `config.py`, `pyproject.toml`, `requirements.txt` | `test_vlm.py` — ۹ تست + ۱ integration، `test_config.py` به‌روز (مجموع ۱۶۵ passed + ۱ integration passed) | ✅ |
 | H5 | لایه ۳: prompt، ترمیم JSON، شکست نرم | `layers/layer3_vlm.py` | `test_layer3_vlm.py` — ۱۰ تست (مجموع ۱۷۵ passed) | ✅ |
-| H6 | `.env.example` + جمع‌بندی اسناد قدم ۳ و نقشه قدم ۴ | `.env.example`, `docs/` | — | ⬜ **بعدی** |
+| H6 | `.env.example` + جمع‌بندی اسناد قدم ۳ و نقشه قدم ۴ | `.env.example`, `docs/` | — (بدون کد جدید) | ✅ |
 
 **تعریف انجام‌شده قدم:** `pytest -q` سبز، هیچ تستی شبکه نمی‌زند، `docs/` به‌روز، هیچ `TODO` باقی‌مانده در کد.
 
 ## قدم ۴ — لایه ۴ + Orchestrator
 
-- [ ] `persian.py`: نرمال‌سازی ارقام/حروف، پارس تاریخ شمسی با `jdatetime`
-- [ ] `layers/layer4_audit.py`: `Decimal`، تلورانس، ناسازگاری‌ها، تاریخ
-- [ ] `scoring.py`: وزن تطبیقی، پنالتی لایه ۰، آستانه تصمیم
-- [ ] `pipeline.py`: اجرای ترتیبی، شکست نرم، `ReportComposer` فارسی قطعی
-- [ ] `test_layer4_audit.py` + `test_pipeline_e2e.py`
-- [ ] به‌روزرسانی اسناد
+> **WIP limit = 1** (ADR-016). دستورالعمل هر ویژگی در `HANDOFF.md` §۶.۱ است.
+
+| # | ویژگی | فایل‌ها | تست | وضعیت |
+|---|---|---|---|---|
+| I1 | `persian.py`: نرمال‌سازی ارقام/حروف، پارس مبلغ و تاریخ شمسی | `persian.py`, `pyproject.toml`, `requirements.txt` | `test_persian.py` | ⬜ **بعدی** |
+| I2 | قرارداد لایه ۴ و گزارش نهایی + تنظیمات وزن/آستانه | `schemas.py`, `config.py` | `test_schemas.py`, `test_config.py` | ⬜ |
+| I3 | ممیزی ریاضی/شمسی + یافته‌های `L4_*` | `layers/layer4_audit.py` | `test_layer4_audit.py` | ⬜ |
+| I4 | امتیازدهی تطبیقی + سطح ریسک/تصمیم | `scoring.py` | `test_scoring.py` | ⬜ |
+| I5 | گزارش فارسی قطعی (`ReportComposer`) | `report.py` | `test_report.py` | ⬜ |
+| I6 | Orchestrator + تست E2E + جمع‌بندی اسناد | `pipeline.py` | `test_pipeline_e2e.py` | ⬜ |
 
 ## قدم ۵ — داشبورد و دمو
 
@@ -144,5 +148,7 @@
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest` | **175 passed, 1 deselected** in 4.41s | H5: +۱۰ تست لایه ۳ (موفق با mock، code fence، ترمیم JSON خراب، ترمیم نقض اسکیما، شکست ترمیم، `VLMError` بدون ترمیم، خطا در ترمیم، محتوای prompt/context، عدم context، bytes خالی) |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | H5 |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest -m integration -v` | **1 skipped, 175 deselected** in 2.15s | تغییر `.env` محلی به Groq (`https://api.groq.com/openai/v1`، `qwen/qwen3.8-27b`، `vlm_mock_mode=false`)؛ بدون کلید API، تست integration طبق طراحی skip شد؛ ۱۷۵ تست عادی و ruff پاک ماندند |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest -m integration -v` | **1 passed, 175 deselected** in 7.72s | H6: بازگشت `.env` به Gemini (`gemini-4-hydrogen`) و تست واقعی موفق endpoint سازگار OpenAI (کلید افشا نشد) |
+| 2026-12-17 | probe دستی لایه ۳ روی JPEG فاکتورمانند ۶۰۰×۸۰۰ | `status=ok`، `latency_ms=6797` | H6: استخراج ۲ ردیف، `declared_total=348000`، تاریخ/مهر/دست‌نویس خوانده شد و روایت فارسی برگشت (بخشی از pytest نیست) |
 
 > پس از هر قدم، یک ردیف جدید با خروجی خلاصه pytest اضافه شود (تعداد passed/failed و زمان).

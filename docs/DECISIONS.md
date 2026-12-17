@@ -230,3 +230,22 @@
 5. **detectorهای تزریقی لایه ۲:** `layer2_pixel.analyze` در صورت نبود `detectors` نمونه‌های `ELADetector` و `SRMDetector` را می‌سازد؛ در صورت تزریق، مجموعه detectorها باید نتایجی با `method`های `"ela"` و `"srm"` بدهد وگرنه `ValueError` می‌دهد (نقطه تعویض با CNN در آینده از همین مسیر می‌گذرد).
 
 **پیامد:** رفتار لایه ۲ در تست‌ها قفل و مستند است؛ انتقال هر ثابت به `config.py` در آینده تغییر سازگار و کوچکی خواهد بود و قرارداد `heatmap` فقط بین `pixel/` و `layer2_pixel.py` در یک پروسه معتبر است.
+
+---
+
+## ADR-019 — تصمیم‌های ضمنی پیاده‌سازی قدم ۳
+
+**وضعیت:** Accepted · 2026-12-17
+
+**زمینه:** در جریان H1 تا H5 تصمیم‌هایی گرفته شد که قرارداد لایه ۳، تست‌پذیری آفلاین و رفتار کلاینت واقعی را قفل می‌کند و در ADRهای قبلی نیامده بود.
+
+**تصمیم:**
+
+1. **تنظیمات از `.env` با اولویت env vars سیستم:** `SettingsConfigDict(env_prefix="FRAUDGUARD_", env_file=".env", extra="ignore")`؛ فایل `.env` gitignore است و `.env.example` فقط نمونه/placeholder دارد. تست‌های پیش‌فرض برای ایزوله‌بودن از `.env` محلی از `Settings(_env_file=None)` استفاده می‌کنند؛ فقط تست provider واقعی `Settings()` را می‌خواند.
+2. **تست واقعی provider پشت marker `integration`:** `addopts = "-q -m 'not integration'"` و marker ثبت‌شده؛ بدون کلید/تنظیمات، تست skip می‌شود؛ هیچ تست پیش‌فرضی شبکه نمی‌زند. provider/مدل از `vlm_base_url`/`vlm_model`/`vlm_api_key` انتخاب می‌شود و کلاینت OpenAI-compatible برای Gemini، Groq، OpenRouter، OpenAI و vLLM/Ollama یکی است.
+3. **شکل درخواست کلاینت واقعی:** پیام system + پیام user شامل متن و `image_url` با data URL (`data:{mime};base64,...`)؛ `chat.completions.create(..., response_format={"type": "json_object"}, temperature=0)`؛ پارامتر خالی → `ValueError`؛ `content=None` یا هر خطای SDK → `VLMError`. این قرارداد در `test_vlm.py` با SDK جعلی قفل شده است.
+4. **Mock قطعی و sidecar:** `MockVLMClient` با `digest=sha256(image_bytes)`؛ اگر `sidecar_dir/{digest}.mock.json` موجود باشد همان متن برگردانده می‌شود (خطای خواندن → `VLMError`)؛ وگرنه payload با `random.Random(int(digest[:16], 16))` ساخته می‌شود؛ `line_total = quantity * unit_price` و `declared_total = sum(line_total)` با `Decimal` تا ممیزی لایه ۴ قابل تست باشد؛ `narrative_fa` بدون رقم محاسبه‌شده.
+5. **قاعده پارس و ترمیم لایه ۳:** حذف code fence اختیاری، `json.loads` و اعتبارسنجی با `_VLMResponse(StrictModel)` خصوصی (`extraction`, `narrative_fa`, `extra="forbid"`)؛ در خطای JSON/اعتبارسنجی حداکثر یک درخواست ترمیم با prompt + خلاصه خطا + پاسخ قبلی؛ `VLMError` بدون ترمیم؛ شکست نهایی `Layer3Report(status=ERROR, extraction=None, narrative_fa=None)` و حفظ `model`/`mock`/`latency_ms >= 0`؛ هیچ exception شبکه/JSON به بیرون درز نمی‌کند (به‌جز `image_bytes` خالی).
+6. **مرز محاسبه:** prompt لایه ۳ صریحاً هر محاسبه (جمع/ضرب/تفریق/تقسیم) را ممنوع می‌کند و `declared_total` فقط عیناً از سند خوانده می‌شود؛ همه اعداد و احکام عددی نهایی در لایه ۴ با `Decimal`/`jdatetime` ساخته می‌شوند (تأکید ADR-003/010).
+
+**پیامد:** لایه ۳ آفلاین و قابل تکرار تست می‌شود؛ تعویض provider فقط تغییر `.env` است؛ خروجی نامعتبر به شکست نرم تبدیل می‌شود و تصمیم عددی نهایی هرگز به VLM سپرده نمی‌شود.

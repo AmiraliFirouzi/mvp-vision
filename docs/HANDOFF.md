@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | آخرین به‌روزرسانی | 2026-12-17 |
-| وضعیت | قدم ۳ در جریان — ویژگی H5 کامل، ۱۷۵ تست سبز |
-| قدم بعدی | ویژگی **H6**: `.env.example` + جمع‌بندی اسناد قدم ۳ و نقشه قدم ۴ (شروع از `HANDOFF.md` §۶) |
+| وضعیت | قدم ۳ کامل — ۱۷۵ تست سبز + تست واقعی Gemini سبز |
+| قدم بعدی | قدم ۴ — ویژگی **I1**: `persian.py` (نرمال‌سازی ارقام/حروف + پارس مبلغ و تاریخ شمسی) |
 
 این سند طوری نوشته شده که یک سشن جدید بدون خواندن تاریخچه گفتگو بتواند ادامه دهد. قبل از هر کاری، `ARCHITECTURE.md` و `PROGRESS.md` را بخوانید.
 
@@ -31,13 +31,15 @@
   18. کامیت هجدهم — `feat: add deterministic mock VLM client` (H3)
   19. کامیت نوزدهم — `feat: add OpenAI-compatible VLM client` (H4؛ پس از amend و اصلاح پیام: `5f619a7`)
   20. کامیت بیستم — `feat: add layer 3 VLM analysis` (H5)
+  21. کامیت بیست‌ویکم — `docs: record Groq VLM provider configuration` (ثبت آزمایش Groq)
+  22. کامیت بیست‌ودوم — `docs: close step 3 and plan step 4` (H6)
 - هویت کامیت موقت است: `OpenCode <opencode@localhost>` (فقط local همین ریپو). برای تغییر: `git config user.name "..."` و `git config user.email "..."` سپس `git commit --amend --reset-author`.
 - پکیج `fraudguard` با `src/` layout ساخته و به‌صورت editable در `.venv` نصب شده است.
 - `FRAUDGUARD_*` env vars تنظیمات را override می‌کنند (`blur_threshold`, `phash_duplicate_distance`, `archive_path`, `artifacts_dir`, `max_image_pixels`, `vlm_mock_mode`, `vlm_base_url`, `vlm_api_key`, `vlm_model`, `vlm_timeout_seconds`, `vlm_max_retries`).
-- تست‌ها: **۱۷۵ passed + ۱ deselected** (`test_smoke.py`, `test_config.py`, `test_schemas.py`, `test_imaging.py`, `test_archive.py`, `test_layer0_quality.py`, `test_layer1_metadata.py`, `test_pixel.py`, `test_layer2_pixel.py`, `test_vlm.py`, `test_layer3_vlm.py`)؛ تست integration واقعی Gemini در H4 با `pytest -m integration -v` سبز شد (تاریخچه). `ruff check .` پاک.
-- مشاهده تست دستی واقعی (H5): درخواست ساده/کوتاه به `gemini-4-hydrogen` با کلید `.env` جواب داد؛ درخواست کامل لایه ۳ روی JPEG بزرگ ۶۰۰×۸۰۰ گاهی `503`/timeout از سمت مدل گرفت و طبق طراحی به `status=ERROR` نرم تبدیل شد (بدون exception). به همین دلیل provider محلی به Groq تغییر کرد.
-- `.env` محلی (gitignore) اکنون برای Groq تنظیم است: `FRAUDGUARD_VLM_API_KEY=` (خالی؛ کاربر کلید Groq را از https://console.groq.com/keys در آن می‌گذارد)، `FRAUDGUARD_VLM_BASE_URL=https://api.groq.com/openai/v1`، `FRAUDGUARD_VLM_MODEL=qwen/qwen3.8-27b`، `FRAUDGUARD_VLM_MOCK_MODE=false`. تنظیمات قبلی Gemini به‌صورت کامنت در همان `.env` نگه داشته شده‌اند. `Settings` فایل `env_file=".env"` را می‌خواند (اولویت env vars سیستم بالاتر از `.env`)؛ تست‌های config برای پیش‌فرض‌ها `Settings(_env_file=None)` می‌سازند تا `.env` محلی روی تست‌ها اثر نگذارد. بدون کلید، تست integration به‌صورت skip رد می‌شود.
-- مدل انتخابی Groq: `qwen/qwen3.8-27b` تنها مدل vision دار پلن رایگان Groq است (JSON mode و Structured Outputs دارد؛ پنجره ۱۳۱K، هر تصویر ۲۰۴۸ توکن، حداکثر ۳ تصویر در هر درخواست؛ سقف پلن رایگان ۱۰ RPM / ۱۰۰ RPD / ۸K TPM / ۲۰۰K TPD). مدل‌های متنی رایگان: `openai/gpt-oss-120b`, `openai/gpt-oss-20b`, `openai/gpt-oss-safeguard-20b` (بدون ورودی تصویر)؛ `meta-models/muse-spark-open` (vision) فقط Enterprise/تماس با فروش است.
+- تست‌ها: **۱۷۵ passed + ۱ deselected** (`test_smoke.py`, `test_config.py`, `test_schemas.py`, `test_imaging.py`, `test_archive.py`, `test_layer0_quality.py`, `test_layer1_metadata.py`, `test_pixel.py`, `test_layer2_pixel.py`, `test_vlm.py`, `test_layer3_vlm.py`)؛ تست واقعی Gemini در H4 و دوباره در H6 با `pytest -m integration -v` سبز شد. `ruff check .` پاک.
+- تست دستی H6 روی تصویر فاکتورمانند ۶۰۰×۸۰۰ با `gemini-4-hydrogen`: `status=ok`، `latency_ms=6797`، دو ردیف استخراج شد (`2×125000=250000` و `1×98000=98000`)، `declared_total=348000`، تاریخ `1405/09/26`، مهر و وضعیت دست‌نویس خوانده شد و روایت فارسی برگشت. این اجرا بخشی از pytest نیست.
+- `.env` محلی (gitignore) اکنون برای Gemini تنظیم است: `FRAUDGUARD_VLM_API_KEY` (کلید Gemini موجود؛ چاپ نمی‌شود)، `FRAUDGUARD_VLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/`، `FRAUDGUARD_VLM_MODEL=gemini-4-hydrogen`، `FRAUDGUARD_VLM_MOCK_MODE=false`. بلوک Groq به‌صورت کامنت در همان `.env` نگه داشته شده است. `Settings` فایل `env_file=".env"` را می‌خواند (اولویت env vars سیستم بالاتر از `.env`)؛ تست‌های config برای پیش‌فرض‌ها `Settings(_env_file=None)` می‌سازند تا `.env` محلی روی تست‌ها اثر نگذارد. بدون کلید، تست integration به‌صورت skip رد می‌شود.
+- گزینه جایگزین Groq (در `.env.example` هم نمونه دارد): مدل بینایی رایگان `qwen/qwen3.8-27b` با JSON mode؛ سقف پلن رایگان ۱۰ RPM / ۱۰۰ RPD / ۸K TPM / ۲۰۰K TPD و هر تصویر ۲۰۴۸ توکن. برای دموی فعلی Gemini انتخاب شده چون کیفیت بهتری داشت.
 - قرارداد داده لایه ۰ تا ۳ در `schemas.py` آماده است (`extra="forbid"`، Enumها، validatorهای `AnalysisRequest`، `Hotspot`، `PixelForensicsResult` با `heatmap` خارج از JSON، `Layer2Report`، `InvoiceItem`، `InvoiceExtraction`، `Layer3Report` با `latency_ms >= 0`).
 - `imaging.py` آماده است: `load_image(source, settings) -> tuple[ImageInfo, np.ndarray]` (فقط JPEG/PNG، سقف پیکسل، اعمال EXIF orientation، خطای `UnreadableImageError`)، `compute_phash(rgb) -> str` با `cv2.dct`، `validate_phash(phash_hex)`، `hamming_distance(a, b)`.
 - `archive.py` آماده است: `PhashArchive(path)` با `entries()`، `append(entry)` (نوشتن اتمیک + قفل ماژول)، `find_similar(phash_hex, max_distance)`؛ خطای `ArchiveError` برای فایل خراب.
@@ -51,23 +53,24 @@
 - `config.py`: `artifacts_dir: Path = Path("artifacts")` (override با `FRAUDGUARD_ARTIFACTS_DIR`)؛ تنظیمات VLM: `vlm_mock_mode: bool = True`، `vlm_base_url: str = ""`، `vlm_api_key: str | None = None`، `vlm_model: str = ""`، `vlm_timeout_seconds: float = 30.0`، `vlm_max_retries: int = 1` (همه با `FRAUDGUARD_VLM_*`).
 - `vlm/base.py` آماده است: `VLMError(RuntimeError)`؛ `VLMClient(ABC)` با `model: str`، `is_mock: bool = False` و متد انتزاعی keyword-only `complete(*, image_bytes: bytes, mime_type: str, system_prompt: str, user_prompt: str) -> str` (خروجی رشته خام مدل که قرار است JSON باشد؛ پارس/اعتبارسنجی/ترمیم در لایه ۳ است). `vlm/__init__.py` فقط docstring دارد.
 - `vlm/mock.py` آماده است: `MockVLMClient(model="mock-vlm", sidecar_dir: Path | None = None)` با `is_mock = True` — `digest = sha256(image_bytes)`؛ اگر `sidecar_dir/{digest}.mock.json` وجود داشته باشد متن همان برگردانده می‌شود (خطای خواندن → `VLMError`)؛ وگرنه payload قطعی با `random.Random(int(digest[:16], 16))` شامل `extraction` (فروشنده/شماره/تاریخ `YYYY/MM/DD`/۱ تا ۴ ردیف با `line_total = quantity * unit_price` و `declared_total = sum(line_total)` به `Decimal` و رشته با ۲ رقم اعشار/مهر/دست‌نویس) و `narrative_fa` فارسی بدون رقم تولید و با `json.dumps(ensure_ascii=False)` برگردانده می‌شود.
-- `vlm/openai_compatible.py` آماده است: `OpenAICompatibleVLMClient(*, base_url, api_key, model, timeout=30.0, max_retries=1, client=None)` با `is_mock = False` — پارامترهای خالی/فاصله → `ValueError`؛ اگر `client` نباشد `OpenAI(base_url=..., api_key=..., timeout=..., max_retries=...)` ساخته می‌شود؛ `complete()` پیام system و پیام user شامل متن + `image_url` با `data:{mime_type};base64,...` می‌فرستد و `chat.completions.create(model=..., messages=..., response_format={"type": "json_object"}, temperature=0)` را صدا می‌زند؛ `content=None` یا هر خطای SDK → `VLMError`. وابستگی `openai 3.72.0` نصب و در `pyproject.toml`/`requirements.txt` ثبت شده (`openai>=1.0`). تست integration با marker `integration` در H4 با کلید واقعی Gemini سبز شد (تاریخچه)؛ اکنون `.env` روی Groq (`https://api.groq.com/openai/v1`، `qwen/qwen3.8-27b`) است و بدون کلید skip می‌شود. `addopts` پیش‌فرض `-m 'not integration'` است تا `pytest` معمولی هرگز شبکه نزند.
+- `vlm/openai_compatible.py` آماده است: `OpenAICompatibleVLMClient(*, base_url, api_key, model, timeout=30.0, max_retries=1, client=None)` با `is_mock = False` — پارامترهای خالی/فاصله → `ValueError`؛ اگر `client` نباشد `OpenAI(base_url=..., api_key=..., timeout=..., max_retries=...)` ساخته می‌شود؛ `complete()` پیام system و پیام user شامل متن + `image_url` با `data:{mime_type};base64,...` می‌فرستد و `chat.completions.create(model=..., messages=..., response_format={"type": "json_object"}, temperature=0)` را صدا می‌زند؛ `content=None` یا هر خطای SDK → `VLMError`. وابستگی `openai 3.72.0` نصب و در `pyproject.toml`/`requirements.txt` ثبت شده (`openai>=1.0`). تست integration با marker `integration` در H4 و H6 با کلید واقعی Gemini سبز شد؛ `.env` محلی روی Gemini (`https://generativelanguage.googleapis.com/v1beta/openai/`، `gemini-4-hydrogen`) است و بدون کلید skip می‌شود. `addopts` پیش‌فرض `-m 'not integration'` است تا `pytest` معمولی هرگز شبکه نزند.
 - `layers/layer3_vlm.py` آماده است: `SYSTEM_PROMPT` فارسی (نقش بازرس، طرح JSON با `extraction`/`narrative_fa`، ممنوعیت صریح جمع/ضرب/تفریق/تقسیم/محاسبه و تأکید بر خواندن فقط `declared_total` چاپ‌شده)؛ `analyze(image_bytes, *, client, context=None, mime_type="image/jpeg") -> Layer3Report` — `image_bytes` خالی → `ValueError`؛ prompt کاربر شامل «خلاصه شواهد لایه‌های ۰ و ۲» وقتی `context` داده شود؛ حذف code fence اختیاری (` ```json ... ``` `)، `json.loads` و اعتبارسنجی با مدل خصوصی `_VLMResponse(StrictModel)` (`extraction: InvoiceExtraction`، `narrative_fa: str`)؛ در خطای JSON/اعتبارسنجی (`ValueError`) حداکثر یک درخواست ترمیم با prompt + خلاصه خطا + پاسخ قبلی؛ خطای `VLMError` بدون ترمیم؛ خروجی موفق `status=OK` با extraction/narrative، خروجی ناموفق `status=ERROR` با `extraction=None`/`narrative_fa=None`، در هر دو `model`/`mock` کلاینت و `latency_ms = max(0, round((monotonic) * 1000))` و `findings=[]`.
 - `layers/layer2_pixel.py` آماده است: `analyze(rgb, settings, *, run_id, detectors=None) -> Layer2Report` — اعتبارسنجی `run_id` با `^[A-Za-z0-9_-]+$` و `rgb`، detectorهای پیش‌فرض `[ELADetector(), SRMDetector()]` (یا تزریقی که نتایج `ela` و `srm` بدهند)، `fuse`، نوشتن `artifacts_dir/{run_id}/heatmap.png` (رنگ JET) و `overlay.png` (کادر قرمز + برچسب امتیاز)، مسیرهای نسبی posix در گزارش (`artifacts/{run_id}/...` یا مشتق از نام پوشه وقتی `artifacts_dir` مطلق است)، یافته `L2_SUSPICIOUS_REGION` به ازای هر hotspot (HIGH اگر `score >= 60` وگرنه MEDIUM، `layer=2`، `evidence={"bbox": list(bbox), "score": score, "method": method}`)، `status=WARNING` در صورت وجود یافته وگرنه `OK`.
-- لایه ۳ کامل است: قرارداد داده در `schemas.py`، تنظیمات `vlm_*`، `MockVLMClient`، `OpenAICompatibleVLMClient` و `layer3_vlm.analyze`. تنها باقی‌مانده قدم ۳، ویژگی مستنداتی H6 است. کدی برای لایه ۴، امتیازدهی و `pipeline.py` وجود ندارد؛ نقشه و دستورالعمل H6 و سپس قدم ۴ در §۶ آمده است.
-- تصمیم‌های ضمنی قدم ۱ و ۲ در ADR-017 و ADR-018 ثبت شده‌اند.
+- قدم ۳ کامل است: قرارداد داده در `schemas.py`، تنظیمات `vlm_*`، `MockVLMClient`، `OpenAICompatibleVLMClient`، `layer3_vlm.analyze` و `.env.example`. کدی برای لایه ۴، امتیازدهی و `pipeline.py` وجود ندارد؛ نقشه ویژگی‌های قدم ۴ (`I1..`) در §۶ آمده است.
+- تصمیم‌های ضمنی قدم ۱، ۲ و ۳ در ADR-017، ADR-018 و ADR-019 ثبت شده‌اند.
 
 ## ۲. فایل‌های ساخته‌شده
 
 ```
 insurance-fraud-mvp/
-├── .gitignore            # venv، کش‌ها، data/archive.json، artifacts/
+├── .gitignore            # venv، کش‌ها، data/archive.json، artifacts/، .env
+├── .env.example          # نمونه ۶ متغیر FRAUDGUARD_VLM_* (بدون کلید واقعی)
 ├── pyproject.toml        # پکیج fraudguard، deps، pytest/ruff config
 ├── requirements.txt      # همگام با pyproject (فقط deploy)
 ├── docs/
 │   ├── ARCHITECTURE.md
 │   ├── PROGRESS.md
-│   ├── DECISIONS.md      # ADR-001..018
+│   ├── DECISIONS.md      # ADR-001..019
 │   └── HANDOFF.md
 ├── src/fraudguard/
 │   ├── __init__.py       # __version__ = "0.1.0"
@@ -140,7 +143,7 @@ python -m venv .venv
 
 | # | پرسش | پیشنهاد پیش‌فرض |
 |---|---|---|
-| 1 | provider/مدل VLM برای دموی واقعی؟ (Gemini / OpenRouter / local) | ✅ Groq با endpoint سازگار OpenAI و `qwen/qwen3.8-27b` (پلن رایگان؛ محدودیت ۸K TPM)؛ mock برای تست |
+| 1 | provider/مدل VLM برای دموی واقعی؟ (Gemini / OpenRouter / local) | ✅ Gemini با endpoint سازگار OpenAI و `gemini-4-hydrogen` (کیفیت بهتر در تست دستی)؛ Groq/`qwen/qwen3.8-27b` جایگزین رایگان؛ mock برای تست |
 | 2 | زبان فونت UI: وزیرمتن از CDN یا فایل محلی؟ | CDN با fallback به Tahoma |
 | 3 | نمونه‌های دمو با تصاویر ساختگی PIL کافی است یا اسکن واقعی (بدون داده حساس)؟ | ساختگی در قدم ۵؛ امکان جایگزینی دستی |
 | 4 | آستانه تاری ۱۰۰ و همینگ ۸ مناسب دامنه است؟ | مقادیر پیش‌فرض config؛ در قدم ۵ با نمونه‌ها کالیبره شود |
@@ -154,7 +157,7 @@ python -m venv .venv
 | H3 | `vlm/mock.py`: `MockVLMClient` قطعی با sidecar | ✅ Done |
 | H4 | `vlm/openai_compatible.py`: کلاینت OpenAI-compatible + وابستگی `openai` | ✅ Done |
 | H5 | `layers/layer3_vlm.py`: prompt، ترمیم JSON، شکست نرم | ✅ Done |
-| H6 | `.env.example` + جمع‌بندی اسناد قدم ۳ و نقشه قدم ۴ | ⬜ **بعدی** |
+| H6 | `.env.example` + جمع‌بندی اسناد قدم ۳ و نقشه قدم ۴ | ✅ Done |
 
 ### اصول مشترک قدم ۳
 
@@ -243,13 +246,28 @@ python -m venv .venv
 - تست‌ها (همه با `MockVLMClient` یا کلاینت جعلی درون‌حافظه؛ بدون شبکه): موفق با mock → `status=OK`، extraction معتبر، narrative فارسی غیرخالی، `mock is True`، `model == "mock-vlm"`، `latency_ms >= 0`، `model_dump_json()` سالم؛ پاسخ داخل code fence → پارس می‌شود؛ پاسخ خراب بار اول و سالم بار دوم → موفق و دقیقاً ۲ فراخوانی؛ خراب در هر دو → `status=ERROR` با `extraction is None` و `narrative_fa is None`؛ `VLMError` → `status=ERROR` با فقط ۱ فراخوانی؛ `context` در prompt دیده می‌شود؛ bytes خالی → `ValueError`.
 - اسناد + کامیت `feat: add layer 3 VLM analysis`.
 
-### دستورالعمل دقیق H6 — `.env.example` + جمع‌بندی قدم ۳ (شروع از اینجا)
+### دستورالعمل دقیق H6 — `.env.example` + جمع‌بندی قدم ۳ (انجام‌شده)
 
 - ساخت `.env.example` با ۶ متغیر `FRAUDGUARD_VLM_*` (مقادیر نمونه و توضیح کوتاه؛ بدون کلید واقعی).
 - همگام‌سازی ۴ سند با کد واقعی: امضای `VLMClient.complete`/`OpenAICompatibleVLMClient`/`MockVLMClient`/`layer3_vlm.analyze`، فیلدهای `Layer3Report`/`InvoiceExtraction`/`InvoiceItem`، تنظیمات `vlm_*`، وابستگی `openai`؛ نسخه `ARCHITECTURE.md` به 0.4.
 - ثبت ADR-019 در صورت وجود تصمیم ضمنی جدید (مثل ساختار sidecar، مدل خصوصی پاسخ، قاعده ترمیم).
 - علامت ✅ قدم ۳ در `PROGRESS.md` و جدول نمای کلی؛ نوشتن نقشه ویژگی‌های قدم ۴ (`I1..`) در `HANDOFF.md` §۶.
 - کامیت `docs: close step 3 and plan step 4`.
+
+## ۶.۱. نقشه ویژگی‌های قدم ۴ (وضعیت در `PROGRESS.md`)
+
+> قدم ۴: لایه ۴ (ممیزی ریاضی/شمسی) + امتیاز تطبیقی + گزارش فارسی + Orchestrator. WIP=1؛ شروع از I1.
+
+| # | ویژگی | خروجی | تست |
+|---|---|---|---|
+| I1 | `persian.py`: نرمال‌سازی ارقام/حروف فارسی-عربی، پارس مبلغ (`Decimal`) و تاریخ شمسی (`jdatetime`)، قالب‌بندی فارسی | `persian.py` + وابستگی `jdatetime` | `test_persian.py` |
+| I2 | قرارداد لایه ۴ و گزارش نهایی + تنظیمات وزن/آستانه | `schemas.py` (`RiskLevel`, `Decision`, `Layer4Report`, `AnalysisReport`)، `config.py` | `test_schemas.py`, `test_config.py` |
+| I3 | ممیزی ریاضی و تاریخ: جمع ردیف‌ها، `line_total = quantity × unit_price`، مقادیر منفی/صفر، اختلاف با `declared_total`، اعتبار تاریخ شمسی/آینده/قدیمی | `layers/layer4_audit.py` + یافته‌های `L4_*` | `test_layer4_audit.py` |
+| I4 | امتیازدهی تطبیقی: وزن پایه/متادیتای سالم/پاک‌شده، بازنرمال‌سازی در خطای لایه، پنالتی تکراری و تاری، سطح ریسک و تصمیم | `scoring.py` | `test_scoring.py` |
+| I5 | گزارش فارسی قطعی (`ReportComposer`): همه اعداد از خروجی لایه ۴/امتیازدهی، بدون محاسبه در متن | `report.py` | `test_report.py` |
+| I6 | Orchestrator: اجرای لایه‌های ۰ تا ۴، خطای نرم هر لایه، زمان هر لایه، آرشیو، `AnalysisReport`؛ جمع‌بندی اسناد قدم ۴ | `pipeline.py`, `test_pipeline_e2e.py` | E2E با mock |
+
+**اصول مشترک قدم ۴:** همه محاسبات با `Decimal`؛ تاریخ فقط با `jdatetime`؛ هیچ عددی در روایت VLM محاسبه نمی‌شود؛ خطای هر لایه وزنش را صفر و بقیه را بازنرمال می‌کند؛ هیچ تستی شبکه نمی‌زند.
 
 ## ۷. قواعد ثابت سشن‌ها
 

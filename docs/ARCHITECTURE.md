@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| نسخه سند | `0.3` — همگام با پایان قدم ۲ |
+| نسخه سند | `0.4` — همگام با پایان قدم ۳ |
 | آخرین به‌روزرسانی | 2026-12-17 |
 | وضعیت پیاده‌سازی | [`PROGRESS.md`](./PROGRESS.md) |
 | تصمیم‌های معماری | [`DECISIONS.md`](./DECISIONS.md) |
@@ -78,7 +78,7 @@
 
 ## ۴. ساختار پروژه
 
-ساختار نهایی زیر است. در هر قدم فقط فایل‌های همان قدم ساخته می‌شوند؛ برچسب `[قدم N]` نقطه ساخت را نشان می‌دهد و ✅ یعنی ساخته و تست‌شده تا پایان قدم ۲.
+ساختار نهایی زیر است. در هر قدم فقط فایل‌های همان قدم ساخته می‌شوند؛ برچسب `[قدم N]` نقطه ساخت را نشان می‌دهد و ✅ یعنی ساخته و تست‌شده تا پایان قدم ۳.
 
 ```
 insurance-fraud-mvp/
@@ -87,7 +87,7 @@ insurance-fraud-mvp/
 ├── requirements.txt                # ✅ وابستگی‌های اجرا (منبع deploy)
 ├── README.md                       # [قدم ۵] راهنمای اجرا + اسکرین‌شات
 ├── .gitignore                      # ✅
-├── .env.example                    # [قدم ۳] نمونه متغیرهای VLM
+├── .env.example                    # ✅ نمونه متغیرهای VLM (پیش‌فرض mock؛ نمونه Gemini/Groq)
 ├── .streamlit/config.toml          # [قدم ۵] تم تیره
 ├── docs/                           # ✅ ARCHITECTURE, PROGRESS, DECISIONS, HANDOFF
 ├── data/archive.json               # ✅ آرشیو pHash (runtime، gitignore)
@@ -99,8 +99,9 @@ insurance-fraud-mvp/
 │   ├── schemas.py                  # ✅ لایه‌های ۰ تا ۳ (تکمیل تدریجی در قدم‌های بعد)
 │   ├── imaging.py                  # ✅ بارگذاری امن، pHash، همینگ
 │   ├── archive.py                  # ✅ آرشیو JSON با نوشتن اتمیک
-│   ├── persian.py                  # [قدم ۴] نرمال‌سازی ارقام و حروف فارسی
+│   ├── persian.py                  # [قدم ۴] نرمال‌سازی ارقام/حروف، پارس مبلغ و تاریخ شمسی
 │   ├── scoring.py                  # [قدم ۴] وزن تطبیقی + امتیاز نهایی
+│   ├── report.py                   # [قدم ۴] ReportComposer: گزارش فارسی قطعی
 │   ├── pipeline.py                 # [قدم ۴] Orchestrator
 │   ├── layers/
 │   │   ├── __init__.py             # ✅
@@ -134,7 +135,10 @@ insurance-fraud-mvp/
     ├── test_layer2_pixel.py        # ✅ آرتیفکت‌ها، hotspot/یافته، overlay، run_id
     ├── test_vlm.py                 # ✅ قرارداد VLM + MockVLMClient + OpenAICompatibleVLMClient (+ تست integration)
     ├── test_layer3_vlm.py          # ✅ H5: prompt/context، code fence، ترمیم JSON، شکست نرم
+    ├── test_persian.py             # [قدم ۴] نرمال‌سازی، پارس مبلغ/تاریخ
     ├── test_layer4_audit.py        # [قدم ۴]
+    ├── test_scoring.py             # [قدم ۴]
+    ├── test_report.py              # [قدم ۴]
     └── test_pipeline_e2e.py        # [قدم ۴]
 ```
 
@@ -228,7 +232,7 @@ class BasePixelForensicsDetector(ABC):
 | امضا | `layer3_vlm.analyze(image_bytes, *, client, context=None, mime_type="image/jpeg")` |
 | خروجی | `Layer3Report` (`extraction=None` و `narrative_fa=None` در `status=ERROR`) |
 
-- **کلاینت:** قرارداد `VLMClient(ABC)` با `complete()` و `VLMError` ✅؛ `OpenAICompatibleVLMClient` ✅ با `base_url`, `api_key`, `model`, `timeout`, `max_retries` (SDK `openai`، `response_format={"type":"json_object"}`، `temperature=0`) برای OpenAI، Groq (`https://api.groq.com/openai/v1`، مدل بینایی رایگان `qwen/qwen3.8-27b`)، Gemini (endpoint سازگار OpenAI: `https://generativelanguage.googleapis.com/v1beta/openai/`)، OpenRouter و vLLM/Ollama محلی؛ خطای SDK/محتوای خالی → `VLMError`. حالت پیش‌فرض `vlm_mock_mode=True` (کلیدهای `FRAUDGUARD_VLM_*` در `config.py` یا فایل محلی `.env` که gitignore است؛ پیکربندی محلی فعلی روی Groq است).
+- **کلاینت:** قرارداد `VLMClient(ABC)` با `complete()` و `VLMError` ✅؛ `OpenAICompatibleVLMClient` ✅ با `base_url`, `api_key`, `model`, `timeout`, `max_retries` (SDK `openai`، `response_format={"type":"json_object"}`، `temperature=0`) برای OpenAI، Groq (`https://api.groq.com/openai/v1`، مدل بینایی رایگان `qwen/qwen3.8-27b`)، Gemini (endpoint سازگار OpenAI: `https://generativelanguage.googleapis.com/v1beta/openai/`)، OpenRouter و vLLM/Ollama محلی؛ خطای SDK/محتوای خالی → `VLMError`. حالت پیش‌فرض `vlm_mock_mode=True` (کلیدهای `FRAUDGUARD_VLM_*` در `config.py` یا فایل محلی `.env` که gitignore است). پیکربندی محلی فعلی Gemini با مدل `gemini-4-hydrogen` است و تست واقعی لایه ۳ با آن موفق شد؛ Groq به‌عنوان جایگزین سازگار پشتیبانی می‌شود. نمونه متغیرها در `.env.example` است.
 - **خروجی ساختاریافته:** ✅ درخواست با `response_format={"type": "json_object"}` و طرح JSON در prompt؛ حذف code fence اختیاری، `json.loads` و اعتبارسنجی با مدل خصوصی `_VLMResponse(StrictModel)` (`extraction`, `narrative_fa`)؛ در صورت خرابی (`ValueError` شامل JSON/اعتبارسنجی) حداکثر یک تلاش ترمیم با prompt + خلاصه خطا + پاسخ قبلی؛ `VLMError` بدون ترمیم؛ در نهایت شکست نرم (`status=ERROR`، `extraction=None`، `narrative_fa=None`)؛ `latency_ms >= 0` با `time.monotonic()`.
 - **قواعد prompt:** ✅ `SYSTEM_PROMPT` فارسی، VLM را صریحاً از جمع/ضرب/تفریق/تقسیم و هر محاسبه‌ای منع می‌کند و فقط `declared_total` چاپ‌شده روی سند را می‌خواند. هر عدد محاسبه‌شده در گزارش نهایی از لایه ۴ می‌آید.
 - **روایت فارسی:** VLM فقط دربارهٔ مشاهدات بصری/سندی می‌نویسد (مهر نامرتب، بازنویسی تاریخ، تناقض نام فروشنده). گزارش عددی نهایی با قالب قطعی در `ReportComposer` ساخته می‌شود.
@@ -335,6 +339,6 @@ risk = clamp( Σ wᵢ · sᵢ + penalties , 0 , 100 )      Σ wᵢ = 1 , sᵢ �
 ## ۱۱. محیط و وابستگی‌ها
 
 - Python `>= 3.11`، ساختار `src layout`، پکیج `fraudguard`.
-- نصب‌شده تا H4 قدم ۳: `opencv-python-headless 5.1.0.95`, `numpy 2.4.6`, `Pillow 13.0.0`, `pydantic 2.14.4`, `pydantic-settings 2.16.4`, `openai 3.72.0` + ابزار توسعه `pytest`, `pytest-cov`, `ruff`.
+- نصب‌شده تا پایان قدم ۳: `opencv-python-headless 5.1.0.95`, `numpy 2.4.6`, `Pillow 13.0.0`, `pydantic 2.14.4`, `pydantic-settings 2.16.4`, `openai 3.72.0` + ابزار توسعه `pytest`, `pytest-cov`, `ruff`.
 - در قدم‌های بعد: `jdatetime` (قدم ۴)، `streamlit` (قدم ۵).
 - شبکه pypi روی این سیستم ناپایدار است؛ دستور نصب کارساز در `HANDOFF.md` §۳ ثبت شده است.
