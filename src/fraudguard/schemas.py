@@ -23,6 +23,20 @@ class LayerStatus(StrEnum):
     SKIPPED = "skipped"
 
 
+class CheckStatus(StrEnum):
+    """Outcome of an individual sub-check/evidence source (zero-training plan §5.1).
+
+    ``ERROR`` must never be collapsed with ``PASSED``/``NOT_APPLICABLE`` so a
+    failed check is not mistaken for "no finding".
+    """
+
+    PASSED = "passed"
+    FOUND = "found"
+    ERROR = "error"
+    SKIPPED = "skipped"
+    NOT_APPLICABLE = "not_applicable"
+
+
 class Severity(StrEnum):
     INFO = "info"
     LOW = "low"
@@ -248,6 +262,13 @@ class VisualAnomaly(StrictModel):
 
 
 class Layer3Report(StrictModel):
+    """Layer-3 VLM result.
+
+    ``subcheck_status`` records the independent outcome of optional focused
+    passes (``typography``, ``digit_scripts``) so an ERROR/SKIPPED/NOT_APPLICABLE
+    pass is distinguishable from a PASSED pass with no finding (ADR-054).
+    """
+
     status: LayerStatus = LayerStatus.OK
     extraction: InvoiceExtraction | None = None
     narrative_fa: str | None = None
@@ -255,6 +276,7 @@ class Layer3Report(StrictModel):
     mock: bool
     latency_ms: int = Field(default=0, ge=0)
     findings: list[Finding] = Field(default_factory=list)
+    subcheck_status: dict[str, CheckStatus] = Field(default_factory=dict)
 
 
 class Layer4Report(StrictModel):

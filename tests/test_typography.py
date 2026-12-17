@@ -13,7 +13,13 @@ from PIL import Image, ImageDraw, ImageFont
 from fraudguard.config import Settings
 from fraudguard.layers import layer3_vlm, typography
 from fraudguard.pipeline import run_analysis
-from fraudguard.schemas import AnalysisRequest, Decision, LayerStatus, Severity
+from fraudguard.schemas import (
+    AnalysisRequest,
+    CheckStatus,
+    Decision,
+    LayerStatus,
+    Severity,
+)
 from fraudguard.vlm.base import VLMClient, VLMError
 
 TODAY = date(2026, 12, 17)
@@ -173,8 +179,9 @@ def test_inspect_identity_typography_detects_font_mismatch() -> None:
     image_bytes = _png_bytes(_synthetic_doc())
     client = _QueueClient([_LOCATOR, _MISMATCH])
 
-    findings = typography.inspect_identity_typography(image_bytes, client=client)
+    status, findings = typography.inspect_identity_typography(image_bytes, client=client)
 
+    assert status is CheckStatus.FOUND
     assert len(client.calls) == 2
     assert client.calls[0]["mime_type"] == "image/png"
     assert client.calls[1]["image_bytes"]
@@ -195,10 +202,11 @@ def test_inspect_identity_typography_records_trace() -> None:
     client = _QueueClient([_LOCATOR, _MISMATCH])
     trace: list[dict[str, object]] = []
 
-    findings = typography.inspect_identity_typography(
+    status, findings = typography.inspect_identity_typography(
         _png_bytes(_synthetic_doc()), client=client, trace=trace
     )
 
+    assert status is CheckStatus.FOUND
     assert findings
     assert [entry["stage"] for entry in trace] == [
         "typography_locator",
@@ -212,10 +220,11 @@ def test_inspect_identity_typography_records_trace() -> None:
 def test_inspect_identity_typography_same_typography_returns_empty() -> None:
     client = _QueueClient([_LOCATOR, _MATCH])
 
-    findings = typography.inspect_identity_typography(
+    status, findings = typography.inspect_identity_typography(
         _png_bytes(_synthetic_doc()), client=client
     )
 
+    assert status is CheckStatus.PASSED
     assert findings == []
     assert len(client.calls) == 2
 
@@ -232,37 +241,54 @@ def test_inspect_identity_typography_low_confidence_returns_empty() -> None:
     )
     client = _QueueClient([_LOCATOR, low_confidence])
 
-    assert typography.inspect_identity_typography(
+    status, findings = typography.inspect_identity_typography(
         _png_bytes(_synthetic_doc()), client=client
-    ) == []
+    )
+    assert status is CheckStatus.PASSED
+    assert findings == []
 
 
-def test_inspect_identity_typography_invalid_locator_returns_empty() -> None:
+def test_inspect_identity_typography_invalid_locator_is_not_applicable() -> None:
     invalid_locator = json.dumps({"holder_line": "L1", "reference_line": "L1"})
     client = _QueueClient([invalid_locator])
 
-    findings = typography.inspect_identity_typography(
+    status, findings = typography.inspect_identity_typography(
         _png_bytes(_synthetic_doc()), client=client
     )
 
+    assert status is CheckStatus.NOT_APPLICABLE
     assert findings == []
     assert len(client.calls) == 1
+
+
+def test_inspect_identity_typography_invalid_locator_json_is_error() -> None:
+    client = _QueueClient(["not valid json"])
+
+    status, findings = typography.inspect_identity_typography(
+        _png_bytes(_synthetic_doc()), client=client
+    )
+
+    assert status is CheckStatus.ERROR
+    assert findings == []
 
 
 def test_inspect_identity_typography_vlm_error_is_soft_failure() -> None:
     locator_error = _QueueClient([VLMError("offline")])
     assert typography.inspect_identity_typography(
         _png_bytes(_synthetic_doc()), client=locator_error
-    ) == []
+    ) == (CheckStatus.ERROR, [])
     comparator_error = _QueueClient([_LOCATOR, VLMError("offline")])
     assert typography.inspect_identity_typography(
         _png_bytes(_synthetic_doc()), client=comparator_error
-    ) == []
+    ) == (CheckStatus.ERROR, [])
 
 
 def test_inspect_identity_typography_unreadable_image_returns_empty() -> None:
     client = _QueueClient([_LOCATOR, _MISMATCH])
-    assert typography.inspect_identity_typography(b"not-an-image", client=client) == []
+    assert typography.inspect_identity_typography(b"not-an-image", client=client) == (
+        CheckStatus.ERROR,
+        [],
+    )
     assert client.calls == []
 
 
@@ -278,6 +304,8 @@ def test_layer3_typography_check_adds_finding_only_when_enabled() -> None:
     codes = [finding.code for finding in enabled.findings]
     assert codes == ["L3_NAME_FONT_MISMATCH"]
     assert enabled.findings[0].severity is Severity.HIGH
+    assert enabled.subcheck_status["typography"] is CheckStatus.FOUND
+    assert enabled.subcheck_status["digit_scripts"] is CheckStatus.SKIPPED
 
     disabled_client = _QueueClient([_main_payload()])
     disabled = layer3_vlm.analyze(
@@ -286,6 +314,30 @@ def test_layer3_typography_check_adds_finding_only_when_enabled() -> None:
     assert disabled.status is LayerStatus.OK
     assert len(disabled_client.calls) == 1
     assert disabled.findings == []
+    assert disabled.subcheck_status["typography"] is CheckStatus.SKIPPED
+
+
+def test_layer3_typography_check_records_error_and_not_applicable_statuses() -> None:
+    image_bytes = _png_bytes(_synthetic_doc())
+
+    error_client = _QueueClient([_main_payload(), VLMError("offline")])
+    errored = layer3_vlm.analyze(
+        image_bytes, client=error_client, typography_check=True
+    )
+    assert errored.status is LayerStatus.OK
+    assert len(error_client.calls) == 2
+    assert errored.findings == []
+    assert errored.subcheck_status["typography"] is CheckStatus.ERROR
+
+    no_holder_payload = json.loads(_main_payload())
+    no_holder_payload["extraction"]["holder_name"] = None
+    no_holder_client = _QueueClient([json.dumps(no_holder_payload, ensure_ascii=False)])
+    not_applicable = layer3_vlm.analyze(
+        image_bytes, client=no_holder_client, typography_check=True
+    )
+    assert not_applicable.status is LayerStatus.OK
+    assert len(no_holder_client.calls) == 1
+    assert not_applicable.subcheck_status["typography"] is CheckStatus.NOT_APPLICABLE
 
 
 def test_pipeline_runs_typography_pass_and_requires_review(tmp_path: Path) -> None:
@@ -314,5 +366,6 @@ def test_pipeline_runs_typography_pass_and_requires_review(tmp_path: Path) -> No
     )
     assert finding.severity is Severity.HIGH
     assert finding.evidence["source"] == "typography_pass"
+    assert report.layer3.subcheck_status["typography"] is CheckStatus.FOUND
     assert report.decision is Decision.MANUAL_REVIEW
     assert "ناهمگونی فونت یا اندازه نام/کد ملی" in report.plain_report_fa

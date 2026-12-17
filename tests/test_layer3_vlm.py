@@ -8,6 +8,7 @@ import pytest
 
 from fraudguard.layers.layer3_vlm import SYSTEM_PROMPT, analyze
 from fraudguard.schemas import (
+    CheckStatus,
     InvoiceExtraction,
     Layer3Report,
     LayerStatus,
@@ -859,6 +860,8 @@ def test_analyze_script_check_detects_mixed_digit_scripts_from_focused_pass() ->
     finding = next(
         f for f in report.findings if f.code == "L3_NUMERAL_SCRIPT_INCONSISTENCY"
     )
+    assert report.subcheck_status["digit_scripts"] is CheckStatus.FOUND
+    assert report.subcheck_status["typography"] is CheckStatus.SKIPPED
     assert finding.severity.value == "high"
     assert finding.layer == 3
     assert finding.evidence["source"] == "digit_script_pass"
@@ -874,6 +877,7 @@ def test_analyze_script_check_uniform_scripts_no_finding() -> None:
 
     assert len(client.calls) == 2
     assert report.findings == []
+    assert report.subcheck_status["digit_scripts"] is CheckStatus.PASSED
 
 
 def test_analyze_script_check_error_is_soft() -> None:
@@ -884,6 +888,7 @@ def test_analyze_script_check_error_is_soft() -> None:
     assert report.status is LayerStatus.OK
     assert len(client.calls) == 2
     assert report.findings == []
+    assert report.subcheck_status["digit_scripts"] is CheckStatus.ERROR
 
 
 def test_analyze_script_check_invalid_json_is_soft() -> None:
@@ -894,6 +899,7 @@ def test_analyze_script_check_invalid_json_is_soft() -> None:
     assert report.status is LayerStatus.OK
     assert len(client.calls) == 2
     assert report.findings == []
+    assert report.subcheck_status["digit_scripts"] is CheckStatus.ERROR
 
 
 def test_analyze_script_check_disabled_by_default() -> None:
@@ -903,6 +909,34 @@ def test_analyze_script_check_disabled_by_default() -> None:
 
     assert len(client.calls) == 1
     assert report.findings == []
+    assert report.subcheck_status["digit_scripts"] is CheckStatus.SKIPPED
+
+
+def test_analyze_script_check_not_applicable_when_fewer_than_two_raw_fields() -> None:
+    payload = json.loads(_valid_payload())
+    payload["extraction"]["invoice_number"] = None
+    payload["extraction"]["issue_date_raw"] = None
+    client = _ScriptedClient([json.dumps(payload, ensure_ascii=False)])
+
+    report = analyze(b"img", client=client, script_check=True)
+
+    assert report.status is LayerStatus.OK
+    assert len(client.calls) == 1
+    assert report.subcheck_status["digit_scripts"] is CheckStatus.NOT_APPLICABLE
+
+
+def test_analyze_script_check_empty_focused_response_is_not_applicable() -> None:
+    empty_scripts = json.dumps(
+        {"national_id_raw": None, "invoice_number": None, "issue_date_raw": None}
+    )
+    client = _ScriptedClient([_mixed_script_payload(), empty_scripts])
+
+    report = analyze(b"img", client=client, script_check=True)
+
+    assert report.status is LayerStatus.OK
+    assert len(client.calls) == 2
+    assert report.findings == []
+    assert report.subcheck_status["digit_scripts"] is CheckStatus.NOT_APPLICABLE
 
 
 def test_analyze_script_check_skips_when_visual_anomaly_already_reported() -> None:
@@ -922,6 +956,7 @@ def test_analyze_script_check_skips_when_visual_anomaly_already_reported() -> No
 
     assert len(client.calls) == 1
     assert [f.code for f in report.findings] == ["L3_NUMERAL_SCRIPT_INCONSISTENCY"]
+    assert report.subcheck_status["digit_scripts"] is CheckStatus.FOUND
 
 
 def _payable_copy_payload(*, copied: bool) -> str:

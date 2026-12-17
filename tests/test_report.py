@@ -6,6 +6,7 @@ import pytest
 
 from fraudguard.report import ReportComposer
 from fraudguard.schemas import (
+    CheckStatus,
     Decision,
     Finding,
     InvoiceExtraction,
@@ -76,6 +77,7 @@ def _layer3(
     narrative_fa: str | None = None,
     findings: list[Finding] | None = None,
     extraction: InvoiceExtraction | None = None,
+    subcheck_status: dict[str, CheckStatus] | None = None,
 ) -> Layer3Report:
     return Layer3Report(
         status=status,
@@ -84,6 +86,7 @@ def _layer3(
         model="mock-vlm",
         mock=True,
         findings=findings or [],
+        subcheck_status=subcheck_status or {},
     )
 
 
@@ -320,6 +323,20 @@ def test_error_layers_are_listed_but_skipped_layers_are_not() -> None:
     )
     error_line = next(line for line in report.splitlines() if line.startswith("توجه:"))
     assert error_line == "توجه: این بررسی‌ها با خطا مواجه شدند: متادیتا، تحلیل پیکسلی"
+
+
+def test_failed_subchecks_are_reported_and_not_treated_as_clean() -> None:
+    report = _compose(
+        layer3=_layer3(
+            subcheck_status={
+                "typography": CheckStatus.ERROR,
+                "digit_scripts": CheckStatus.PASSED,
+            }
+        )
+    )
+    error_line = next(line for line in report.splitlines() if line.startswith("توجه:"))
+    assert error_line == "توجه: این بررسی‌ها با خطا مواجه شدند: تایپوگرافی نام"
+    assert "بازبینی خط ارقام" not in error_line
 
 
 def test_narrative_section_only_when_present() -> None:

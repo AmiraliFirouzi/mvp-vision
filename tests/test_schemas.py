@@ -12,6 +12,7 @@ from fraudguard.schemas import (
     AnalysisReport,
     AnalysisRequest,
     ArchiveEntry,
+    CheckStatus,
     Decision,
     DocumentType,
     DuplicateCandidate,
@@ -463,6 +464,17 @@ def test_layer4_report_defaults() -> None:
     assert report.risk_level is RiskLevel.LOW
     assert report.decision is Decision.MANUAL_REVIEW
     assert report.findings == []
+
+
+def test_check_status_enum_values() -> None:
+    assert [status.value for status in CheckStatus] == [
+        "passed",
+        "found",
+        "error",
+        "skipped",
+        "not_applicable",
+    ]
+    assert Layer3Report(model="m", mock=True).subcheck_status == {}
 
 
 def test_risk_and_decision_enum_values() -> None:

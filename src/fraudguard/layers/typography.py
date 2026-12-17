@@ -7,7 +7,9 @@ the VLM to pick the holder-name line and a reference line, crops only those two
 lines at the same scale, and asks the VLM to compare their typography.
 
 Every failure (corrupt image, too few lines, invalid JSON, VLM error, offline
-client) returns an empty list so the main analysis never breaks.
+client) stays soft so the main analysis never breaks, and the returned
+``CheckStatus`` distinguishes a failed/inapplicable/clean pass from a found
+mismatch (ADR-054).
 """
 
 from __future__ import annotations
@@ -21,7 +23,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from fraudguard.schemas import Finding, Severity, StrictModel
+from fraudguard.schemas import CheckStatus, Finding, Severity, StrictModel
 from fraudguard.vlm.base import VLMClient
 
 logger = logging.getLogger(__name__)
@@ -293,26 +295,32 @@ def inspect_identity_typography(
     *,
     client: VLMClient,
     trace: list[dict[str, object]] | None = None,
-) -> list[Finding]:
-    """Return at most one ``L3_NAME_FONT_MISMATCH`` finding from a focused pass."""
+) -> tuple[CheckStatus, list[Finding]]:
+    """Return ``(status, findings)`` for the focused identity typography pass.
+
+    At most one ``L3_NAME_FONT_MISMATCH`` finding is returned. ``ERROR`` marks a
+    failed pass (bad image, invalid model output, VLM error), ``NOT_APPLICABLE``
+    marks a document without two comparable text lines, ``PASSED`` a completed
+    pass without a reliable mismatch, and ``FOUND`` a confirmed mismatch.
+    """
     try:
         with Image.open(io.BytesIO(image_bytes)) as image:
             rgb = np.asarray(image.convert("RGB"), dtype=np.uint8)
     except Exception:
         logger.warning("typography pass skipped: cannot decode image")
-        return []
+        return CheckStatus.ERROR, []
     try:
         boxes = segment_text_lines(rgb)
     except Exception:
         logger.exception("typography pass skipped: line segmentation failed")
-        return []
+        return CheckStatus.ERROR, []
     if len(boxes) < 2:
-        return []
+        return CheckStatus.NOT_APPLICABLE, []
     try:
         sheet = build_line_contact_sheet(rgb, boxes)
     except Exception:
         logger.exception("typography pass skipped: contact sheet build failed")
-        return []
+        return CheckStatus.ERROR, []
     try:
         locator_raw = client.complete(
             image_bytes=sheet,
@@ -323,22 +331,22 @@ def inspect_identity_typography(
     except Exception as exc:
         _trace_call(trace, "typography_locator", client, error=exc)
         logger.warning("typography locator skipped (%s): %s", client.model, exc)
-        return []
+        return CheckStatus.ERROR, []
     _trace_call(trace, "typography_locator", client, response=locator_raw)
     try:
         locator = _LocatorResponse.model_validate(_parse_json(locator_raw))
     except (ValueError, TypeError) as exc:
         logger.warning("typography locator skipped (%s): %s", client.model, exc)
-        return []
+        return CheckStatus.ERROR, []
     holder_index = _parse_line_index(locator.holder_line, line_count=len(boxes))
     reference_index = _parse_line_index(locator.reference_line, line_count=len(boxes))
     if holder_index is None or reference_index is None or holder_index == reference_index:
-        return []
+        return CheckStatus.NOT_APPLICABLE, []
     try:
         pair = build_pair_image(rgb, boxes[holder_index - 1], boxes[reference_index - 1])
     except Exception:
         logger.exception("typography pass skipped: pair image build failed")
-        return []
+        return CheckStatus.ERROR, []
     try:
         comparator_raw = client.complete(
             image_bytes=pair,
@@ -349,13 +357,13 @@ def inspect_identity_typography(
     except Exception as exc:
         _trace_call(trace, "typography_comparator", client, error=exc)
         logger.warning("typography comparator skipped (%s): %s", client.model, exc)
-        return []
+        return CheckStatus.ERROR, []
     _trace_call(trace, "typography_comparator", client, response=comparator_raw)
     try:
         comparison = _ComparisonResponse.model_validate(_parse_json(comparator_raw))
     except (ValueError, TypeError) as exc:
         logger.warning("typography comparator skipped (%s): %s", client.model, exc)
-        return []
+        return CheckStatus.ERROR, []
     mismatch = (
         not comparison.same_font
         or not comparison.same_size
@@ -364,7 +372,7 @@ def inspect_identity_typography(
     )
     confidence = _normalize_confidence(comparison.confidence)
     if not mismatch or confidence < _CONFIDENCE_FLOOR:
-        return []
+        return CheckStatus.PASSED, []
     severity = Severity.HIGH if confidence >= _HIGH_CONFIDENCE else Severity.MEDIUM
     evidence_summary = comparison.evidence_fa.strip()[:400]
     detail = (
@@ -374,7 +382,7 @@ def inspect_identity_typography(
     )
     if evidence_summary:
         detail += f"؛ {evidence_summary}"
-    return [
+    return CheckStatus.FOUND, [
         Finding(
             code="L3_NAME_FONT_MISMATCH",
             severity=severity,

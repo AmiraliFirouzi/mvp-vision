@@ -12,6 +12,7 @@ from decimal import Decimal
 
 from fraudguard.persian import format_money_fa
 from fraudguard.schemas import (
+    CheckStatus,
     Decision,
     Finding,
     Layer0Report,
@@ -65,6 +66,10 @@ _LAYER_LABELS: dict[int, str] = {
     2: "تحلیل پیکسلی",
     3: "استخراج VLM",
     4: "ممیزی ریاضی/تاریخ",
+}
+_SUBCHECK_LABELS: dict[str, str] = {
+    "typography": "تایپوگرافی نام",
+    "digit_scripts": "بازبینی خط ارقام",
 }
 
 
@@ -180,6 +185,11 @@ class ReportComposer:
             for index, report in enumerate(reports)
             if report.status is LayerStatus.ERROR
         ]
+        failed.extend(
+            _SUBCHECK_LABELS.get(name, name)
+            for name, status in layer3.subcheck_status.items()
+            if status is CheckStatus.ERROR
+        )
         if failed:
             lines.extend(["", "توجه: این بررسی‌ها با خطا مواجه شدند: " + "، ".join(failed)])
 

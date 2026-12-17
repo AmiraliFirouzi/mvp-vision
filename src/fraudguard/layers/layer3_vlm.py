@@ -19,6 +19,7 @@ from pydantic import Field
 from fraudguard.layers.typography import inspect_identity_typography
 from fraudguard.persian import detect_digit_scripts, parse_money
 from fraudguard.schemas import (
+    CheckStatus,
     Finding,
     InvoiceExtraction,
     Layer3Report,
@@ -499,11 +500,13 @@ def _digit_script_finding(
     client: VLMClient,
     mime_type: str,
     trace: list[dict[str, object]] | None = None,
-) -> Finding | None:
+) -> tuple[CheckStatus, list[Finding]]:
     """Independent focused check of raw digit scripts on the document image.
 
     Guards against the main extraction silently normalizing all raw fields to
     one digit script (e.g. converting Latin invoice/date digits to Persian).
+    Returns ``(status, findings)`` so a failed pass is not confused with a clean
+    one (ADR-054).
     """
     try:
         raw = client.complete(
@@ -515,13 +518,13 @@ def _digit_script_finding(
     except Exception as exc:
         _trace_call(trace, "digit_scripts", client, error=exc)
         logger.warning("digit script pass skipped (%s): %s", client.model, exc)
-        return None
+        return CheckStatus.ERROR, []
     _trace_call(trace, "digit_scripts", client, response=raw)
     try:
         parsed = _parse_script_check(raw)
     except (ValueError, TypeError) as exc:
         logger.warning("digit script pass response invalid (%s): %s", client.model, exc)
-        return None
+        return CheckStatus.ERROR, []
     fields: dict[str, str] = {}
     field_scripts: dict[str, list[str]] = {}
     for field_name in ("national_id_raw", "invoice_number", "issue_date_raw"):
@@ -533,17 +536,19 @@ def _digit_script_finding(
             continue
         fields[field_name] = value.strip()
         field_scripts[field_name] = sorted(scripts)
+    if not field_scripts:
+        return CheckStatus.NOT_APPLICABLE, []
     all_scripts = sorted(
         {script for scripts in field_scripts.values() for script in scripts}
     )
     if len(all_scripts) <= 1:
-        return None
+        return CheckStatus.PASSED, []
     description = "، ".join(
         f"{field_name}={_SCRIPT_LABELS_FA[script]}"
         for field_name, scripts in field_scripts.items()
         for script in scripts
     )
-    return Finding(
+    finding = Finding(
         code="L3_NUMERAL_SCRIPT_INCONSISTENCY",
         severity=Severity.HIGH,
         title_fa="ناهمگونی خط ارقام در فیلدهای سند",
@@ -560,6 +565,7 @@ def _digit_script_finding(
         },
         layer=3,
     )
+    return CheckStatus.FOUND, [finding]
 
 
 def analyze(
@@ -688,9 +694,12 @@ def analyze(
     findings = _visual_findings(parsed.visual_anomalies)
     if unresolved_issues:
         findings.append(_quality_finding(unresolved_issues))
-    if script_check and all(
-        finding.code != "L3_NUMERAL_SCRIPT_INCONSISTENCY" for finding in findings
-    ):
+    subcheck_status: dict[str, CheckStatus] = {}
+    if any(finding.code == "L3_NUMERAL_SCRIPT_INCONSISTENCY" for finding in findings):
+        subcheck_status["digit_scripts"] = CheckStatus.FOUND
+    elif not script_check:
+        subcheck_status["digit_scripts"] = CheckStatus.SKIPPED
+    else:
         raw_field_count = sum(
             1
             for value in (
@@ -700,9 +709,11 @@ def analyze(
             )
             if isinstance(value, str) and value.strip()
         )
-        if raw_field_count >= 2:
+        if raw_field_count < 2:
+            subcheck_status["digit_scripts"] = CheckStatus.NOT_APPLICABLE
+        else:
             try:
-                script_finding = _digit_script_finding(
+                script_status, script_findings = _digit_script_finding(
                     image_bytes,
                     client=client,
                     mime_type=mime_type,
@@ -710,23 +721,25 @@ def analyze(
                 )
             except Exception:
                 logger.exception("digit script inspection failed; continuing without it")
-                script_finding = None
-            if script_finding is not None:
-                findings.append(script_finding)
+                script_status, script_findings = CheckStatus.ERROR, []
+            subcheck_status["digit_scripts"] = script_status
+            findings.extend(script_findings)
     holder_name = parsed.extraction.holder_name
-    if (
-        typography_check
-        and isinstance(holder_name, str)
-        and holder_name.strip()
-        and all(finding.code != "L3_NAME_FONT_MISMATCH" for finding in findings)
-    ):
+    if any(finding.code == "L3_NAME_FONT_MISMATCH" for finding in findings):
+        subcheck_status["typography"] = CheckStatus.FOUND
+    elif not typography_check:
+        subcheck_status["typography"] = CheckStatus.SKIPPED
+    elif not (isinstance(holder_name, str) and holder_name.strip()):
+        subcheck_status["typography"] = CheckStatus.NOT_APPLICABLE
+    else:
         try:
-            extra_findings = inspect_identity_typography(
+            typography_status, extra_findings = inspect_identity_typography(
                 image_bytes, client=client, trace=trace
             )
         except Exception:
             logger.exception("typography inspection failed; continuing without it")
-            extra_findings = []
+            typography_status, extra_findings = CheckStatus.ERROR, []
+        subcheck_status["typography"] = typography_status
         for finding in extra_findings:
             if all(existing.code != finding.code for existing in findings):
                 findings.append(finding)
@@ -739,6 +752,7 @@ def analyze(
         mock=client.is_mock,
         latency_ms=latency_ms,
         findings=findings,
+        subcheck_status=subcheck_status,
     )
 
 
