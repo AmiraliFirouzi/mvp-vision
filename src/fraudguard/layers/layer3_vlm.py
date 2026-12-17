@@ -404,6 +404,50 @@ def _build_quality_repair_prompt(
     )
 
 
+def _anomaly_key(anomaly: VisualAnomaly) -> tuple[str, str]:
+    return (anomaly.code, (anomaly.location_hint or "").strip())
+
+
+def _merge_visual_anomalies(
+    previous: list[VisualAnomaly], repaired: list[VisualAnomaly]
+) -> list[VisualAnomaly]:
+    """Keep earlier visual evidence and append only genuinely new anomalies.
+
+    Repair responses replace the extraction, but they must never silently drop
+    visual findings from the earlier valid response (zero-training plan §12.3).
+    Duplicate ``(code, location_hint)`` entries keep the earlier observation.
+    """
+    merged = list(previous)
+    seen = {_anomaly_key(anomaly) for anomaly in previous}
+    for anomaly in repaired:
+        key = _anomaly_key(anomaly)
+        if key in seen:
+            continue
+        seen.add(key)
+        merged.append(anomaly)
+    return merged
+
+
+def _salvage_visual_anomalies(text: str) -> list[VisualAnomaly]:
+    """Best-effort per-item validation of visual anomalies from an invalid response."""
+    try:
+        payload = json.loads(_strip_code_fence(text))
+    except (ValueError, TypeError):
+        return []
+    if not isinstance(payload, dict):
+        return []
+    raw_anomalies = payload.get("visual_anomalies")
+    if not isinstance(raw_anomalies, list):
+        return []
+    salvaged: list[VisualAnomaly] = []
+    for item in raw_anomalies:
+        try:
+            salvaged.append(VisualAnomaly.model_validate(item))
+        except ValueError:
+            continue
+    return _merge_visual_anomalies([], salvaged)
+
+
 def _visual_findings(anomalies: list[VisualAnomaly]) -> list[Finding]:
     findings: list[Finding] = []
     for anomaly in anomalies:
@@ -536,6 +580,7 @@ def analyze(
     user_prompt = _build_user_prompt(context)
     parsed: _VLMResponse | None = None
     valid_raw: str | None = None
+    salvaged_anomalies: list[VisualAnomaly] = []
     try:
         raw = client.complete(
             image_bytes=image_bytes,
@@ -554,6 +599,7 @@ def analyze(
             parsed = _parse_response(raw)
             valid_raw = raw
         except ValueError as exc:
+            salvaged_anomalies = _salvage_visual_anomalies(raw)
             logger.warning(
                 "VLM response invalid (%s): %s; requesting one repair", client.model, exc
             )
@@ -578,6 +624,15 @@ def analyze(
                         "VLM repair response still invalid (%s): %s", client.model, retry_exc
                     )
 
+    if parsed is not None and salvaged_anomalies:
+        parsed = parsed.model_copy(
+            update={
+                "visual_anomalies": _merge_visual_anomalies(
+                    salvaged_anomalies, parsed.visual_anomalies
+                )
+            }
+        )
+
     if parsed is None:
         latency_ms = max(0, int(round((time.monotonic() - started) * 1000.0)))
         return Layer3Report(
@@ -587,7 +642,7 @@ def analyze(
             model=client.model,
             mock=client.is_mock,
             latency_ms=latency_ms,
-            findings=[],
+            findings=_visual_findings(salvaged_anomalies),
         )
     unresolved_issues: list[dict[str, Any]] = _extraction_issues(parsed.extraction)
     if unresolved_issues and valid_raw is not None:
@@ -622,7 +677,13 @@ def analyze(
             else:
                 retry_issues = _extraction_issues(retry_parsed.extraction)
                 if len(retry_issues) <= len(unresolved_issues):
-                    parsed = retry_parsed
+                    parsed = retry_parsed.model_copy(
+                        update={
+                            "visual_anomalies": _merge_visual_anomalies(
+                                parsed.visual_anomalies, retry_parsed.visual_anomalies
+                            )
+                        }
+                    )
                     unresolved_issues = retry_issues
     findings = _visual_findings(parsed.visual_anomalies)
     if unresolved_issues:

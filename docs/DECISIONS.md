@@ -958,3 +958,27 @@
 5. `test_total_within_tolerance_is_not_flagged` اکنون انتظار `None` برای هر سه فیلد دارد (اختلاف داخل تلورانس ثبت نمی‌شود).
 
 **پیامد:** هر نوع اختلاف مالی فیلد و برچسب مستقل دارد و گزارش هیچ‌گاه اختلاف صفر یا مقدار یک بررسی را به‌جای بررسی دیگر نشان نمی‌دهد. ریسک: مصرف‌کننده‌های قدیمی `Layer4Report.total_diff` (گزارش‌های JSON ذخیره‌شدهٔ قبلی/آرتیفکت‌های قدیمی) با اسکیمای جدید ناسازگارند؛ آرتیفکت‌های قدیمی فقط جنبهٔ تاریخی دارند و خروجی‌های جدید با سه فیلد ساخته می‌شوند.
+
+## ADR-053 — حفظ شواهد بصری در ترمیم VLM-A و مسیر خطای JSON (مرحلهٔ ۱.۴ سند، WIP=1)
+
+**وضعیت:** Accepted · 2026-12-18
+
+**زمینه:** طبق بخش ۱۲.۳ سند جدید، `layer3_vlm.py` نباید پاسخ ترمیم را کاملاً جایگزین کند و یافته‌های بصری قبلی را حذف کند؛ همچنین بخش ۱۷ می‌گوید هیچ یافته‌ای در مسیر ترمیم یا خطا بی‌صدا حذف نشود. در کد قبلی، ترمیم کیفیت (`quality_repair`) `parsed = retry_parsed` را کامل جایگزین می‌کرد؛ ترمیم JSON هم پاسخ اولیه را دور می‌ریخت، و در شکست ترمیم `Layer3Report(status=ERROR, findings=[])` برمی‌گشت. اگر مدل در پاسخ ترمیم `visual_anomalies` را خالی/تغییر می‌داد یا پاسخ اولیه به‌خاطر یک فیلد دیگر نامعتبر بود، یافته‌های بصری معتبر قبلی از بین می‌رفتند.
+
+**تصمیم:**
+
+1. در `layers/layer3_vlm.py`:
+   - `_anomaly_key(anomaly) = (anomaly.code, (anomaly.location_hint or "").strip())`.
+   - `_merge_visual_anomalies(previous, repaired)`: موارد قبلی را به همان ترتیب نگه می‌دارد و از پاسخ ترمیم فقط مواردی را اضافه می‌کند که کلیدشان تازه است؛ در تکراری‌ها مشاهدهٔ اولیه (شامل متن/شدت آن) حفظ می‌شود.
+   - در `quality_repair` موفق (زمانی که پاسخ ترمیم با تعداد مشکل ≤ قبل پذیرفته می‌شود)، `parsed = retry_parsed.model_copy(update={"visual_anomalies": _merge_visual_anomalies(parsed.visual_anomalies, retry_parsed.visual_anomalies)})`؛ extraction/narrative پاسخ ترمیم جایگزین می‌شوند (هدف ترمیم) ولی شواهد بصری ادغام می‌شوند.
+   - `_salvage_visual_anomalies(text)`: اگر پاسخ اولیه JSON قابل پارس باشد ولی اعتبارسنجی کامل شکست بخورد (مثلاً یک فیلد نامعتبر)، `visual_anomalies` آن به‌صورت آیتم‌به‌آیتم با `VisualAnomaly.model_validate` اعتبارسنجی می‌شود؛ آیتم‌های معتبر (مثلاً شدت `critical` نامعتبر را رد می‌کند) نجات می‌یابند و پس از موفقیت ترمیم با پاسخ ترمیم ادغام می‌شوند.
+   - اگر در نهایت `parsed is None` (شکست ترمیم/خطای VLM)، `Layer3Report(status=ERROR, extraction=None, narrative_fa=None, findings=_visual_findings(salvaged_anomalies))` برگردانده می‌شود تا شواهد بصری معتبر پاسخ اولیه در مسیر خطا حفظ شوند (بدون extraction/روایت).
+2. **تست‌ها (`tests/test_layer3_vlm.py`، ۴ تست جدید):**
+   - `test_quality_repair_preserves_previous_visual_anomalies`: پاسخ اولیه با مشکل `ZERO_PRICE_OR_TOTAL` + یافته `DIGIT_TAMPERING`؛ پاسخ ترمیم با extraction سالم و `visual_anomalies=[]` → `L3_DIGIT_TAMPERING` با متن اصلی حفظ می‌شود و extraction ترمیم‌شده استفاده می‌شود.
+   - `test_quality_repair_deduplicates_keeps_original_and_adds_new_anomalies`: پاسخ ترمیم همان anomaly را با عنوان/متن بازنویسی‌شده + یک anomaly جدید (`WHITE_OUT_ERASE` در محل دیگر) دارد → خروجی `[L3_DIGIT_TAMPERING, L3_WHITE_OUT_ERASE]`، اولی متن اولیه را نگه می‌دارد.
+   - `test_schema_repair_preserves_salvaged_valid_visual_anomalies`: پاسخ اولیه با فیلد پولی نامعتبر و دو anomaly (یکی معتبر، یکی با شدت `critical` نامعتبر) → پس از ترمیم، فقط anomaly معتبر به‌صورت `L3_DIGIT_TAMPERING` حفظ می‌شود.
+   - `test_failed_json_repair_keeps_salvaged_visual_findings_on_error`: پاسخ اولیه نامعتبر با anomaly معتبر، ترمیم با `VLMError` شکست می‌خورد → `status=ERROR`، `extraction=None`، ولی `findings=[L3_DIGIT_TAMPERING]` باقی می‌ماند.
+   - تست‌های قبلی (از جمله `test_analyze_visual_anomaly_critical_severity_triggers_repair` که anomaly با شدت نامعتبر `critical` دارد) بدون تغییر پاس می‌شوند چون نجات فقط آیتم‌های معتبر اسکیما را برمی‌دارد. مجموع **۵۶۷ passed + ۱ deselected** (در ۲۰٫۳۷s)، `ruff check .` پاک.
+3. **خارج از این گام:** «ثبت وضعیت مستقل زیربررسی‌ها» (تایپوگرافی/خط ارقام و تمایز خطا از «یافته‌ای نیست») در ۱.۵ انجام می‌شود.
+
+**پیامد:** ترمیم دیگر شواهد بصری را پاک نمی‌کند و در مسیر خطای JSON نیز یافته‌های معتبر از دست نمی‌روند؛ extraction ممکن است پس از ترمیم تغییر کند (طبق هدف ترمیم) ولی یافته‌های بصری فقط اضافه/ادغام می‌شوند. ریسک: اگر پاسخ اولیه anomaly معتبر ثبت کرده باشد که مدل در ترمیم آن را پس گرفته باشد، طبق سیاست جدید همان شاهد اولیه برای بازبینی انسانی می‌ماند (محافظه‌کارانه و مطابق اصل «حذف نشدن شاهد»).

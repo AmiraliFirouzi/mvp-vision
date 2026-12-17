@@ -7,7 +7,12 @@ from pathlib import Path
 import pytest
 
 from fraudguard.layers.layer3_vlm import SYSTEM_PROMPT, analyze
-from fraudguard.schemas import InvoiceExtraction, Layer3Report, LayerStatus
+from fraudguard.schemas import (
+    InvoiceExtraction,
+    Layer3Report,
+    LayerStatus,
+    Severity,
+)
 from fraudguard.vlm.base import VLMClient, VLMError
 from fraudguard.vlm.mock import MockVLMClient
 
@@ -533,7 +538,126 @@ def test_analyze_quality_repair_fixes_zero_price_with_one_retry() -> None:
     assert report.findings == []
 
 
-def test_analyze_quality_repair_fixes_sequential_quantities() -> None:
+def _anomaly(
+    *,
+    code: str = "DIGIT_TAMPERING",
+    severity: str = "high",
+    title_fa: str = "دستکاری رقم",
+    detail_fa: str = "رقم مبلغ با فونت متفاوت از ارقام کناری است.",
+    location_hint: str | None = "مبلغ کل",
+) -> dict[str, object]:
+    return {
+        "code": code,
+        "severity": severity,
+        "title_fa": title_fa,
+        "detail_fa": detail_fa,
+        "location_hint": location_hint,
+    }
+
+
+def test_quality_repair_preserves_previous_visual_anomalies() -> None:
+    main_payload = json.loads(_suspicious_zero_payload())
+    main_payload["visual_anomalies"] = [_anomaly(detail_fa="مشاهده اولیه")]
+    repair_payload = json.loads(_valid_payload())
+    repair_payload["visual_anomalies"] = []
+    client = _ScriptedClient(
+        [
+            json.dumps(main_payload, ensure_ascii=False),
+            json.dumps(repair_payload, ensure_ascii=False),
+        ]
+    )
+
+    report = analyze(b"img", client=client)
+
+    assert report.status is LayerStatus.OK
+    assert len(client.calls) == 2
+    assert report.extraction is not None
+    assert report.extraction.items[0].unit_price == pytest.approx(125000.50)
+    assert [finding.code for finding in report.findings] == ["L3_DIGIT_TAMPERING"]
+    finding = report.findings[0]
+    assert finding.severity is Severity.HIGH
+    assert finding.detail_fa == "مشاهده اولیه"
+    assert finding.evidence["location_hint"] == "مبلغ کل"
+
+
+def test_quality_repair_deduplicates_keeps_original_and_adds_new_anomalies() -> None:
+    main_payload = json.loads(_suspicious_zero_payload())
+    main_payload["visual_anomalies"] = [_anomaly(detail_fa="مشاهده اولیه")]
+    repair_payload = json.loads(_valid_payload())
+    repair_payload["visual_anomalies"] = [
+        _anomaly(title_fa="عنوان بازنویسی‌شده", detail_fa="مشاهده بازنویسی‌شده"),
+        _anomaly(
+            code="WHITE_OUT_ERASE",
+            title_fa="لکه سفید",
+            detail_fa="لکه سفید روی تاریخ دیده می‌شود.",
+            location_hint="تاریخ",
+        ),
+    ]
+    client = _ScriptedClient(
+        [
+            json.dumps(main_payload, ensure_ascii=False),
+            json.dumps(repair_payload, ensure_ascii=False),
+        ]
+    )
+
+    report = analyze(b"img", client=client)
+
+    assert report.status is LayerStatus.OK
+    assert [finding.code for finding in report.findings] == [
+        "L3_DIGIT_TAMPERING",
+        "L3_WHITE_OUT_ERASE",
+    ]
+    assert report.findings[0].detail_fa == "مشاهده اولیه"
+    assert report.findings[1].evidence["location_hint"] == "تاریخ"
+
+
+def test_schema_repair_preserves_salvaged_valid_visual_anomalies() -> None:
+    broken = json.loads(_valid_payload())
+    broken["extraction"]["items"][0]["unit_price"] = "نامشخص"
+    broken["visual_anomalies"] = [
+        _anomaly(detail_fa="مشاهده معتبر از پاسخ اول"),
+        {
+            "code": "WHITE_OUT_ERASE",
+            "severity": "critical",
+            "title_fa": "x",
+            "detail_fa": "y",
+        },
+    ]
+    repair_payload = json.loads(_valid_payload())
+    repair_payload["visual_anomalies"] = []
+    client = _ScriptedClient(
+        [
+            json.dumps(broken, ensure_ascii=False),
+            json.dumps(repair_payload, ensure_ascii=False),
+        ]
+    )
+
+    report = analyze(b"img", client=client)
+
+    assert report.status is LayerStatus.OK
+    assert len(client.calls) == 2
+    assert [finding.code for finding in report.findings] == ["L3_DIGIT_TAMPERING"]
+    assert report.findings[0].detail_fa == "مشاهده معتبر از پاسخ اول"
+
+
+def test_failed_json_repair_keeps_salvaged_visual_findings_on_error() -> None:
+    broken = json.loads(_valid_payload())
+    broken["extraction"]["items"][0]["unit_price"] = "نامشخص"
+    broken["visual_anomalies"] = [_anomaly(detail_fa="شاهد پاسخ نامعتبر")]
+    client = _ScriptedClient(
+        [json.dumps(broken, ensure_ascii=False), VLMError("offline")]
+    )
+
+    report = analyze(b"img", client=client)
+
+    assert report.status is LayerStatus.ERROR
+    assert report.extraction is None
+    assert report.narrative_fa is None
+    assert [finding.code for finding in report.findings] == ["L3_DIGIT_TAMPERING"]
+    assert report.findings[0].detail_fa == "شاهد پاسخ نامعتبر"
+
+
+def test_quality_repair_fixes_sequential_quantities() -> None:
     client = _ScriptedClient([_sequential_quantities_payload(), _valid_payload()])
 
     report = analyze(b"img", client=client)
