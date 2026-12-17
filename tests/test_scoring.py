@@ -261,7 +261,109 @@ def test_skipped_layer_is_excluded_from_weights() -> None:
         {"l1": 0.307692, "l2": 0.384615, "l3": 0.307692}
     )
     assert result.risk_score == 0.0
-    assert result.decision is Decision.APPROVE
+    assert result.decision is Decision.MANUAL_REVIEW
+
+
+def test_layer3_error_floors_decision_to_manual_review() -> None:
+    result = scoring.score(
+        _layer0(),
+        _layer1(),
+        _layer2(),
+        _layer3(status=LayerStatus.ERROR),
+        _layer4(),
+        _settings(),
+    )
+    assert result.risk_score == 0.0
+    assert result.risk_level is RiskLevel.LOW
+    assert result.decision is Decision.MANUAL_REVIEW
+    assert "l3" not in result.weights_used
+
+
+def test_math_not_ok_below_threshold_floors_to_manual_review() -> None:
+    result = scoring.score(
+        _layer0(),
+        _layer1(),
+        _layer2(),
+        _layer3(),
+        _layer4(math_ok=False, total_diff=Decimal("0"), findings=[]),
+        _settings(),
+    )
+    assert result.risk_score == 0.0
+    assert result.decision is Decision.MANUAL_REVIEW
+
+
+def test_date_not_valid_floors_to_manual_review() -> None:
+    result = scoring.score(
+        _layer0(),
+        _layer1(),
+        _layer2(),
+        _layer3(),
+        _layer4(date_valid=False, findings=[]),
+        _settings(),
+    )
+    assert result.risk_score == 0.0
+    assert result.decision is Decision.MANUAL_REVIEW
+
+
+def test_layer4_error_floors_to_manual_review() -> None:
+    result = scoring.score(
+        _layer0(),
+        _layer1(),
+        _layer2(),
+        _layer3(),
+        _layer4(status=LayerStatus.ERROR, math_ok=None, total_diff=None, date_valid=None),
+        _settings(),
+    )
+    assert result.risk_score == 0.0
+    assert result.decision is Decision.MANUAL_REVIEW
+    assert "l4" not in result.weights_used
+
+
+@pytest.mark.parametrize(
+    "code", ["L4_EXTRACTION_INCOMPLETE", "L4_UNVERIFIABLE_DOCUMENT"]
+)
+def test_review_floor_codes_force_manual_review(code: str) -> None:
+    result = scoring.score(
+        _layer0(),
+        _layer1(),
+        _layer2(),
+        _layer3(),
+        _layer4(
+            math_ok=True,
+            findings=[_finding(Severity.MEDIUM, layer=4, code=code)],
+        ),
+        _settings(),
+    )
+    assert result.risk_score < 25.0
+    assert result.decision is Decision.MANUAL_REVIEW
+
+
+def test_review_floor_does_not_downgrade_reject_or_critical() -> None:
+    rejected = scoring.score(
+        _layer0(),
+        _layer1(),
+        _layer2(),
+        _layer3(status=LayerStatus.ERROR),
+        _layer4(findings=[_finding(Severity.HIGH, layer=4, code="L4_TOTAL_MISMATCH")]),
+        _settings(),
+    )
+    assert rejected.decision is Decision.REJECT
+
+    critical = scoring.score(
+        _layer0(),
+        _layer1(),
+        _layer2(pixel_risk=100.0),
+        _layer3(status=LayerStatus.ERROR),
+        _layer4(
+            findings=[
+                _finding(Severity.HIGH, layer=4, code="L4_TOTAL_MISMATCH"),
+                _finding(Severity.CRITICAL, layer=4, code="OTHER"),
+            ]
+        ),
+        _settings(),
+    )
+    assert critical.risk_level is RiskLevel.CRITICAL
+    assert critical.decision is Decision.REFER_INSPECTION
 
 
 def test_unavailable_layer1_falls_back_to_base_weights() -> None:

@@ -116,17 +116,86 @@ def test_line_total_is_computed_from_quantity_and_unit_price_when_missing() -> N
     assert report.findings == []
 
 
-def test_incomplete_item_leaves_total_diff_none() -> None:
+def test_all_null_items_are_incomplete() -> None:
     extraction = _extraction(
         items=[_item(quantity=None, unit_price=None, line_total=None)],
         declared_total=None,
         issue_date_raw=None,
     )
     report = layer4_audit.audit(extraction, today=TODAY)
-    assert report.status is LayerStatus.OK
-    assert report.math_ok is True
+    assert report.status is LayerStatus.WARNING
+    assert report.math_ok is False
     assert report.total_diff is None
     assert report.date_valid is None
+    finding = next(f for f in report.findings if f.code == "L4_EXTRACTION_INCOMPLETE")
+    assert finding.severity is Severity.MEDIUM
+    assert finding.evidence["total_items"] == 1
+
+
+def test_descriptive_row_does_not_disable_sum_check_of_valid_rows() -> None:
+    valid_items = [_item() for _ in range(11)]  # 11 * 250000 = 2750000
+    descriptive = _item(quantity=None, unit_price=None, line_total=None)
+    extraction = InvoiceExtraction(
+        items=[*valid_items, descriptive],
+        declared_total=Decimal("3000000"),
+        issue_date_raw="1405/09/26",
+    )
+    report = layer4_audit.audit(extraction, today=TODAY)
+    assert report.math_ok is False
+    assert report.total_diff == Decimal("-250000")
+    codes = [f.code for f in report.findings]
+    assert "L4_TOTAL_MISMATCH" in codes
+    assert "L4_EXTRACTION_INCOMPLETE" not in codes
+    finding = next(f for f in report.findings if f.code == "L4_TOTAL_MISMATCH")
+    assert finding.severity is Severity.HIGH
+    assert finding.evidence["computed"] == "2750000"
+    assert finding.evidence["non_financial_indices"] == [11]
+
+
+def test_descriptive_row_with_matching_total_passes() -> None:
+    extraction = InvoiceExtraction(
+        items=[_item(), _item(quantity=None, unit_price=None, line_total=None)],
+        declared_total=Decimal("250000"),
+        issue_date_raw="1405/09/26",
+    )
+    report = layer4_audit.audit(extraction, today=TODAY)
+    assert report.status is LayerStatus.OK
+    assert report.math_ok is True
+    assert report.total_diff == Decimal("0")
+    assert report.findings == []
+
+
+def test_partially_filled_row_emits_incomplete_finding() -> None:
+    extraction = InvoiceExtraction(
+        items=[
+            _item(),
+            InvoiceItem(
+                description="ردیف نیمه‌کاره",
+                quantity=Decimal("2"),
+                unit_price=None,
+                line_total=None,
+            ),
+        ],
+        declared_total=Decimal("250000"),
+        issue_date_raw="1405/09/26",
+    )
+    report = layer4_audit.audit(extraction, today=TODAY)
+    assert report.math_ok is False
+    assert report.total_diff is None
+    finding = next(f for f in report.findings if f.code == "L4_EXTRACTION_INCOMPLETE")
+    assert finding.severity is Severity.MEDIUM
+    assert finding.evidence["total_items"] == 2
+    assert finding.evidence["incomplete_indices"] == [1]
+
+
+def test_empty_items_without_declared_total_are_incomplete() -> None:
+    extraction = InvoiceExtraction(items=[], declared_total=None, issue_date_raw=None)
+    report = layer4_audit.audit(extraction, today=TODAY)
+    assert report.status is LayerStatus.WARNING
+    assert report.math_ok is False
+    finding = next(f for f in report.findings if f.code == "L4_EXTRACTION_INCOMPLETE")
+    assert finding.severity is Severity.MEDIUM
+    assert finding.evidence["total_items"] == 0
 
 
 def test_invalid_date_is_flagged() -> None:

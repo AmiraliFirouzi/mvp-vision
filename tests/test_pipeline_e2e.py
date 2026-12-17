@@ -433,12 +433,32 @@ def test_vlm_failure_degrades_to_error_and_renormalizes_weights(tmp_path: Path) 
     assert sum(report.layer4.weights_used.values()) == pytest.approx(1.0, abs=1e-5)
     assert report.layer4.weights_used["l1"] == pytest.approx(0.06 / 0.74, abs=1e-5)
     assert report.risk_level is RiskLevel.LOW
-    assert report.decision is Decision.APPROVE
+    assert report.decision is Decision.MANUAL_REVIEW
     assert "روایت مشاهدات سند" not in report.plain_report_fa
     error_line = next(
         line for line in report.plain_report_fa.splitlines() if line.startswith("توجه:")
     )
     assert error_line == "توجه: این بررسی‌ها با خطا مواجه شدند: استخراج VLM"
+
+
+def test_vlm_429_error_without_claims_never_approves(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    client = _ScriptedClient(VLMError("Error code: 429 - rate limit exceeded"))
+    request = AnalysisRequest(file_bytes=_invoice_image())
+
+    report = run_analysis(
+        request,
+        settings=settings,
+        client=client,
+        run_id="run-429",
+        today=TODAY,
+    )
+
+    assert report.layer3.status is LayerStatus.ERROR
+    assert report.layer4.status is LayerStatus.SKIPPED
+    assert report.layer4.math_ok is None
+    assert report.decision is Decision.MANUAL_REVIEW
+    assert "- تصمیم پیشنهادی: بررسی دستی" in report.plain_report_fa
 
 
 @pytest.mark.parametrize(

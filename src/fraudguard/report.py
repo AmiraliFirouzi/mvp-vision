@@ -72,12 +72,23 @@ def _decimal_fa(value: Decimal | float) -> str:
     return format_money_fa(Decimal(str(value)), unit="")
 
 
-def _math_status(math_ok: bool | None) -> str:
-    if math_ok is None:
+_MISMATCH_CODES = frozenset(
+    {"L4_LINE_TOTAL_MISMATCH", "L4_TOTAL_MISMATCH", "L4_CLAIM_TOTAL_MISMATCH"}
+)
+_REVIEW_MATH_TEXT = "بررسی ریاضی نیازمند بازبینی است (مقدار غیرمثبت یا اطلاعات ناقص در اقلام)."
+
+
+def _math_status(layer4: Layer4Report) -> str:
+    if layer4.math_ok is None:
         return "ممیزی جمع فاکتور انجام نشد."
-    if math_ok:
+    if layer4.math_ok:
         return "جمع‌های فاکتور درست است."
-    return "جمع‌های فاکتور ناسازگار است."
+    has_mismatch = any(finding.code in _MISMATCH_CODES for finding in layer4.findings)
+    if layer4.total_diff is not None and layer4.total_diff != 0:
+        has_mismatch = True
+    if has_mismatch:
+        return "جمع‌های فاکتور ناسازگار است."
+    return _REVIEW_MATH_TEXT
 
 
 def _date_status(date_valid: bool | None) -> str:
@@ -119,7 +130,7 @@ class ReportComposer:
                 f"- امتیاز ریسک: {_decimal_fa(layer4.risk_score)} از ۱۰۰",
                 "",
                 "ممیزی عددی و تاریخ",
-                f"- جمع‌های فاکتور: {_math_status(layer4.math_ok)}",
+                f"- جمع‌های فاکتور: {_math_status(layer4)}",
             ]
         )
         if layer4.total_diff is not None:

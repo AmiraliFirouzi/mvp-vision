@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| نسخه سند | `0.6` — همگام با ADR-028 (قدم ۵ در جریان) |
+| نسخه سند | `0.7` — همگام با ADR-029 (Phase 1 از برنامه ۶ فازی؛ قدم ۵ در جریان) |
 | آخرین به‌روزرسانی | 2026-12-17 |
 | وضعیت پیاده‌سازی | [`PROGRESS.md`](./PROGRESS.md) |
 | تصمیم‌های معماری | [`DECISIONS.md`](./DECISIONS.md) |
@@ -330,6 +330,8 @@ risk = clamp( Σ wᵢ · sᵢ + penalties , 0 , 100 )      Σ wᵢ = 1 , sᵢ �
 | 75–100 | `critical` | `reject` + ارجاع به بازرسی |
 
 - **کف حکم سخت برای تناقض عددی (ADR-028):** اگر یافته `HIGH` با کد `L4_LINE_TOTAL_MISMATCH`، `L4_TOTAL_MISMATCH` یا `L4_CLAIM_TOTAL_MISMATCH` وجود داشته باشد، `decision` حداقل `reject` می‌شود (حتی اگر امتیاز وزنی `low`/`medium` باشد و `risk_level` را پایین‌تر نشان دهد؛ `refer_inspection` هرگز پایین نمی‌آید). یافته MEDIUM همین کدها کف نمی‌سازد.
+- **کف Fail-Safe اسناد خوانده‌نشده/ناقص (ADR-029):** اگر `layer3.status=error`، `layer4.status in {error, skipped}`، `layer4.math_ok is False`، `layer4.date_valid is False` یا یافته‌ای با کد `L4_EXTRACTION_INCOMPLETE`/`L4_UNVERIFIABLE_DOCUMENT` وجود داشته باشد، `decision` حداقل `manual_review` می‌شود (بدون تغییر امتیاز/سطح وزنی و بدون پایین‌آوردن `reject`/`refer_inspection`).
+- **جمع ردیف‌ها و سند ناقص (ADR-029):** در `layer4_audit`، ردیف با هر سه فیلد عددی `None` توضیحی/غیرمالی است و مانع جمع سایر ردیف‌ها نمی‌شود (ایندکس‌ها در `evidence["non_financial_indices"]` یافته `L4_TOTAL_MISMATCH`)؛ ردیف نیمه‌کاره، همه-ردیف‌های-بدون-مبلغ یا `items` خالی با `declared_total=None` → یافته `L4_EXTRACTION_INCOMPLETE` (`MEDIUM`)، `math_ok=False` و `total_diff=None`. در گزارش، «جمع‌های فاکتور ناسازگار است.» فقط با کد تناقض جمع یا `total_diff != 0` چاپ می‌شود؛ وگرنه «بررسی ریاضی نیازمند بازبینی است (مقدار غیرمثبت یا اطلاعات ناقص در اقلام).». 
 - وزن‌ها و آستانه‌ها در `config.py` متمرکزند؛ تست‌ها نرمال‌بودن وزن‌ها و یکنوایی آستانه‌ها را قفل می‌کنند.
 
 ## ۸. رابط کاربری

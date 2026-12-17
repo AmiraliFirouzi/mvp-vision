@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
+from typing import Any
 
 from fraudguard.persian import parse_date
 from fraudguard.schemas import (
@@ -33,7 +34,7 @@ def _finding(
     severity: Severity,
     title_fa: str,
     detail_fa: str,
-    evidence: dict[str, str | int],
+    evidence: dict[str, Any],
 ) -> Finding:
     return Finding(
         code=code,
@@ -75,7 +76,8 @@ def audit(
 
     if extraction is not None:
         amounts: list[Decimal] = []
-        all_items_usable = bool(extraction.items)
+        incomplete_indices: list[int] = []
+        descriptive_indices: list[int] = []
         for index, item in enumerate(extraction.items):
             for field_name, value in (
                 ("quantity", item.quantity),
@@ -89,6 +91,15 @@ def audit(
                             field_name, value, item_index=index, description=item.description
                         )
                     )
+            if (
+                item.quantity is None
+                and item.unit_price is None
+                and item.line_total is None
+            ):
+                # Descriptive/non-financial row (e.g. "number of people served"):
+                # it must not disable the sum check of the other rows (ADR-029).
+                descriptive_indices.append(index)
+                continue
             if (
                 item.quantity is not None
                 and item.unit_price is not None
@@ -118,9 +129,51 @@ def audit(
             elif item.quantity is not None and item.unit_price is not None:
                 amounts.append(item.quantity * item.unit_price)
             else:
-                all_items_usable = False
+                incomplete_indices.append(index)
 
-        if all_items_usable:
+        if not extraction.items and extraction.declared_total is None:
+            math_problem = True
+            findings.append(
+                _finding(
+                    "L4_EXTRACTION_INCOMPLETE",
+                    Severity.MEDIUM,
+                    "استخراج ناقص سند",
+                    "هیچ ردیف یا جمع کل اعلام‌شده‌ای از سند استخراج نشده است؛ "
+                    "بررسی ریاضی ممکن نیست.",
+                    {"total_items": 0, "incomplete_indices": []},
+                )
+            )
+        elif incomplete_indices:
+            math_problem = True
+            findings.append(
+                _finding(
+                    "L4_EXTRACTION_INCOMPLETE",
+                    Severity.MEDIUM,
+                    "استخراج ناقص اقلام",
+                    "برخی ردیف‌های سند اطلاعات عددی ناقص دارند و قابل محاسبه نیستند؛ "
+                    "بررسی ریاضی ممکن نیست.",
+                    {
+                        "total_items": len(extraction.items),
+                        "incomplete_indices": incomplete_indices,
+                        "descriptive_indices": descriptive_indices,
+                    },
+                )
+            )
+        elif extraction.items and not amounts:
+            math_problem = True
+            findings.append(
+                _finding(
+                    "L4_EXTRACTION_INCOMPLETE",
+                    Severity.MEDIUM,
+                    "استخراج ناقص اقلام",
+                    "هیچ‌یک از ردیف‌های سند مبلغ قابل محاسبه‌ای ندارند؛ بررسی ریاضی ممکن نیست.",
+                    {
+                        "total_items": len(extraction.items),
+                        "incomplete_indices": descriptive_indices,
+                    },
+                )
+            )
+        elif amounts:
             computed_total = sum(amounts, Decimal("0"))
 
         if extraction.declared_total is not None and extraction.declared_total <= 0:
@@ -155,6 +208,11 @@ def audit(
                             "declared": str(reference_total),
                             "diff": str(total_diff),
                             "source": reference_source,
+                            **(
+                                {"non_financial_indices": descriptive_indices}
+                                if descriptive_indices
+                                else {}
+                            ),
                             **_tampering_evidence(),
                         },
                     )

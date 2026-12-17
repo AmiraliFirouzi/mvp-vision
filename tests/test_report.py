@@ -223,6 +223,53 @@ def test_missing_audit_values_and_vlm_error_noted() -> None:
     assert report.endswith("توجه: این بررسی‌ها با خطا مواجه شدند: استخراج VLM")
 
 
+def test_zero_value_only_does_not_print_mismatch_phrase() -> None:
+    zero_finding = Finding(
+        code="L4_NON_POSITIVE_VALUE",
+        severity=Severity.MEDIUM,
+        title_fa="مقدار غیرمثبت در سند",
+        detail_fa="مقدار صفر است.",
+        layer=4,
+    )
+    report = _compose(
+        layer4=_layer4(
+            math_ok=False,
+            total_diff=Decimal("0"),
+            findings=[zero_finding],
+            risk_score=15.75,
+            risk_level=RiskLevel.LOW,
+            decision=Decision.MANUAL_REVIEW,
+        )
+    )
+    assert "جمع‌های فاکتور ناسازگار است." not in report
+    assert (
+        "- جمع‌های فاکتور: بررسی ریاضی نیازمند بازبینی است "
+        "(مقدار غیرمثبت یا اطلاعات ناقص در اقلام)."
+    ) in report
+
+
+def test_incomplete_extraction_shows_review_text() -> None:
+    incomplete = Finding(
+        code="L4_EXTRACTION_INCOMPLETE",
+        severity=Severity.MEDIUM,
+        title_fa="استخراج ناقص اقلام",
+        detail_fa="ردیف ناقص است.",
+        layer=4,
+    )
+    report = _compose(
+        layer4=_layer4(
+            math_ok=False,
+            total_diff=None,
+            findings=[incomplete],
+            risk_score=15.75,
+            risk_level=RiskLevel.LOW,
+            decision=Decision.MANUAL_REVIEW,
+        )
+    )
+    assert "جمع‌های فاکتور ناسازگار است." not in report
+    assert "بررسی ریاضی نیازمند بازبینی است (مقدار غیرمثبت یا اطلاعات ناقص در اقلام)." in report
+
+
 def test_error_layers_are_listed_but_skipped_layers_are_not() -> None:
     report = _compose(
         layer0=_layer0(status=LayerStatus.SKIPPED),

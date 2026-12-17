@@ -43,6 +43,8 @@ _UNAVAILABLE = (LayerStatus.ERROR, LayerStatus.SKIPPED)
 _AMOUNT_TAMPERING_CODES = frozenset(
     {"L4_LINE_TOTAL_MISMATCH", "L4_TOTAL_MISMATCH", "L4_CLAIM_TOTAL_MISMATCH"}
 )
+# Incomplete/unverifiable extractions can never be approved automatically (ADR-029).
+_REVIEW_FLOOR_CODES = frozenset({"L4_EXTRACTION_INCOMPLETE", "L4_UNVERIFIABLE_DOCUMENT"})
 
 
 def _findings_score(findings: list[Finding]) -> float:
@@ -115,7 +117,15 @@ def score(
     risk_level = risk_level_for_score(risk_score, settings)
     decision = _LEVEL_DECISIONS[risk_level]
 
-    needs_review = layer0.is_blurry or bool(layer0.duplicate_candidates)
+    needs_review = (
+        layer0.is_blurry
+        or bool(layer0.duplicate_candidates)
+        or layer3.status is LayerStatus.ERROR
+        or layer4.status in (LayerStatus.ERROR, LayerStatus.SKIPPED)
+        or layer4.math_ok is False
+        or layer4.date_valid is False
+        or any(finding.code in _REVIEW_FLOOR_CODES for finding in layer4.findings)
+    )
     if total_weight <= 0 or needs_review:
         if _DECISION_ORDER[decision] < _DECISION_ORDER[Decision.MANUAL_REVIEW]:
             decision = Decision.MANUAL_REVIEW

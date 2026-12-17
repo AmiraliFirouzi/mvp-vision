@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | آخرین به‌روزرسانی | 2026-12-17 |
-| قدم فعال | متوقف‌شده برای انتشار عمومی تا این نقطه — J1، J2، J3، J3-fix و J3-fix-2 (ADR-028) کامل؛ ریپوی عمومی GitHub: `AmiraliFirouzi/mvp-vision` |
-| وضعیت کلی | ۳۷۸ تست سبز (+۱ integration deselected)؛ خط لوله سرتاسری `pipeline.run_analysis` کامل و داشبورد Streamlit ساده‌شده (تم تیره، RTL، فونت وزیرمتن؛ بدون سایدبار/تنظیمات؛ خواندن `.env`؛ نوار حالت فقط‌خواندنی؛ تب کارشناس با آپلود/نمونه، حکم صریح + تصمیم/امتیاز، خلاصه فارسی، همه دلایل و overlay؛ تب آزمایشگاه با JSON خام، EXIF/XMP، heatmap، hotspot، وزن‌ها، زمان لایه‌ها، آرشیو و لاگ سیستم) آماده است؛ لاگ‌گیری چرخشی امن در `logs/fraudguard.log`؛ ADR-028: کف حکم REJECT برای تناقض‌های عددی HIGH + برچسب صریح دست‌کاری، کالیبراسیون L2 با آستانه مطلق ۰٫۴۵ و سقف ۳ هات‌اسپات، نرمال‌سازی مبالغ VLM با `parse_money`، ذخیره `artifacts/<run_id>/report.json` و لاگ شواهد، context بدون شمارش ناحیه مشکوک؛ `README.md` عمومی (MVP Vision) ساخته شد؛ **اصلاحات معلق این مرحله در `docs/PENDING_FIXES.md` ثبت شده و قبل از J4 باید انجام شوند** |
+| قدم فعال | برنامه ۶ فازی `docs/PENDING_FIXES.md` — **Phase 1 (P0، ADR-029) کامل**؛ ۳۹۲ تست سبز |
+| وضعیت کلی | ۳۷۸ تست قبلی + ۱۴ تست جدید Phase 1 (مجموع ۳۹۲ passed + ۱ integration deselected)؛ کف حکم fail-safe برای `layer3=error`، `layer4` خطا/ردشده، `math_ok/date_valid=False` و یافته‌های ناقص؛ حذف رفتار همه‌یا‌هیچ ردیف‌های توضیحی در جمع L4 با `L4_EXTRACTION_INCOMPLETE`؛ متن دقیق گزارش برای `math_ok=False` غیرتناقضی؛ ریپوی عمومی GitHub: `AmiraliFirouzi/mvp-vision` |
 
 راهنما: ✅ Done · 🟡 In Progress · ⬜ Todo · ⛔ Blocked
 
@@ -114,6 +114,19 @@
 | − | **بک‌لاگ اصلاحات این مرحله (قبل از J4):** P0 جلوگیری از approve اشتباه (`math_ok`/`date_valid`/استخراج ناقص → حداقل manual_review؛ `L4_EXTRACTION_INCOMPLETE`؛ جداسازی متن گزارش)، P1 تفکیک `subtotal`/`tax`/`payable_total`، P2 پاس دوم رونویسی دقیق ارقام و `L3_AMOUNT_DISAGREEMENT` | `docs/PENDING_FIXES.md` | تست‌ها طبق بک‌لاگ | ⬜ **اولویت بعدی** |
 | J6 | جمع‌بندی اسناد قدم ۵ + کالیبراسیون آستانه‌ها + بازبینی نهایی | `docs/` | — | ⬜ |
 
+## برنامه بازطراحی ۶ فازی (`docs/PENDING_FIXES.md`)
+
+> **WIP = 1**؛ هر فاز جداگانه کدنویسی، تست، مستندسازی و کامیت می‌شود.
+
+| فاز | عنوان | فایل‌ها | تست | وضعیت |
+|---|---|---|---|---|
+| Phase 1 (P0) | کف حکم Fail-Safe + حذف جمع همه‌یا‌هیچ + متن دقیق گزارش (ADR-029) | `scoring.py`, `layers/layer4_audit.py`, `report.py` | +۱۴ تست در `test_scoring.py`, `test_layer4_audit.py`, `test_report.py`, `test_pipeline_e2e.py` — مجموع ۳۹۲ passed | ✅ Done |
+| Phase 2 (P1) | اسناد متنوع بیمه (داروخانه/بیمارستان/تعمیرگاه/پلیس) + `DocumentType` + معادلات چندسطحی L4 (ADR-030) | `schemas.py`, `layers/layer4_audit.py`, `layers/layer3_vlm.py`, `vlm/mock.py` | طبق `PENDING_FIXES.md` | ⬜ بعدی |
+| Phase 3 (P1) | VLM بازرس بصری: `VisualAnomaly`، context کامل L0+L1+L2، prompt ضدتصحیح، `vlm_max_tokens`/timeout (ADR-031) | `schemas.py`, `pipeline.py`, `layers/layer3_vlm.py`, `config.py`, `.env.example`, `vlm/openai_compatible.py`, `scoring.py` | طبق `PENDING_FIXES.md` | ⬜ |
+| Phase 4 (P2) | `DocumentErasureDetector` + fusion سه‌سیگناله + آستانه ۰٫۴۰ و فیلتر نسبت ابعاد (ADR-032) | `pixel/inpaint.py`, `pixel/fusion.py`, `layers/layer2_pixel.py` | طبق `PENDING_FIXES.md` | ⬜ |
+| Phase 5 (P2) | EXIF Thumbnail Mismatch در L1 + expander اختیاری ادعای کاربر در UI (ADR-033) | `layers/layer1_metadata.py`, `app.py` | طبق `PENDING_FIXES.md` | ⬜ |
+| Phase 6 (J4+J6) | ۴ نمونه دمو واقع‌گرایانه + `scripts/make_demo_samples.py` + `test_demo_samples.py` + به‌روزرسانی اسناد | `scripts/`, `samples/`, `tests/`, `docs/` | طبق `PENDING_FIXES.md` | ⬜ |
+
 ## گزارش اجرای تست‌ها
 
 | تاریخ | دستور | نتیجه | توضیح |
@@ -191,5 +204,7 @@
 | 2026-12-17 | probe دستی `run_analysis` روی `tdata/images (1).jpg` و `tdata/images (2).jpg` با Groq | تصویر ۱: `approve`/low/18.9؛ تصویر ۲: `reject`/medium/29.7؛ L2 هر دو `pixel_risk=0` بدون هات‌اسپات | J3-fix-2: اجرای واقعی (بخشی از pytest نیست؛ `tdata/` خصوصی و gitignored است)؛ مبالغ کامادار بدون ترمیم پارس شدند، تصویر ۲ با `L4_TOTAL_MISMATCH` و کف حکم رد شد؛ تصویر ۱ به‌خاطر خواندن VLM و ردیف بدون مقدار در جمع کل تأیید شد (محدودیت در ADR-028 ثبت شد) |
 | 2026-12-17 | بازبینی `logs/fraudguard.log` و `artifacts/<run_id>/report.json` برای دو اجرای `tdata` | ریشه‌یابی شد | مستندسازی در `docs/PENDING_FIXES.md`: (۱) VLM ارقام را هم‌خوان/اشتباه خواند، (۲) ردیف null بررسی جمع را حذف کرد، (۳) `declared_total` قابل پرداخت با جمع اقلام قبل مالیات مقایسه می‌شود، (۴) `approve` با `math_ok=False` و گزارش «ناسازگار» ممکن است؛ برنامه P0/P1/P2 ثبت شد |
 | 2026-12-17 | مستندسازی + README عمومی + انتشار GitHub | بدون کد جدید؛ ۳۷۸ تست سبز و ruff پاک حفظ شد | افزودن `README.md` با عنوان عمومی «MVP Vision» (فقط راهنمای اجرا روی سیستم دیگر) و `docs/PENDING_FIXES.md`؛ پوش به `https://github.com/AmiraliFirouzi/mvp-vision` (عمومی)؛ `tdata/`/`.env`/`logs/`/`artifacts/` خارج از گیت |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest -o addopts="-m 'not integration'" -q` | **392 passed, 1 deselected** in 11.81s | Phase 1 (P0، ADR-029): کف `manual_review` برای `layer3=error`/`layer4=skipped|error`/`math_ok|date_valid=False`/کدهای ناقص، ردیف توضیحی همه-null در جمع ۱۱ ردیف معتبر → `L4_TOTAL_MISMATCH`، `L4_EXTRACTION_INCOMPLETE` برای ردیف نیمه‌کاره/همه-خالی، متن دقیق گزارش برای مقدار صفر، E2E خطای ۴۲۹ → `manual_review` |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | Phase 1 (ADR-029) |
 
 > پس از هر قدم، یک ردیف جدید با خروجی خلاصه pytest اضافه شود (تعداد passed/failed و زمان).
