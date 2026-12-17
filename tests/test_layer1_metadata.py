@@ -100,6 +100,35 @@ def test_gimp_marker_is_detected() -> None:
     assert report.metadata_state is MetadataState.EDITED
 
 
+def test_paint_net_software_tag_is_detected() -> None:
+    exif = _camera_exif(**{"305": "Paint.NET v5.0.12"})
+
+    report = analyze(_jpeg_bytes(exif=exif), filename="paintnet.jpg")
+
+    assert "Paint.NET" in report.editor_markers
+    assert report.metadata_state is MetadataState.EDITED
+    assert [f.code for f in report.findings] == ["L1_EDITOR_MARKERS"]
+
+
+def test_paint_net_png_text_chunk_marker_is_detected() -> None:
+    report = analyze(
+        _png_bytes() + b"tEXtSoftware\x00Paint.NET v4.3.12", filename="paintnet.png"
+    )
+
+    assert "Paint.NET" in report.editor_markers
+    assert report.metadata_state is MetadataState.EDITED
+
+
+def test_windows_paint_ai_c2pa_invismark_marker_is_detected() -> None:
+    report = analyze(
+        _png_bytes() + b"caBXcom.microsoft.invismark.1", filename="paint-ai.png"
+    )
+
+    assert "com.microsoft.invismark.1" in report.editor_markers
+    assert report.metadata_state is MetadataState.EDITED
+    assert [f.code for f in report.findings] == ["L1_EDITOR_MARKERS"]
+
+
 def test_messenger_filename_without_exif() -> None:
     report = analyze(_jpeg_bytes(), filename="IMG-20250101-WA0001.jpg")
 

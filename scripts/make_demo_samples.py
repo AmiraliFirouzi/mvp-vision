@@ -751,6 +751,198 @@ def _sample_english_invoice_roles_swapped() -> tuple[bytes, dict[str, object]]:
     return _encode_jpeg(image, exif=_clean_camera_exif(), quality=92), payload
 
 
+# ---------------------------------------------------------------------------
+# Sample 7: WhatsApp-stripped scan with digit tampering and total mismatch
+# ---------------------------------------------------------------------------
+
+
+def _sample_whatsapp_digit_tamper() -> tuple[bytes, dict[str, object]]:
+    image = Image.new("RGB", (900, 1200), (247, 247, 245))
+    draw = ImageDraw.Draw(image)
+    title = _font(34, english=True, bold=True)
+    subtitle = _font(20, english=True, bold=True)
+    body = _font(22, english=True)
+    bold = _font(22, english=True, bold=True)
+    small = _font(19, english=True)
+
+    draw.rectangle([20, 20, 879, 1179], outline=(55, 55, 55), width=3)
+    draw.rectangle([20, 20, 879, 110], fill=(230, 234, 238))
+    _draw_ltr(draw, 45, 34, "PHARMACY RECEIPT", title, (30, 45, 60))
+    _draw_ltr(draw, 590, 52, "CITYCARE PHARMACY", subtitle, (50, 70, 90))
+    _draw_ltr(draw, 45, 140, "Vendor: CityCare Pharmacy", bold)
+    _draw_ltr(draw, 520, 140, "Invoice: RX-2026-071", body)
+    _draw_ltr(draw, 45, 178, "Holder: Nima Rezaei", body)
+    _draw_ltr(draw, 520, 178, "Date: 2026-12-12", body)
+    _draw_ltr(draw, 45, 216, "National ID: 0499370899", body)
+    draw.line([(40, 258), (860, 258)], fill=(60, 60, 60), width=2)
+
+    headers = ["Description", "Qty", "Unit Price", "Line Total", "Insurer", "Patient"]
+    xs = [45, 430, 500, 610, 720, 800]
+    for header, x in zip(headers, xs, strict=True):
+        _draw_ltr(draw, x, 275, header, small, (30, 30, 30))
+    draw.line([(40, 308), (860, 308)], fill=(120, 120, 120), width=1)
+    rows = [
+        ("Amoxicillin 500mg", "2", "150,000", "300,000", "200,000", "100,000"),
+        ("Ibuprofen 400mg", "1", "200,000", "200,000", "120,000", "80,000"),
+    ]
+    y = 335
+    for row in rows:
+        for cell, x in zip(row, xs, strict=True):
+            _draw_ltr(draw, x, y, cell, body)
+        y += 55
+        draw.line([(40, y - 15), (860, y - 15)], fill=(195, 195, 195), width=1)
+
+    totals = [
+        ("Items Subtotal", "500,000"),
+        ("Service Tax", "20,000"),
+        ("Insurer Share", "320,000"),
+        ("Patient Copay", "180,000"),
+        ("Amount Payable", "250,000"),
+    ]
+    y = 800
+    for label, value in totals:
+        _draw_ltr(draw, 60, y, label, bold if label == "Amount Payable" else body)
+        _draw_ltr(draw, 360, y, value, body)
+        y += 48
+    draw.rectangle([40, 770, 860, 1030], outline=(70, 70, 70), width=2)
+
+    # No EXIF (as after WhatsApp forwarding) plus a binary WhatsApp marker.
+    raw = _encode_jpeg(image, exif=None, quality=84) + b"WhatsApp"
+    payload: dict[str, object] = {
+        "extraction": {
+            "document_type": "medical_prescription",
+            "vendor_name": "CityCare Pharmacy",
+            "holder_name": "Nima Rezaei",
+            "national_id_raw": "0499370899",
+            "invoice_number": "RX-2026-071",
+            "issue_date_raw": "2026-12-12",
+            "items": [
+                {
+                    "description": "Amoxicillin 500mg",
+                    "quantity": "2",
+                    "unit_price": "150000",
+                    "line_total": "300000",
+                    "insurance_share": "200000",
+                    "patient_share": "100000",
+                },
+                {
+                    "description": "Ibuprofen 400mg",
+                    "quantity": "1",
+                    "unit_price": "200000",
+                    "line_total": "200000",
+                    "insurance_share": "120000",
+                    "patient_share": "80000",
+                },
+            ],
+            "subtotal": "500000",
+            "discount": None,
+            "tax_and_fees": "20000",
+            "insurance_share": "320000",
+            "patient_copay": "180000",
+            "non_covered_total": None,
+            "payable_total": "250000",
+            "declared_total": "250000",
+            "stamps": [],
+            "handwritten": False,
+        },
+        "visual_anomalies": [
+            {
+                "code": "DIGIT_TAMPERING",
+                "severity": "high",
+                "title_fa": "دست‌کاری رقم مبلغ قابل پرداخت",
+                "detail_fa": (
+                    "رقم اول مبلغ قابل پرداخت با ضخامت و فونت متفاوت از بقیه ارقام "
+                    "دیده می‌شود."
+                ),
+                "location_hint": "ستون مبلغ قابل پرداخت",
+            }
+        ],
+        "narrative_fa": (
+            "رسید داروخانه با مهر و اقلام دیده می‌شود و رقم مبلغ قابل پرداخت با بقیه "
+            "ارقام تفاوت ظاهری دارد."
+        ),
+    }
+    return raw, payload
+
+
+# ---------------------------------------------------------------------------
+# Sample 8: non-financial medical certificate with a name-font anomaly
+# ---------------------------------------------------------------------------
+
+
+def _sample_medical_certificate_font_mismatch() -> tuple[bytes, dict[str, object]]:
+    image = Image.new("RGB", (900, 1200), (250, 250, 248))
+    draw = ImageDraw.Draw(image)
+    title_fa = _font(34, bold=True)
+    body = _font(22)
+    bold = _font(22, bold=True)
+    small = _font(19)
+    number = _font(20, english=True)
+    # Deliberately different typeface/size for the patient name.
+    name_font = _font(30, english=True, bold=True)
+
+    draw.rectangle([20, 20, 879, 1179], outline=(45, 65, 55), width=3)
+    draw.rectangle([20, 20, 879, 115], fill=(226, 238, 230))
+    _draw_fa(draw, 850, 34, "گواهی پزشکی", title_fa, (25, 55, 40))
+    _draw_ltr(draw, 45, 55, "MEDICAL CERTIFICATE", _font(19, english=True, bold=True))
+
+    _draw_fa(draw, 850, 150, "دکتر سارا محمدی", bold)
+    _draw_ltr(draw, 45, 152, "Cert: MC-1405-118", number)
+    _draw_fa(draw, 850, 190, "تاریخ:", body)
+    _draw_ltr(draw, 730, 190, SAMPLE_DATE, number)
+    draw.line([(40, 235), (860, 235)], fill=(70, 70, 70), width=2)
+
+    _draw_fa(draw, 850, 275, "نام بیمار:", bold)
+    _draw_ltr(draw, 560, 272, "Maryam Rezaei", name_font, (35, 35, 35))
+    _draw_fa(draw, 850, 340, "کد ملی: 0499370899", body)
+    _draw_fa(draw, 850, 405, "تشخیص: بهبودی کامل پس از درمان سرپایی", body)
+    _draw_fa(draw, 850, 470, "توضیحات: بیمار در تاریخ ذکرشده ویزیت و درمان شد.", small)
+    draw.line([(40, 560), (860, 560)], fill=(190, 190, 190), width=1)
+    _draw_fa(draw, 850, 600, "اینجانب صحت مطالب فوق را تأیید می‌کنم.", body)
+    _draw_fa(draw, 850, 760, "نام و امضای پزشک:", bold)
+    _draw_fa(draw, 850, 810, "دکتر سارا محمدی", body)
+    draw.ellipse([560, 930, 840, 1080], outline=(45, 95, 70), width=4)
+    _draw_fa(draw, 800, 985, "مهر پزشک", _font(21), (40, 90, 65))
+
+    payload: dict[str, object] = {
+        "extraction": {
+            "document_type": "medical_certificate",
+            "vendor_name": "دکتر سارا محمدی",
+            "holder_name": "Maryam Rezaei",
+            "national_id_raw": "0499370899",
+            "invoice_number": "MC-1405-118",
+            "issue_date_raw": SAMPLE_DATE,
+            "items": [],
+            "subtotal": None,
+            "discount": None,
+            "tax_and_fees": None,
+            "insurance_share": None,
+            "patient_copay": None,
+            "non_covered_total": None,
+            "payable_total": None,
+            "declared_total": None,
+            "stamps": ["مهر پزشک"],
+            "handwritten": False,
+        },
+        "visual_anomalies": [
+            {
+                "code": "NAME_FONT_MISMATCH",
+                "severity": "high",
+                "title_fa": "فونت نام بیمار ناهمگون است",
+                "detail_fa": (
+                    "نام بیمار با فونت و اندازه‌ای متفاوت از بقیه متن گواهی چاپ شده است."
+                ),
+                "location_hint": "بخش نام بیمار",
+            }
+        ],
+        "narrative_fa": (
+            "گواهی پزشکی با مهر پزشک و متن فارسی دیده می‌شود و نام بیمار با فونت "
+            "متفاوت از بقیه متن درج شده است."
+        ),
+    }
+    return _encode_jpeg(image, exif=_clean_camera_exif(), quality=92), payload
+
+
 _BUILDERS = (
     ("01_pharmacy_clean.jpg", _sample_pharmacy_clean),
     ("02_auto_repair_edited_exif.jpg", _sample_auto_repair_edited),
@@ -758,6 +950,8 @@ _BUILDERS = (
     ("04_police_report.jpg", _sample_police_report),
     ("05_english_general_invoice_clean.jpg", _sample_english_general_invoice_clean),
     ("06_english_invoice_roles_swapped.jpg", _sample_english_invoice_roles_swapped),
+    ("07_whatsapp_pharmacy_digit_tamper.jpg", _sample_whatsapp_digit_tamper),
+    ("08_medical_certificate_font_mismatch.jpg", _sample_medical_certificate_font_mismatch),
 )
 
 

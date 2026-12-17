@@ -55,6 +55,8 @@ _EDITOR_MARKERS: tuple[str, ...] = (
     "PicsArt",
     "Lightroom",
     "Windows Photo",
+    "Paint.NET",
+    "com.microsoft.invismark.1",
 )
 _MESSENGER_BINARY_MARKERS: tuple[str, ...] = ("WhatsApp",)
 _MESSENGER_FILENAME_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (

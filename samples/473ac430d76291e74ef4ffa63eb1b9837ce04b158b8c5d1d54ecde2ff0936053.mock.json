@@ -1,0 +1,33 @@
+{
+  "extraction": {
+    "document_type": "medical_certificate",
+    "vendor_name": "دکتر سارا محمدی",
+    "holder_name": "Maryam Rezaei",
+    "national_id_raw": "0499370899",
+    "invoice_number": "MC-1405-118",
+    "issue_date_raw": "1405/09/26",
+    "items": [],
+    "subtotal": null,
+    "discount": null,
+    "tax_and_fees": null,
+    "insurance_share": null,
+    "patient_copay": null,
+    "non_covered_total": null,
+    "payable_total": null,
+    "declared_total": null,
+    "stamps": [
+      "مهر پزشک"
+    ],
+    "handwritten": false
+  },
+  "visual_anomalies": [
+    {
+      "code": "NAME_FONT_MISMATCH",
+      "severity": "high",
+      "title_fa": "فونت نام بیمار ناهمگون است",
+      "detail_fa": "نام بیمار با فونت و اندازه‌ای متفاوت از بقیه متن گواهی چاپ شده است.",
+      "location_hint": "بخش نام بیمار"
+    }
+  ],
+  "narrative_fa": "گواهی پزشکی با مهر پزشک و متن فارسی دیده می‌شود و نام بیمار با فونت متفاوت از بقیه متن درج شده است."
+}

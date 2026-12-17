@@ -99,6 +99,32 @@ GOLDEN_CASES: tuple[dict[str, Any], ...] = (
         ],
         "forbidden_findings": ["L4_TOTAL_MISMATCH"],
     },
+    {
+        "id": "whatsapp_pharmacy_digit_tamper",
+        "file": "07_whatsapp_pharmacy_digit_tamper.jpg",
+        "document_type": "medical_prescription",
+        "expected_decision": "reject",
+        "required_findings": [
+            "L1_METADATA_STRIPPED_MESSENGER",
+            "L3_DIGIT_TAMPERING",
+            "L4_TOTAL_MISMATCH",
+        ],
+        "forbidden_findings": ["L0_DUPLICATE_CANDIDATE"],
+    },
+    {
+        "id": "medical_certificate_name_font_mismatch",
+        "file": "08_medical_certificate_font_mismatch.jpg",
+        "document_type": "medical_certificate",
+        "expected_decision": "reject",
+        "required_findings": [
+            "L3_NAME_FONT_MISMATCH",
+            "L4_NON_FINANCIAL_DOCUMENT",
+        ],
+        "forbidden_findings": [
+            "L0_DUPLICATE_CANDIDATE",
+            "L4_TOTAL_MISMATCH",
+        ],
+    },
 )
 
 

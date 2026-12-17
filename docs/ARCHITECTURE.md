@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| نسخه سند | `0.22` — همگام با ADR-044 (برنامه ۶ فازی + گام ۱ تا ۹؛ Golden Set شش‌نمونه‌ای چندنوعی و ارزیاب آفلاین) |
+| نسخه سند | `0.23` — همگام با ADR-045 (برنامه ۶ فازی + گام ۱ تا ۱۰؛ Golden Set هشت‌نمونه‌ای، ارزیاب آفلاین و نشانه‌های ویرایشگر Paint.NET/Paint AI) |
 | آخرین به‌روزرسانی | 2026-12-17 |
 | وضعیت پیاده‌سازی | [`PROGRESS.md`](./PROGRESS.md) |
 | تصمیم‌های معماری | [`DECISIONS.md`](./DECISIONS.md) |
@@ -94,11 +94,11 @@ insurance-fraud-mvp/
 ├── data/archive.json               # ✅ آرشیو pHash (runtime، gitignore)
 ├── artifacts/                      # ✅ خروجی runtime: {run_id}/heatmap.png و overlay.png (L2) + {run_id}/report.json (ADR-028) + {run_id}/vlm_raw.json (پاسخ خام sanitized VLM، ADR-042؛ gitignore)
 ├── scripts/
-│   ├── make_demo_samples.py        # ✅ J4/ADR-034 + ADR-044: تولید بازتولیدپذیر ۶ نمونه دمو (شامل انگلیسی سالم و جابه‌جایی نقش) + sidecarهای mock
+│   ├── make_demo_samples.py        # ✅ J4/ADR-034 + ADR-044/045: تولید بازتولیدپذیر ۸ نمونه دمو (انگلیسی سالم/جابه‌جایی نقش، واتساپ+دست‌کاری رقم، گواهی پزشکی+فونت ناهمگون) + sidecarهای mock
 │   ├── compare_vlm_models.py       # ✅ ADR-042: ابزار مقایسه provider/مدل روی تصاویر با آرشیو ایزوله و خلاصه sanitized
-│   └── evaluate_golden_set.py      # ✅ ADR-044: ارزیاب آفلاین Golden Set شش‌موردی با precision/recall به‌ازای نوع سند و خروجی JSON
+│   └── evaluate_golden_set.py      # ✅ ADR-044/045: ارزیاب آفلاین Golden Set هشت‌موردی با precision/recall به‌ازای نوع سند و خروجی JSON
 ├── logs/fraudguard.log             # ✅ J3-fix: لاگ چرخشی runtime با redaction سکرت‌ها (gitignore)
-├── samples/                        # ✅ J4/ADR-034 + ADR-044: ۶ نمونه دمو (داروخانه سالم، تعمیرگاه ویرایش‌شده، بیمارستان با وصله Paint، گزارش پلیس، فاکتور عمومی انگلیسی سالم، فاکتور انگلیسی با جابه‌جایی نقش پرداخت) + ۶ sidecar با نام {sha256}.mock.json
+├── samples/                        # ✅ J4/ADR-034 + ADR-044/045: ۸ نمونه دمو (داروخانه سالم، تعمیرگاه ویرایش‌شده، بیمارستان با وصله Paint، گزارش پلیس، فاکتور عمومی انگلیسی سالم، فاکتور انگلیسی با جابه‌جایی نقش پرداخت، واتساپ+دست‌کاری رقم، گواهی پزشکی+فونت ناهمگون) + ۸ sidecar با نام {sha256}.mock.json
 ├── src/fraudguard/
 │   ├── __init__.py                 # ✅
 │   ├── config.py                   # ✅ تنظیمات و آستانه‌ها (Pydantic Settings)
@@ -149,10 +149,10 @@ insurance-fraud-mvp/
     ├── test_scoring.py             # ✅ I4: وزن‌ها، بازنرمال‌سازی، پنالتی، آستانه‌ها، تصمیم
     ├── test_report.py              # ✅ I5: بخش‌ها، ترتیب یافته‌ها، قالب اعداد، روایت VLM، خطای لایه
     ├── test_pipeline_e2e.py        # ✅ I6: E2E با mock/scripted، خطای نرم هر لایه، آرشیو/آرتیفکت، دوباره‌کاری، وزن‌ها
-    ├── test_demo_samples.py        # ✅ J4/ADR-034 + ADR-044: بازتولیدپذیری اسکریپت + E2E شش نمونه دمو با sidecar mock (شامل انگلیسی سالم و جابه‌جایی نقش)
+    ├── test_demo_samples.py        # ✅ J4/ADR-034 + ADR-044/045: بازتولیدپذیری اسکریپت + E2E هشت نمونه دمو با sidecar mock (شامل انگلیسی، واتساپ/رقم و گواهی پزشکی/فونت)
     ├── test_typography.py          # ✅ ADR-037: سگمنت خطوط، شیت/جفت PNG، پاس تایپوگرافی نام با client اسکریپت‌شده و pipeline
     ├── test_compare_models.py      # ✅ ADR-042: تست آفلاین ابزار مقایسه مدل‌ها (runner جعلی، آرشیو ایزوله، ماسک کلید/خطا)
-    └── test_golden_set.py          # ✅ ADR-044: تست آفلاین ارزیاب Golden Set (۶/۶ پاس، متریک‌های precision/recall، تشخیص انتظار غلط)
+    └── test_golden_set.py          # ✅ ADR-044/045: تست آفلاین ارزیاب Golden Set (۸/۸ پاس، متریک‌های precision/recall، تشخیص انتظار غلط)
 ```
 
 ## ۵. لایه‌ها
@@ -185,7 +185,7 @@ insurance-fraud-mvp/
 سه بررسی مستقل:
 
 1. **EXIF/XMP:** با Pillow (`Image.getexif()` و IFD0 + Exif IFD `0x8769`). تگ‌های استخراج‌شده: `ImageDescription`, `Make`, `Model`, `Software`, `DateTime`, `Artist`, `HostComputer`, `DateTimeOriginal`, `DateTimeDigitized`. XMP از `img.info["xmp"]` یا `img.text` (PNG) خوانده و با `xml.etree.ElementTree` پارس می‌شود؛ نگاشت namespace به prefix: `xmp`, `xmpMM`, `stEvt`, `photoshop`, `crs` (هم attribute و هم متن عنصر). وجود GPS پیاده نشده است. **مقایسه thumbnail داخلی EXIF (ADR-033):** بایت‌های thumbnail از IFD1 (`0x0201`/`0x0202`) استخراج و pHash آن با pHash تصویر اصلی مقایسه می‌شود؛ فاصله همینگ `> 12` → یافته `L1_THUMBNAIL_MISMATCH` (HIGH، `layer=1`، evidence شامل `hamming_distance`/`main_phash`/`thumbnail_phash`).
-2. **اسکن باینری امضاها (case-insensitive روی بایت خام):** نشانه‌های ویرایش: `Adobe Photoshop`, `Photoshop 3.0`, `8BIM`, `Adobe_CM`, `GIMP`, `Canva`, `Photopea`, `Pixlr`, `Snapseed`, `PicsArt`, `Lightroom`, `Windows Photo`. نشانه‌های پیام‌رسان: بایت `WhatsApp`، الگوی نام فایل `IMG-*-WA\d*` (واتساپ) و `photo_YYYY-MM-DD*` (تلگرام).
+2. **اسکن باینری امضاها (case-insensitive روی بایت خام):** نشانه‌های ویرایش: `Adobe Photoshop`, `Photoshop 3.0`, `8BIM`, `Adobe_CM`, `GIMP`, `Canva`, `Photopea`, `Pixlr`, `Snapseed`, `PicsArt`, `Lightroom`, `Windows Photo`, `Paint.NET` (تگ `Software`/چانک متنی)، `com.microsoft.invismark.1` (مانیفست C2PA تصاویر AI در Paint جدید ویندوز؛ ADR-045). MS Paint کلاسیک نشانه متادیتایی اختصاصی ندارد و فقط با `stripped_unknown`/`L1_METADATA_MISSING` دیده می‌شود. نشانه‌های پیام‌رسان: بایت `WhatsApp`، الگوی نام فایل `IMG-*-WA\d*` (واتساپ) و `photo_YYYY-MM-DD*` (تلگرام).
 3. **ناهنجاری زمانی:** ثابت‌های ماژول `MAX_TIMESTAMP_DELTA = 24h` و `MIN_YEAR = 2000`. موارد ثبت‌شده در `timestamp_anomalies`: اختلاف `DateTime` با `DateTimeOriginal` بیش از ۲۴ ساعت، هر زمان در آینده، هر زمان با سال کمتر از ۲۰۰۰. تاریخ‌های غیرقابل پارس نادیده گرفته می‌شوند. اختلاف فایل‌سیستم با EXIF فعلاً بررسی نمی‌شود.
 
 **وضعیت متادیتا (`MetadataState`)** — ورودی اصلی وزن‌دهی تطبیقی:
@@ -368,8 +368,8 @@ risk = clamp( Σ wᵢ · sᵢ + penalties , 0 , 100 )      Σ wᵢ = 1 , sᵢ �
 ## ۹. استراتژی تست
 
 - `pytest` با تصاویر ساختگی تولیدشده در کد (PIL/numpy) یا `tmp_path`؛ ریپو باینری سنگین ندارد. عکس‌های واقعی `tdata/` gitignored و خصوصی‌اند و تست رگرسیون ADR-028 با fixture مصنوعی/scripted انجام می‌شود.
-- هر لایه تست واحد دارد + تست قرارداد Pydantic + تست End-to-End روی شش نمونه دمو (`tests/test_demo_samples.py` با `MockVLMClient(sidecar_dir=samples/)` و `today=2026-12-17`) + تست بازتولیدپذیری بایت‌به‌بایت `scripts/make_demo_samples.py`.
-- **Golden Set و ارزیاب آفلاین (ADR-044):** `scripts/evaluate_golden_set.py` شش نمونه دمو را با آرتیفکت/آرشیو موقت ایزوله و `MockVLMClient(sidecar_dir=samples/)` اجرا می‌کند؛ هر مورد انتظار تصمیم، نوع سند، یافته‌های الزامی/ممنوع را می‌سنجد و خلاصه JSON با `pass_rate` و `flagged_precision`/`flagged_recall` (کل و به‌ازای نوع سند) می‌سازد؛ CLI با `--samples/--output/--today` و خروجی پیش‌فرض `artifacts/golden_set_results.json` (gitignored) و کد خروج ۱ در شکست. تست‌های آن در `tests/test_golden_set.py` بدون شبکه اجرا می‌شوند.
+- هر لایه تست واحد دارد + تست قرارداد Pydantic + تست End-to-End روی هشت نمونه دمو (`tests/test_demo_samples.py` با `MockVLMClient(sidecar_dir=samples/)` و `today=2026-12-17`) + تست بازتولیدپذیری بایت‌به‌بایت `scripts/make_demo_samples.py`.
+- **Golden Set و ارزیاب آفلاین (ADR-044/045):** `scripts/evaluate_golden_set.py` هشت نمونه دمو را با آرتیفکت/آرشیو موقت ایزوله و `MockVLMClient(sidecar_dir=samples/)` اجرا می‌کند؛ هر مورد انتظار تصمیم، نوع سند، یافته‌های الزامی/ممنوع را می‌سنجد و خلاصه JSON با `pass_rate` و `flagged_precision`/`flagged_recall` (کل و به‌ازای نوع سند) می‌سازد؛ CLI با `--samples/--output/--today` و خروجی پیش‌فرض `artifacts/golden_set_results.json` (gitignored) و کد خروج ۱ در شکست. تست‌های آن در `tests/test_golden_set.py` بدون شبکه اجرا می‌شوند.
 - رابط کاربری با `streamlit.testing.v1.AppTest` در `tests/test_app.py`/`test_smoke.py` تست می‌شود (chdir به `tmp_path` و حذف موقت `FRAUDGUARD_*` تا `.env`/`data/`/`artifacts/`/`logs/` پروژه دست نخورند) و هیچ درخواست شبکه‌ای ندارد؛ سناریوهای J3-fix شامل تصویر با EXIF ویرایش + کلاینت VLM اسکریپت‌شده واقعی (ناسازگاری جمع)، آپلود تکراری و تشخیص آرشیو، `.env` واقعی/ناقص، و بررسی عدم درز کلید در HTML/JSON/لاگ است.
 - لاگ‌گیری در `tests/test_logs.py` تست می‌شود: idempotence، ماسک‌شدن سکرت ثبت‌شده و الگوها در پیام و traceback، خواندن tail، و ثبت traceback خطای لایه در pipeline.
 - هیچ تستی شبکه نمی‌زند: VLM همیشه mock؛ تست اختیاری provider واقعی با marker `integration` و `skipif` بدون کلید.

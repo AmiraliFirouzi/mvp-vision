@@ -1,4 +1,4 @@
-"""End-to-end tests for the six demo samples and their reproducible generator."""
+"""End-to-end tests for the eight demo samples and their reproducible generator."""
 
 from __future__ import annotations
 
@@ -30,7 +30,18 @@ HOSPITAL = "03_hospital_paint_erased.jpg"
 POLICE = "04_police_report.jpg"
 ENGLISH_CLEAN = "05_english_general_invoice_clean.jpg"
 ENGLISH_ROLE_SWAP = "06_english_invoice_roles_swapped.jpg"
-SAMPLE_FILES = (PHARMACY, AUTO_REPAIR, HOSPITAL, POLICE, ENGLISH_CLEAN, ENGLISH_ROLE_SWAP)
+WHATSAPP_TAMPER = "07_whatsapp_pharmacy_digit_tamper.jpg"
+CERTIFICATE_FONT = "08_medical_certificate_font_mismatch.jpg"
+SAMPLE_FILES = (
+    PHARMACY,
+    AUTO_REPAIR,
+    HOSPITAL,
+    POLICE,
+    ENGLISH_CLEAN,
+    ENGLISH_ROLE_SWAP,
+    WHATSAPP_TAMPER,
+    CERTIFICATE_FONT,
+)
 
 
 def _load_script() -> ModuleType:
@@ -67,7 +78,7 @@ def test_make_demo_samples_is_reproducible(tmp_path: Path) -> None:
     committed = sorted(path for path in SAMPLES.iterdir() if path.is_file())
     assert sorted(path.name for path in generated) == [path.name for path in committed]
     assert {path.name for path in committed} >= set(SAMPLE_FILES)
-    assert len([p for p in committed if p.name.endswith(".mock.json")]) == 6
+    assert len([p for p in committed if p.name.endswith(".mock.json")]) == 8
     for path in committed:
         assert (generated_dir / path.name).read_bytes() == path.read_bytes()
 
@@ -206,3 +217,46 @@ def test_english_role_swap_demo_is_manual_review_not_tampering_mismatch(
     assert report.decision is Decision.MANUAL_REVIEW
     assert report.risk_level.value == "low"
     assert report.risk_score == 24.75
+
+
+def test_whatsapp_digit_tamper_demo_combines_messenger_and_tampering(
+    tmp_path: Path,
+) -> None:
+    report = _run_sample(WHATSAPP_TAMPER, tmp_path)
+
+    assert report.layer1.metadata_state is MetadataState.STRIPPED_MESSENGER
+    assert "WhatsApp" in report.layer1.messenger_markers
+    assert report.layer3.extraction is not None
+    assert report.layer3.extraction.document_type is DocumentType.MEDICAL_PRESCRIPTION
+    codes = [finding.code for finding in report.findings]
+    assert codes == [
+        "L3_DIGIT_TAMPERING",
+        "L4_TOTAL_MISMATCH",
+        "L1_METADATA_STRIPPED_MESSENGER",
+    ]
+    messenger = next(
+        f for f in report.findings if f.code == "L1_METADATA_STRIPPED_MESSENGER"
+    )
+    assert messenger.severity is Severity.LOW
+    assert report.decision is Decision.REJECT
+    assert report.risk_level.value == "medium"
+    assert report.risk_score == 47.4
+
+
+def test_medical_certificate_font_mismatch_demo_is_rejected(tmp_path: Path) -> None:
+    report = _run_sample(CERTIFICATE_FONT, tmp_path)
+
+    assert report.layer3.extraction is not None
+    assert report.layer3.extraction.document_type is DocumentType.MEDICAL_CERTIFICATE
+    codes = [finding.code for finding in report.findings]
+    assert codes == ["L3_NAME_FONT_MISMATCH", "L4_NON_FINANCIAL_DOCUMENT"]
+    name_font = next(f for f in report.findings if f.code == "L3_NAME_FONT_MISMATCH")
+    assert name_font.severity is Severity.HIGH
+    non_financial = next(
+        f for f in report.findings if f.code == "L4_NON_FINANCIAL_DOCUMENT"
+    )
+    assert non_financial.severity is Severity.INFO
+    assert report.layer4.math_ok is True
+    assert report.decision is Decision.REJECT
+    assert report.risk_level.value == "low"
+    assert report.risk_score == 15.0
