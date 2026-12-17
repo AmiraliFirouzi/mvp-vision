@@ -8,11 +8,14 @@ parsing failures degrade to ``LayerStatus.ERROR`` instead of raising.
 from __future__ import annotations
 
 import json
+import logging
 import re
 import time
 
 from fraudguard.schemas import InvoiceExtraction, Layer3Report, LayerStatus, StrictModel
 from fraudguard.vlm.base import VLMClient, VLMError
+
+logger = logging.getLogger(__name__)
 
 SYSTEM_PROMPT = """تو یک بازرس دقیق فاکتورهای بیمه هستی.
 تصویر سند را بررسی کن و فقط یک شیء JSON معتبر برگردان؛ هیچ متن دیگری ننویس.
@@ -81,22 +84,33 @@ def analyze(
             system_prompt=SYSTEM_PROMPT,
             user_prompt=user_prompt,
         )
+    except VLMError as exc:
+        logger.warning("VLM request failed (%s): %s", client.model, exc)
+        raw = None
+    if raw is not None:
         try:
             parsed = _parse_response(raw)
         except ValueError as exc:
-            repair_prompt = _build_repair_prompt(user_prompt, raw, exc)
-            raw_retry = client.complete(
-                image_bytes=image_bytes,
-                mime_type=mime_type,
-                system_prompt=SYSTEM_PROMPT,
-                user_prompt=repair_prompt,
+            logger.warning(
+                "VLM response invalid (%s): %s; requesting one repair", client.model, exc
             )
+            repair_prompt = _build_repair_prompt(user_prompt, raw, exc)
             try:
-                parsed = _parse_response(raw_retry)
-            except ValueError:
-                parsed = None
-    except VLMError:
-        parsed = None
+                raw_retry = client.complete(
+                    image_bytes=image_bytes,
+                    mime_type=mime_type,
+                    system_prompt=SYSTEM_PROMPT,
+                    user_prompt=repair_prompt,
+                )
+            except VLMError as retry_exc:
+                logger.error("VLM repair request failed (%s): %s", client.model, retry_exc)
+            else:
+                try:
+                    parsed = _parse_response(raw_retry)
+                except ValueError as retry_exc:
+                    logger.error(
+                        "VLM repair response still invalid (%s): %s", client.model, retry_exc
+                    )
 
     latency_ms = max(0, int(round((time.monotonic() - started) * 1000.0)))
     if parsed is None:

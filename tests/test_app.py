@@ -4,7 +4,7 @@ import importlib.util
 import io
 import json
 import os
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from types import ModuleType
 
@@ -12,8 +12,10 @@ import pytest
 from PIL import Image, ImageDraw
 from streamlit.testing.v1 import AppTest
 
+from fraudguard import pipeline as pipeline_module
 from fraudguard.archive import ARCHIVE_VERSION, PhashArchive
 from fraudguard.config import Settings
+from fraudguard.logs import LOG_FILE_NAME
 from fraudguard.report import ReportComposer
 from fraudguard.schemas import (
     AnalysisReport,
@@ -32,6 +34,7 @@ from fraudguard.schemas import (
     Severity,
     TimestampAnomaly,
 )
+from fraudguard.vlm.base import VLMClient
 
 ROOT = Path(__file__).resolve().parents[1]
 APP_PATH = ROOT / "app.py"
@@ -49,7 +52,7 @@ def _load_app() -> ModuleType:
 app = _load_app()
 
 
-def _invoice_image(fmt: str = "JPEG") -> bytes:
+def _invoice_image(fmt: str = "JPEG", *, photoshop: bool = False) -> bytes:
     img = Image.new("RGB", (360, 260), "white")
     draw = ImageDraw.Draw(img)
     draw.rectangle([10, 10, 349, 249], outline="black", width=3)
@@ -59,10 +62,40 @@ def _invoice_image(fmt: str = "JPEG") -> bytes:
         draw.rectangle([30, y - 14, 120, y - 4], fill="black")
     buffer = io.BytesIO()
     if fmt == "JPEG":
-        img.save(buffer, format="JPEG", quality=95)
+        kwargs: dict[str, object] = {"quality": 95}
+        if photoshop:
+            exif = Image.Exif()
+            exif[305] = "Adobe Photoshop 2024"
+            kwargs["exif"] = exif
+        img.save(buffer, format="JPEG", **kwargs)
     else:
         img.save(buffer, format=fmt)
     return buffer.getvalue()
+
+
+def _fake_payload() -> str:
+    return json.dumps(
+        {
+            "extraction": {
+                "vendor_name": "داروخانه نمونه",
+                "invoice_number": "A-123",
+                "issue_date_raw": date.today().isoformat(),
+                "items": [
+                    {
+                        "description": "قرص استامینوفن",
+                        "quantity": "2",
+                        "unit_price": "100000",
+                        "line_total": "250000",
+                    }
+                ],
+                "declared_total": "250000",
+                "stamps": ["مهر داروخانه"],
+                "handwritten": False,
+            },
+            "narrative_fa": "مهر فروشنده در پایین سند دیده می‌شود و اقلام چاپی هستند.",
+        },
+        ensure_ascii=False,
+    )
 
 
 def _finding(
@@ -140,13 +173,86 @@ def _make_report(
     )
 
 
-def _run_app(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> AppTest:
+def _run_app(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    *,
+    dotenv: str | None = None,
+    real_client_response: str | None = None,
+    real_client_capture: dict[str, object] | None = None,
+) -> AppTest:
     monkeypatch.chdir(tmp_path)
     for name in list(os.environ):
         if name.startswith("FRAUDGUARD_"):
             monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("FRAUDGUARD_VLM_MOCK_MODE", "true")
+    if dotenv is not None:
+        (tmp_path / ".env").write_text(dotenv, encoding="utf-8")
+    if real_client_response is not None:
+
+        class _ScriptedRealClient(VLMClient):
+            is_mock = False
+
+            def __init__(
+                self,
+                *,
+                base_url: str,
+                api_key: str,
+                model: str,
+                timeout: float = 30.0,
+                max_retries: int = 1,
+                client: object | None = None,
+            ) -> None:
+                if real_client_capture is not None:
+                    real_client_capture.update(
+                        base_url=base_url,
+                        api_key=api_key,
+                        model=model,
+                        timeout=timeout,
+                        max_retries=max_retries,
+                    )
+                self.model = model
+
+            def complete(
+                self,
+                *,
+                image_bytes: bytes,
+                mime_type: str,
+                system_prompt: str,
+                user_prompt: str,
+            ) -> str:
+                return real_client_response
+
+        monkeypatch.setattr(
+            pipeline_module, "OpenAICompatibleVLMClient", _ScriptedRealClient
+        )
     return AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+
+
+def _markdown(at: AppTest) -> str:
+    return "\n".join(item.value for item in at.markdown)
+
+
+def _page_text(at: AppTest) -> str:
+    parts = [item.value for item in at.markdown]
+    parts += [item.value for item in at.caption]
+    parts += [item.value for item in at.error]
+    parts += [item.value for item in at.warning]
+    parts += [item.value for item in at.code]
+    return "\n".join(parts)
+
+
+def _json_code(at: AppTest) -> tuple[str, dict[str, object]]:
+    for block in at.code:
+        text = block.value
+        if text.lstrip().startswith("{"):
+            return text, json.loads(text)
+    raise AssertionError("JSON report code block not found")
+
+
+def _log_text(tmp_path: Path) -> str:
+    path = tmp_path / "logs" / LOG_FILE_NAME
+    assert path.is_file()
+    return path.read_text(encoding="utf-8")
 
 
 def test_build_request_maps_sources_without_claim_fields() -> None:
@@ -186,146 +292,106 @@ def test_list_sample_files_filters_images_and_sorts(tmp_path: Path) -> None:
     ]
 
 
-def test_build_settings_uses_mock_and_ignores_dotenv(
+def test_build_settings_loads_dotenv_and_env_overrides(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    (tmp_path / ".env").write_text("FRAUDGUARD_VLM_MOCK_MODE=false\n", encoding="utf-8")
     monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("FRAUDGUARD_VLM_MOCK_MODE", raising=False)
+    for name in list(os.environ):
+        if name.startswith("FRAUDGUARD_"):
+            monkeypatch.delenv(name, raising=False)
 
-    assert app.build_settings().vlm_mock_mode is True
+    defaults = app.build_settings()
+    assert defaults.vlm_mock_mode is True
+    assert defaults.vlm_api_key is None
 
-    monkeypatch.setenv("FRAUDGUARD_VLM_MOCK_MODE", "false")
-    assert app.build_settings().vlm_mock_mode is False
-
-
-def test_initial_provider_and_preset_fields() -> None:
-    gemini = app.PROVIDER_PRESETS[app.PROVIDER_GEMINI]
-    groq = app.PROVIDER_PRESETS[app.PROVIDER_GROQ]
-
-    assert app.initial_provider("", "") == app.PROVIDER_GEMINI
-    assert app.initial_provider(groq["base_url"], "") == app.PROVIDER_GROQ
-    assert app.initial_provider("", gemini["model"]) == app.PROVIDER_GEMINI
-    assert app.initial_provider("", "unknown-model") == app.PROVIDER_CUSTOM
-    assert app.initial_provider("https://example.invalid/v1", "") == app.PROVIDER_CUSTOM
-
-    assert app.provider_preset_fields(app.PROVIDER_GEMINI) == (
-        gemini["base_url"],
-        gemini["model"],
+    (tmp_path / ".env").write_text(
+        "FRAUDGUARD_VLM_MOCK_MODE=false\n"
+        "FRAUDGUARD_VLM_BASE_URL=https://example.invalid/v1\n"
+        "FRAUDGUARD_VLM_API_KEY=dotenv-secret-key\n"
+        "FRAUDGUARD_VLM_MODEL=gemini-from-dotenv\n",
+        encoding="utf-8",
     )
-    assert app.provider_preset_fields("unknown") == ("", "")
+    loaded = app.build_settings()
+    assert loaded.vlm_mock_mode is False
+    assert loaded.vlm_base_url == "https://example.invalid/v1"
+    assert loaded.vlm_api_key == "dotenv-secret-key"
+    assert loaded.vlm_model == "gemini-from-dotenv"
+
+    monkeypatch.setenv("FRAUDGUARD_VLM_MODEL", "model-from-env")
+    assert app.build_settings().vlm_model == "model-from-env"
 
 
-def test_build_session_settings_applies_sidebar_overrides() -> None:
-    base = Settings(_env_file=None, vlm_api_key="env-secret", vlm_mock_mode=True)
+def test_render_mode_notice_for_mock_real_missing_and_no_key_leak() -> None:
+    mock = Settings(_env_file=None, vlm_mock_mode=True, vlm_api_key="sk-secret-value")
+    mock_html = app.render_mode_notice_html(mock)
+    assert "حالت شبیه‌سازی فعال است" in mock_html
+    assert "sk-secret-value" not in mock_html
 
-    settings = app.build_session_settings(
-        base,
-        mock_mode=False,
-        provider=app.PROVIDER_GROQ,
-        base_url="",
-        model="",
-        api_key="sk-session-secret",
-        blur_threshold=120.0,
-        phash_distance=5,
-        risk_medium=20.0,
-        risk_high=45.0,
-        risk_critical=70.0,
-        duplicate_penalty=15.0,
-        max_invoice_age_days=365,
-    )
-    assert settings.vlm_mock_mode is False
-    assert settings.vlm_base_url == app.PROVIDER_PRESETS[app.PROVIDER_GROQ]["base_url"]
-    assert settings.vlm_model == app.PROVIDER_PRESETS[app.PROVIDER_GROQ]["model"]
-    assert settings.vlm_api_key == "sk-session-secret"
-    assert settings.blur_threshold == 120.0
-    assert settings.phash_duplicate_distance == 5
-    assert settings.risk_threshold_medium == 20.0
-    assert settings.risk_threshold_high == 45.0
-    assert settings.risk_threshold_critical == 70.0
-    assert settings.duplicate_penalty == 15.0
-    assert settings.max_invoice_age_days == 365
-
-    fallback = app.build_session_settings(
-        base,
-        mock_mode=True,
-        provider=app.PROVIDER_CUSTOM,
-        base_url="  ",
-        model=" custom-model ",
-        api_key="  ",
-        blur_threshold=100.0,
-        phash_distance=8,
-        risk_medium=25.0,
-        risk_high=50.0,
-        risk_critical=75.0,
-        duplicate_penalty=12.0,
-        max_invoice_age_days=730,
-    )
-    assert fallback.vlm_mock_mode is True
-    assert fallback.vlm_base_url == ""
-    assert fallback.vlm_model == "custom-model"
-    assert fallback.vlm_api_key == "env-secret"
-
-
-def test_render_sidebar_status_hides_api_key() -> None:
     real = Settings(
         _env_file=None,
         vlm_mock_mode=False,
+        vlm_base_url="https://example.invalid/v1",
         vlm_model="model<&>",
         vlm_api_key="sk-never-print-this",
     )
-    real_html = app.render_sidebar_status_html(real)
-    assert "sk-never-print-this" not in real_html
+    real_html = app.render_mode_notice_html(real)
+    assert "fg-mode-note" in real_html
+    assert "fg-mode-warn" not in real_html
+    assert "حالت واقعی فعال است" in real_html
     assert "model&lt;&amp;&gt;" in real_html
-    assert "VLM واقعی فعال است" in real_html
-    assert "کلید API در حافظه همین نشست ثبت شده است." in real_html
-    assert "fg-side-dot-real" in real_html
+    assert "sk-never-print-this" not in real_html
 
-    mock = Settings(_env_file=None, vlm_mock_mode=True, vlm_api_key=None)
-    mock_html = app.render_sidebar_status_html(mock)
-    assert 'class="fg-side-dot"' in mock_html
-    assert "VLM شبیه‌سازی‌شده فعال است" in mock_html
-    assert "کلید API ثبت نشده است." in mock_html
+    missing = Settings(
+        _env_file=None,
+        vlm_mock_mode=False,
+        vlm_base_url="",
+        vlm_model="gemini-test",
+        vlm_api_key=None,
+    )
+    missing_html = app.render_mode_notice_html(missing)
+    assert "fg-mode-warn" in missing_html
+    assert "FRAUDGUARD_VLM_BASE_URL" in missing_html
+    assert "FRAUDGUARD_VLM_API_KEY" in missing_html
+    assert "FRAUDGUARD_VLM_MODEL" not in missing_html
 
 
-def test_decision_card_maps_all_decisions_and_persian_score() -> None:
+def test_decision_card_maps_all_verdicts_and_persian_score() -> None:
     cases = [
-        (Decision.APPROVE, RiskLevel.LOW, "fg-decision-approve", "تأیید", "کم"),
-        (Decision.MANUAL_REVIEW, RiskLevel.MEDIUM, "fg-decision-review", "بررسی دستی", "متوسط"),
-        (Decision.REJECT, RiskLevel.HIGH, "fg-decision-reject", "رد", "بالا"),
+        (Decision.APPROVE, RiskLevel.LOW, "fg-decision-approve", "بدون نشانه تقلب", "تأیید", "کم"),
+        (
+            Decision.MANUAL_REVIEW,
+            RiskLevel.MEDIUM,
+            "fg-decision-review",
+            "نیازمند بررسی انسانی",
+            "بررسی دستی",
+            "متوسط",
+        ),
+        (Decision.REJECT, RiskLevel.HIGH, "fg-decision-reject", "مشکوک به تقلب", "رد", "بالا"),
         (
             Decision.REFER_INSPECTION,
             RiskLevel.CRITICAL,
             "fg-decision-inspect",
+            "مشکوک به تقلب",
             "ارجاع به بازرسی",
             "بحرانی",
         ),
     ]
-    for decision, risk_level, css_class, label, risk_fa in cases:
-        report = _make_report(
-            decision=decision, risk_level=risk_level, risk_score=8.44
-        )
+    for decision, risk_level, css_class, verdict, label, risk_fa in cases:
+        report = _make_report(decision=decision, risk_level=risk_level, risk_score=8.44)
         card = app.render_decision_card_html(report)
 
         assert f'class="fg-card fg-result-card {css_class}"' in card
-        assert f'<div class="fg-decision">{label}</div>' in card
+        assert f'<div class="fg-decision">{verdict}</div>' in card
+        assert f"تصمیم پیشنهادی: <b>{label}</b>" in card
         assert f"سطح ریسک: <b>{risk_fa}</b>" in card
         assert '<div class="fg-score-value">۸٫۴۴<span> از ۱۰۰</span></div>' in card
         assert '<div class="fg-score-fill" style="width: 8.44%"></div>' in card
         assert "تصمیم نهایی با بازبین انسانی" in card
+        assert app.verdict_label(decision) == verdict
+        assert app.decision_label(decision) == label
 
 
-def test_top_findings_limits_to_three_and_card_escapes_text() -> None:
-    severities = [Severity.HIGH, Severity.MEDIUM, Severity.HIGH, Severity.LOW, Severity.INFO]
-    findings = [
-        _finding(f"F{index}", severity, layer=index)
-        for index, severity in enumerate(severities)
-    ]
-
-    assert app.top_findings(findings) == findings[:3]
-    assert app.top_findings(findings, limit=2) == findings[:2]
-    assert app.top_findings(findings, limit=0) == []
-
+def test_finding_card_escapes_text_and_marks_severity() -> None:
     card = app.render_finding_card_html(
         _finding(
             "L2_TEST",
@@ -532,45 +598,42 @@ def test_load_archive_entries_missing_valid_and_corrupt(tmp_path: Path) -> None:
     assert entries == [entry]
 
 
-def test_app_initial_tabs_sidebar_and_no_optional_claim_inputs(
+def test_app_initial_layout_has_no_settings_controls_and_shows_logs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     at = _run_app(monkeypatch, tmp_path)
 
     assert not at.exception
     assert [tab.label for tab in at.tabs] == [app.TAB_EXPERT, app.TAB_LAB]
+    assert len(at.toggle) == 0
+    assert len(at.slider) == 0
+    assert len(at.text_input) == 0
+    assert len(at.selectbox) == 0
 
-    text_keys = {widget.key for widget in at.text_input}
-    assert text_keys == {"cfg_base_url", "cfg_model", "cfg_api_key"}
-    assert {widget.key for widget in at.toggle} == {"cfg_mock_mode"}
-    assert at.toggle(key="cfg_mock_mode").value is True
-    assert at.selectbox(key="cfg_provider").disabled is True
-    assert {widget.key for widget in at.slider} == {
-        "cfg_blur_threshold",
-        "cfg_phash_distance",
-        "cfg_risk_medium",
-        "cfg_risk_high",
-        "cfg_risk_critical",
-        "cfg_duplicate_penalty",
-        "cfg_max_invoice_age_days",
-    }
-    assert [expander.label for expander in at.expander] == ["آستانه‌های تشخیص"]
-    assert all("اطلاعات ادعا" not in expander.label for expander in at.expander)
+    expander_labels = [expander.label for expander in at.expander]
+    assert "لاگ سیستم" in expander_labels
+    assert all("آستانه" not in label for label in expander_labels)
+    assert all("اطلاعات ادعا" not in label for label in expander_labels)
 
-    joined = "\n".join(item.value for item in at.markdown)
+    joined = _markdown(at)
+    assert "حالت شبیه‌سازی فعال است" in joined
     assert "آماده تحلیل فاکتور" in joined
     assert "هنوز تحلیلی انجام نشده است" in joined
-    assert len(at.code) == 0
-    assert len(at.image) == 0
     assert at.button(key="analyze_button").disabled is True
+    assert len(at.image) == 0
+    assert len(at.code) == 1
+    assert "dashboard start mock=True" in at.code[0].value
+
+    log_text = _log_text(tmp_path)
+    assert "dashboard start mock=True" in log_text
+    assert "api_key_set=False" in log_text
 
 
-def test_expert_upload_analyzes_invoice_and_renders_results(
+def test_upload_mock_analyzes_and_renders_verdict_all_reasons_and_lab(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     at = _run_app(monkeypatch, tmp_path)
 
-    assert not at.exception
     button = at.button(key="analyze_button")
     assert button.label == "تحلیل فاکتور"
     assert button.disabled is True
@@ -586,15 +649,18 @@ def test_expert_upload_analyzes_invoice_and_renders_results(
 
     assert not at.exception
     assert len(at.error) == 0
-    markdown = [item.value for item in at.markdown]
-    joined = "\n".join(markdown)
+    joined = _markdown(at)
+    raw_json, data = _json_code(at)
+
     assert 'class="fg-card fg-result-card fg-decision-' in joined
-    assert "تصمیم پیشنهادی" in joined
+    assert "نتیجه تحلیل" in joined
+    assert app.verdict_label(Decision(data["decision"])) in joined
     assert "امتیاز ریسک" in joined
     assert "از ۱۰۰" in joined
     assert "fg-report" in joined
     assert "نتیجه کلی" in joined
     assert "شناسه ادعا" not in joined
+    assert "دلایل و یافته‌ها" in joined
 
     for section in (
         "خط لوله تحلیل و زمان لایه‌ها",
@@ -606,18 +672,19 @@ def test_expert_upload_analyzes_invoice_and_renders_results(
         "آرشیو pHash",
     ):
         assert section in joined
-    assert "JSON خام گزارش" in [expander.label for expander in at.expander]
+    expander_labels = [expander.label for expander in at.expander]
+    assert "JSON خام گزارش" in expander_labels
+    assert "لاگ سیستم" in expander_labels
 
-    finding_cards = [value for value in markdown if 'class="fg-finding ' in value]
-    assert 1 <= len(finding_cards) <= 3
+    finding_cards = [item.value for item in at.markdown if 'class="fg-finding ' in item.value]
+    assert len(finding_cards) == len(data["findings"])
+    assert len(finding_cards) >= 1
+
     assert len(at.image) == 2
     assert len(at.info) == 0
     assert len(list((tmp_path / "artifacts").glob("*/overlay.png"))) == 1
     assert len(list((tmp_path / "artifacts").glob("*/heatmap.png"))) == 1
 
-    assert len(at.code) == 1
-    raw_json = at.code[0].value
-    data = json.loads(raw_json)
     assert data["claim_id"] is None
     assert set(data["durations_ms"]) == {
         "layer0",
@@ -636,8 +703,13 @@ def test_expert_upload_analyzes_invoice_and_renders_results(
     assert entries[0].filename == "upload"
     assert entries[0].source == "ui"
 
+    log_text = _log_text(tmp_path)
+    assert f"analysis done run_id={data['run_id']}" in log_text
+    assert "api_key_set=False" in log_text
+    assert at.code[-1].value in log_text
 
-def test_expert_sample_selection_runs_analysis_and_clears_on_input_change(
+
+def test_sample_selection_persists_result_and_clears_on_input_change(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     samples = tmp_path / "samples"
@@ -663,17 +735,19 @@ def test_expert_sample_selection_runs_analysis_and_clears_on_input_change(
     at.run()
     assert not at.exception
     assert any('class="fg-card fg-result-card' in item.value for item in at.markdown)
-    assert len(at.code) == 1
+    _, data = _json_code(at)
+    assert data["layer0"]["phash_hex"] == entries[0].phash_hex
 
     at.radio(key="source_mode").set_value(app.SOURCE_UPLOAD).run()
     assert not at.exception
     assert app.STATE_REPORT not in at.session_state
     assert not any('class="fg-card fg-result-card' in item.value for item in at.markdown)
     assert any("هنوز تحلیلی انجام نشده است" in item.value for item in at.markdown)
-    assert len(at.code) == 0
+    assert len(at.code) == 1
+    assert "dashboard start" in at.code[0].value
 
 
-def test_expert_sample_mode_without_samples_shows_warning(
+def test_sample_mode_without_samples_shows_warning(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     at = _run_app(monkeypatch, tmp_path)
@@ -686,7 +760,7 @@ def test_expert_sample_mode_without_samples_shows_warning(
     assert at.button(key="analyze_button").disabled is True
 
 
-def test_expert_invalid_image_shows_error_without_side_effects(
+def test_invalid_image_shows_error_logs_traceback_without_side_effects(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     at = _run_app(monkeypatch, tmp_path)
@@ -703,12 +777,30 @@ def test_expert_invalid_image_shows_error_without_side_effects(
     assert not (tmp_path / "data" / "archive.json").exists()
     assert not (tmp_path / "artifacts").exists()
 
+    captions = "\n".join(item.value for item in at.caption)
+    assert "logs" in captions and LOG_FILE_NAME in captions
+    log_text = _log_text(tmp_path)
+    assert "image load failed" in log_text
+    assert "Traceback" in log_text
+    assert "UnreadableImageError" in log_text
 
-def test_expert_real_mode_without_api_key_fails_safely(
+
+def test_real_mode_missing_key_shows_actionable_env_var_and_logs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    at = _run_app(monkeypatch, tmp_path)
-    at.toggle(key="cfg_mock_mode").set_value(False).run()
+    dotenv = (
+        "FRAUDGUARD_VLM_MOCK_MODE=false\n"
+        "FRAUDGUARD_VLM_BASE_URL=https://example.invalid/v1\n"
+        "FRAUDGUARD_VLM_MODEL=gemini-test-model\n"
+    )
+    at = _run_app(monkeypatch, tmp_path, dotenv=dotenv)
+
+    assert not at.exception
+    assert len(at.toggle) == 0
+    markdown = _markdown(at)
+    assert "پیکربندی VLM در فایل .env ناقص است" in markdown
+    assert "FRAUDGUARD_VLM_API_KEY" in markdown
+
     at.file_uploader(key="invoice_upload").set_value(
         ("factor.jpg", _invoice_image(), "image/jpeg")
     ).run()
@@ -717,77 +809,108 @@ def test_expert_real_mode_without_api_key_fails_safely(
     assert not at.exception
     assert len(at.error) == 1
     assert "تحلیل انجام نشد" in at.error[0].value
+    assert "FRAUDGUARD_VLM_API_KEY" in at.error[0].value
+    assert "FRAUDGUARD_VLM_BASE_URL" not in at.error[0].value
     assert app.STATE_REPORT not in at.session_state
-    assert len(at.code) == 0
+    assert len(at.image) == 0
     assert not (tmp_path / "data" / "archive.json").exists()
     assert not (tmp_path / "artifacts").exists()
 
+    log_text = _log_text(tmp_path)
+    assert "VLM client setup failed" in log_text
+    assert "VLM configuration incomplete" in log_text
+    assert "FRAUDGUARD_VLM_API_KEY" in log_text
+    assert "Traceback" in log_text
 
-def test_sidebar_controls_update_session_and_never_leak_api_key(
+
+def test_real_dotenv_scripted_client_reports_reasons_duplicate_and_hides_key(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    at = _run_app(monkeypatch, tmp_path)
-    gemini = app.PROVIDER_PRESETS[app.PROVIDER_GEMINI]
-    groq = app.PROVIDER_PRESETS[app.PROVIDER_GROQ]
-
-    at.toggle(key="cfg_mock_mode").set_value(False).run()
-    assert not at.exception
-    assert at.selectbox(key="cfg_provider").disabled is False
-    assert at.session_state["cfg_base_url"] == gemini["base_url"]
-    assert at.session_state["cfg_model"] == gemini["model"]
-
-    at.selectbox(key="cfg_provider").set_value(app.PROVIDER_GROQ).run()
-    assert not at.exception
-    assert at.session_state["cfg_base_url"] == groq["base_url"]
-    assert at.session_state["cfg_model"] == groq["model"]
-    assert at.text_input(key="cfg_base_url").value == groq["base_url"]
-
-    secret = "sk-test-secret-123"
-    at.text_input(key="cfg_api_key").set_value(secret).run()
-    assert not at.exception
-    assert at.session_state["cfg_api_key"] == secret
-    joined = "\n".join(item.value for item in at.markdown)
-    assert secret not in joined
-    assert "VLM واقعی فعال است" in joined
-    assert "کلید API در حافظه همین نشست ثبت شده است." in joined
-
-    at.slider(key="cfg_blur_threshold").set_value(120.0)
-    at.slider(key="cfg_phash_distance").set_value(5)
-    at.slider(key="cfg_risk_medium").set_value(20.0)
-    at.slider(key="cfg_risk_high").set_value(45.0)
-    at.slider(key="cfg_risk_critical").set_value(70.0)
-    at.slider(key="cfg_duplicate_penalty").set_value(15.0)
-    at.slider(key="cfg_max_invoice_age_days").set_value(365)
-    at.run()
-    assert not at.exception
-    assert at.session_state["cfg_blur_threshold"] == 120.0
-    assert at.session_state["cfg_phash_distance"] == 5
-    assert at.session_state["cfg_risk_medium"] == 20.0
-    assert at.session_state["cfg_risk_high"] == 45.0
-    assert at.session_state["cfg_risk_critical"] == 70.0
-    assert at.session_state["cfg_duplicate_penalty"] == 15.0
-    assert at.session_state["cfg_max_invoice_age_days"] == 365
-
-    at.toggle(key="cfg_mock_mode").set_value(True).run()
-    assert not at.exception
-    assert at.selectbox(key="cfg_provider").disabled is True
-    assert "VLM شبیه‌سازی‌شده فعال است" in "\n".join(
-        item.value for item in at.markdown
+    secret = "sk-dotenv-secret-1234567890"
+    dotenv = (
+        "FRAUDGUARD_VLM_MOCK_MODE=false\n"
+        "FRAUDGUARD_VLM_BASE_URL=https://example.invalid/v1\n"
+        f"FRAUDGUARD_VLM_API_KEY={secret}\n"
+        "FRAUDGUARD_VLM_MODEL=gemini-test-model\n"
     )
+    capture: dict[str, object] = {}
+    at = _run_app(
+        monkeypatch,
+        tmp_path,
+        dotenv=dotenv,
+        real_client_response=_fake_payload(),
+        real_client_capture=capture,
+    )
+    image_bytes = _invoice_image(photoshop=True)
+
+    assert not at.exception
+    assert "حالت واقعی فعال است" in _markdown(at)
+    assert "gemini-test-model" in _markdown(at)
 
     at.file_uploader(key="invoice_upload").set_value(
-        ("factor.jpg", _invoice_image(), "image/jpeg")
+        ("fake.jpg", image_bytes, "image/jpeg")
     ).run()
     at.button(key="analyze_button").click().run()
+
     assert not at.exception
     assert len(at.error) == 0
-    assert len(at.code) == 1
-    assert secret not in at.code[0].value
-    assert "api_key" not in at.code[0].value
-    assert secret not in "\n".join(item.value for item in at.markdown)
+    assert capture == {
+        "base_url": "https://example.invalid/v1",
+        "api_key": secret,
+        "model": "gemini-test-model",
+        "timeout": 30.0,
+        "max_retries": 1,
+    }
+    raw_json, data = _json_code(at)
+    joined = _markdown(at)
+    assert data["layer3"]["mock"] is False
+    assert data["layer3"]["model"] == "gemini-test-model"
+    assert data["layer1"]["metadata_state"] == "edited"
+    assert "Adobe Photoshop" in data["layer1"]["editor_markers"]
+    assert data["layer4"]["math_ok"] is False
+    codes = {finding["code"] for finding in data["findings"]}
+    assert {"L1_EDITOR_MARKERS", "L4_LINE_TOTAL_MISMATCH"} <= codes
+    assert data["decision"] in {"manual_review", "reject"}
+    assert app.verdict_label(Decision(data["decision"])) in joined
+
+    finding_cards = [item.value for item in at.markdown if 'class="fg-finding ' in item.value]
+    assert len(finding_cards) == len(data["findings"])
+    assert "L1_EDITOR_MARKERS" in joined
+    assert "L4_LINE_TOTAL_MISMATCH" in joined
+    assert "ناسازگاری جمع ردیف" in joined
+    assert "نشانه نرم‌افزار ویرایش در فایل" in joined
+    assert "api_key" not in raw_json
+    for text in (joined, raw_json, _page_text(at), _log_text(tmp_path)):
+        assert secret not in text
+
+    first_risk = float(data["risk_score"])
+    assert "analysis done" in _log_text(tmp_path)
+    assert "model=gemini-test-model" in _log_text(tmp_path)
+
+    at.file_uploader(key="invoice_upload").set_value(
+        ("copy.jpg", image_bytes, "image/jpeg")
+    ).run()
+    at.button(key="analyze_button").click().run()
+
+    assert not at.exception
+    assert len(at.error) == 0
+    _, second = _json_code(at)
+    second_joined = _markdown(at)
+    second_codes = {finding["code"] for finding in second["findings"]}
+    assert "L0_DUPLICATE_CANDIDATE" in second_codes
+    assert "L1_EDITOR_MARKERS" in second_codes
+    assert "L4_LINE_TOTAL_MISMATCH" in second_codes
+    assert float(second["risk_score"]) > first_risk
+    assert second["decision"] == "reject"
+    assert "مشکوک به تقلب" in second_joined
+    assert "فاکتور مشابه در آرشیو پیدا شد" in second_joined
+    assert len(PhashArchive(tmp_path / "data" / "archive.json").entries()) == 2
+    for text in (second_joined, json.dumps(second, ensure_ascii=False), _page_text(at)):
+        assert secret not in text
+    assert secret not in _log_text(tmp_path)
 
 
-def test_lab_tab_renders_injected_report_details_and_images(
+def test_lab_tab_renders_injected_report_details_images_and_log(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     at = _run_app(monkeypatch, tmp_path)
@@ -844,12 +967,11 @@ def test_lab_tab_renders_injected_report_details_and_images(
         ],
     )
     at.session_state[app.STATE_REPORT] = report
-    at.session_state[app.STATE_ARTIFACTS_DIR] = str(tmp_path / "artifacts")
     at.run()
 
     assert not at.exception
     assert len(at.error) == 0
-    joined = "\n".join(item.value for item in at.markdown)
+    joined = _markdown(at)
     for expected in (
         "خط لوله تحلیل و زمان لایه‌ها",
         "لایه ۳ — استخراج VLM",
@@ -875,14 +997,14 @@ def test_lab_tab_renders_injected_report_details_and_images(
         assert expected in joined
 
     assert len(at.image) == 2
-    assert len(at.code) == 1
-    raw = at.code[0].value
-    data = json.loads(raw)
+    raw, data = _json_code(at)
     assert data["run_id"] == "run-lab"
     assert data["layer2"]["hotspots"][0]["method"] == "ela"
     assert data["layer4"]["weights_used"]["l4"] == 0.36
     assert "api_key" not in raw
     assert "JSON خام گزارش" in [expander.label for expander in at.expander]
+    assert "لاگ سیستم" in [expander.label for expander in at.expander]
+    assert "dashboard start" in _log_text(tmp_path)
 
 
 def test_lab_tab_warns_when_archive_is_corrupt(
@@ -897,3 +1019,5 @@ def test_lab_tab_warns_when_archive_is_corrupt(
     assert not at.exception
     assert len(at.warning) == 1
     assert "خواندن آرشیو ناموفق بود" in at.warning[0].value
+    _, data = _json_code(at)
+    assert data["run_id"] == "run-ui-test"

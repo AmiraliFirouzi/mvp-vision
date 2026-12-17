@@ -1,5 +1,7 @@
+import os
 from pathlib import Path
 
+import pytest
 from streamlit.testing.v1 import AppTest
 
 import fraudguard
@@ -11,7 +13,13 @@ def test_package_exposes_version() -> None:
     assert fraudguard.__version__ == "0.1.0"
 
 
-def test_streamlit_app_renders_rtl_header() -> None:
+def test_streamlit_app_renders_rtl_header(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    for name in list(os.environ):
+        if name.startswith("FRAUDGUARD_"):
+            monkeypatch.delenv(name, raising=False)
     at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=15).run()
 
     assert not at.exception

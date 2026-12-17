@@ -6,6 +6,16 @@ from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+def missing_vlm_fields(*, base_url: str, api_key: str | None, model: str) -> list[str]:
+    """Return the env-var names of required real-VLM settings that are empty."""
+    fields = (
+        ("FRAUDGUARD_VLM_BASE_URL", base_url),
+        ("FRAUDGUARD_VLM_API_KEY", api_key or ""),
+        ("FRAUDGUARD_VLM_MODEL", model),
+    )
+    return [name for name, value in fields if not value.strip()]
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="FRAUDGUARD_", env_file=".env", extra="ignore")
 
@@ -13,6 +23,7 @@ class Settings(BaseSettings):
     phash_duplicate_distance: int = 8
     archive_path: Path = Path("data/archive.json")
     artifacts_dir: Path = Path("artifacts")
+    log_dir: Path = Path("logs")
     max_image_pixels: int = 50_000_000
     vlm_mock_mode: bool = True
     vlm_base_url: str = ""

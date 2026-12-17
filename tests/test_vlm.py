@@ -233,8 +233,20 @@ def test_openai_client_sdk_error_raises_vlm_error() -> None:
     ],
 )
 def test_openai_client_rejects_empty_params(kwargs: dict[str, str]) -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="FRAUDGUARD_VLM_"):
         OpenAICompatibleVLMClient(**kwargs, client=object())
+
+
+def test_openai_client_error_names_only_missing_fields() -> None:
+    with pytest.raises(ValueError) as excinfo:
+        OpenAICompatibleVLMClient(
+            base_url="", api_key="secret-value", model="gemini-test", client=object()
+        )
+    message = str(excinfo.value)
+    assert "FRAUDGUARD_VLM_BASE_URL" in message
+    assert "FRAUDGUARD_VLM_API_KEY" not in message
+    assert "FRAUDGUARD_VLM_MODEL" not in message
+    assert "secret-value" not in message
 
 
 def test_openai_client_builds_sdk_client(monkeypatch: pytest.MonkeyPatch) -> None:

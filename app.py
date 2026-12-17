@@ -3,17 +3,18 @@
 from __future__ import annotations
 
 import html
-from collections.abc import Mapping, Sequence
+import logging
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
 
 import streamlit as st
 
 from fraudguard.archive import ArchiveError, PhashArchive
-from fraudguard.config import Settings
+from fraudguard.config import Settings, missing_vlm_fields
 from fraudguard.imaging import UnreadableImageError
+from fraudguard.logs import LOG_FILE_NAME, configure_logging, read_log_tail, register_secret
 from fraudguard.persian import format_money_fa, to_persian_digits
 from fraudguard.pipeline import run_analysis
 from fraudguard.schemas import (
@@ -28,6 +29,8 @@ from fraudguard.schemas import (
     RiskLevel,
     Severity,
 )
+
+logger = logging.getLogger("fraudguard.app")
 
 APP_TITLE = "سامانه هیبریدی تشخیص جعل و ممیزی فاکتور بیمه"
 DECISION_SUPPORT_LABEL = "ابزار کمک‌تصمیم"
@@ -44,21 +47,6 @@ SOURCE_UPLOAD = "بارگذاری فایل"
 SOURCE_SAMPLE = "انتخاب نمونه"
 SAMPLES_DIR = Path("samples")
 STATE_REPORT = "fg_report"
-STATE_ARTIFACTS_DIR = "fg_artifacts_dir"
-PROVIDER_GEMINI = "Gemini"
-PROVIDER_GROQ = "Groq"
-PROVIDER_CUSTOM = "سفارشی"
-PROVIDER_PRESETS: dict[str, dict[str, str]] = {
-    PROVIDER_GEMINI: {
-        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
-        "model": "gemini-4-hydrogen",
-    },
-    PROVIDER_GROQ: {
-        "base_url": "https://api.groq.com/openai/v1",
-        "model": "qwen/qwen3.8-27b",
-    },
-    PROVIDER_CUSTOM: {"base_url": "", "model": ""},
-}
 _IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png"}
 
 _DECISION_LABELS: dict[Decision, str] = {
@@ -66,6 +54,12 @@ _DECISION_LABELS: dict[Decision, str] = {
     Decision.MANUAL_REVIEW: "بررسی دستی",
     Decision.REJECT: "رد",
     Decision.REFER_INSPECTION: "ارجاع به بازرسی",
+}
+_VERDICT_LABELS: dict[Decision, str] = {
+    Decision.APPROVE: "بدون نشانه تقلب",
+    Decision.MANUAL_REVIEW: "نیازمند بررسی انسانی",
+    Decision.REJECT: "مشکوک به تقلب",
+    Decision.REFER_INSPECTION: "مشکوک به تقلب",
 }
 _DECISION_CLASSES: dict[Decision, str] = {
     Decision.APPROVE: "approve",
@@ -134,7 +128,7 @@ html, body, .stApp {
     font-family: "Vazirmatn", Tahoma, sans-serif;
 }
 
-[data-testid="stAppViewContainer"], [data-testid="stSidebar"] {
+[data-testid="stAppViewContainer"] {
     direction: rtl;
     text-align: right;
 }
@@ -160,11 +154,6 @@ code, pre {
 
 [data-testid="stHeader"] {
     background: transparent;
-}
-
-[data-testid="stSidebar"] {
-    background: linear-gradient(180deg, #0b1426 0%, #081020 100%);
-    border-left: 1px solid var(--fg-border);
 }
 
 .block-container {
@@ -348,12 +337,6 @@ code, pre {
 [data-testid="stRadio"] [role="radiogroup"] label:has(input:checked) {
     border-color: rgba(56, 189, 248, 0.7);
     background: rgba(56, 189, 248, 0.14);
-}
-
-[data-testid="stSidebar"] [data-testid="stExpander"] {
-    border: 1px solid var(--fg-border);
-    border-radius: 12px;
-    background: rgba(8, 15, 30, 0.45);
 }
 
 [data-testid="stImage"] img {
@@ -810,68 +793,40 @@ code, pre {
     background: rgba(34, 197, 94, 0.08);
 }
 
-.fg-side-head {
-    border: 1px solid var(--fg-border);
-    border-radius: 16px;
-    padding: 0.95rem 1rem;
-    margin-bottom: 0.9rem;
-    background:
-        radial-gradient(220px 120px at 90% 0%, rgba(56, 189, 248, 0.18), transparent 70%),
-        rgba(15, 23, 42, 0.65);
-}
-
-.fg-side-kicker {
-    color: #7dd3fc;
-    font-size: 0.72rem;
-    font-weight: 700;
-    margin-bottom: 0.15rem;
-}
-
-.fg-side-title {
-    color: #f8fafc;
-    font-size: 1.05rem;
-    font-weight: 800;
-    margin-bottom: 0.2rem;
-}
-
-.fg-side-sub {
-    color: var(--fg-muted);
-    font-size: 0.76rem;
-    line-height: 1.8;
-}
-
-.fg-side-label {
-    color: var(--fg-muted);
-    font-size: 0.75rem;
-    font-weight: 700;
-    margin: 0.75rem 0 0.2rem 0;
-}
-
-.fg-side-status {
+.fg-mode-note {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     gap: 0.55rem;
+    padding: 0.55rem 0.85rem;
+    margin-bottom: 0.85rem;
     border: 1px solid var(--fg-border);
     border-radius: 12px;
-    padding: 0.65rem 0.75rem;
-    margin-top: 0.8rem;
-    background: rgba(8, 15, 30, 0.6);
+    background: rgba(8, 15, 30, 0.55);
     color: #cbd5e1;
-    font-size: 0.78rem;
+    font-size: 0.82rem;
     line-height: 1.8;
 }
 
-.fg-side-dot {
+.fg-mode-note b {
+    color: #f8fafc;
+}
+
+.fg-mode-warn {
+    border-color: rgba(245, 158, 11, 0.45);
+    background: rgba(245, 158, 11, 0.08);
+    color: #fcd34d;
+}
+
+.fg-mode-dot {
     width: 9px;
     height: 9px;
     border-radius: 50%;
-    margin-top: 0.45rem;
     flex: 0 0 auto;
     background: #22c55e;
     box-shadow: 0 0 10px rgba(34, 197, 94, 0.7);
 }
 
-.fg-side-dot-real {
+.fg-mode-warn .fg-mode-dot {
     background: #f59e0b;
     box-shadow: 0 0 10px rgba(245, 158, 11, 0.7);
 }
@@ -912,230 +867,44 @@ def render_header() -> None:
     )
 
 
-def initial_provider(base_url: str, base_model: str = "") -> str:
-    """Pick the sidebar provider preset matching the current base URL/model."""
-    if base_url:
-        for name, preset in PROVIDER_PRESETS.items():
-            if name != PROVIDER_CUSTOM and preset["base_url"] == base_url:
-                return name
-        return PROVIDER_CUSTOM
-    if base_model:
-        for name, preset in PROVIDER_PRESETS.items():
-            if name != PROVIDER_CUSTOM and preset["model"] == base_model:
-                return name
-        return PROVIDER_CUSTOM
-    return PROVIDER_GEMINI
+def build_settings() -> Settings:
+    """Build dashboard settings from ``.env`` and process env (process env wins)."""
+    return Settings()
 
 
-def provider_preset_fields(provider: str) -> tuple[str, str]:
-    preset = PROVIDER_PRESETS.get(provider, PROVIDER_PRESETS[PROVIDER_CUSTOM])
-    return preset["base_url"], preset["model"]
+def log_file_path(settings: Settings) -> Path:
+    return Path(settings.log_dir) / LOG_FILE_NAME
 
 
-def build_settings(overrides: Mapping[str, Any] | None = None) -> Settings:
-    """Build dashboard settings from process env only (mock VLM by default)."""
-    if not overrides:
-        return Settings(_env_file=None)
-    return Settings(_env_file=None, **overrides)
-
-
-def build_session_settings(
-    base: Settings,
-    *,
-    mock_mode: bool,
-    provider: str,
-    base_url: str,
-    model: str,
-    api_key: str,
-    blur_threshold: float,
-    phash_distance: int,
-    risk_medium: float,
-    risk_high: float,
-    risk_critical: float,
-    duplicate_penalty: float,
-    max_invoice_age_days: int,
-) -> Settings:
-    preset = PROVIDER_PRESETS.get(provider, PROVIDER_PRESETS[PROVIDER_CUSTOM])
-    resolved_base_url = base_url.strip() or preset["base_url"]
-    resolved_model = model.strip() or preset["model"]
-    overrides: dict[str, Any] = {
-        "vlm_mock_mode": mock_mode,
-        "vlm_base_url": resolved_base_url,
-        "vlm_model": resolved_model,
-        "vlm_api_key": api_key.strip() or base.vlm_api_key,
-        "blur_threshold": float(blur_threshold),
-        "phash_duplicate_distance": int(phash_distance),
-        "risk_threshold_medium": float(risk_medium),
-        "risk_threshold_high": float(risk_high),
-        "risk_threshold_critical": float(risk_critical),
-        "duplicate_penalty": float(duplicate_penalty),
-        "max_invoice_age_days": int(max_invoice_age_days),
-    }
-    return build_settings(overrides)
-
-
-def _sync_provider_fields() -> None:
-    provider = str(st.session_state.get("cfg_provider", PROVIDER_CUSTOM))
-    base_url, model = provider_preset_fields(provider)
-    st.session_state["cfg_base_url"] = base_url
-    st.session_state["cfg_model"] = model
-
-
-def _clamp(value: float, low: float, high: float) -> float:
-    return min(max(value, low), high)
-
-
-def render_sidebar_status_html(settings: Settings) -> str:
+def render_mode_notice_html(settings: Settings) -> str:
     if settings.vlm_mock_mode:
-        dot = "fg-side-dot"
-        text = "VLM شبیه‌سازی‌شده فعال است؛ تحلیل بدون تماس شبکه اجرا می‌شود."
-    else:
-        dot = "fg-side-dot fg-side-dot-real"
-        model = html.escape(settings.vlm_model or "تنظیم‌نشده")
-        text = f"VLM واقعی فعال است؛ مدل: <b>{model}</b>."
-    key_note = (
-        "کلید API در حافظه همین نشست ثبت شده است."
-        if settings.vlm_api_key
-        else "کلید API ثبت نشده است."
+        return (
+            '<div class="fg-mode-note" dir="rtl">'
+            '<span class="fg-mode-dot"></span>'
+            "حالت شبیه‌سازی فعال است؛ تحلیل بدون تماس شبکه اجرا می‌شود."
+            "</div>"
+        )
+    model = html.escape(settings.vlm_model or "تنظیم‌نشده")
+    missing = missing_vlm_fields(
+        base_url=settings.vlm_base_url,
+        api_key=settings.vlm_api_key,
+        model=settings.vlm_model,
     )
+    if missing:
+        missing_text = html.escape("، ".join(missing))
+        return (
+            '<div class="fg-mode-note fg-mode-warn" dir="rtl">'
+            '<span class="fg-mode-dot"></span>'
+            f"پیکربندی VLM در فایل .env ناقص است؛ این متغیرها خالی‌اند: {missing_text}"
+            "</div>"
+        )
     return (
-        '<div class="fg-side-status" dir="rtl">'
-        f'<span class="{dot}"></span>'
-        f"<span>{text} {key_note}</span>"
+        '<div class="fg-mode-note" dir="rtl">'
+        '<span class="fg-mode-dot"></span>'
+        f"حالت واقعی فعال است؛ مدل: <b>{model}</b> (کلید API از .env خوانده می‌شود "
+        "و نمایش داده نمی‌شود)."
         "</div>"
     )
-
-
-def render_sidebar(base: Settings) -> Settings:
-    with st.sidebar:
-        st.markdown(
-            '<div class="fg-side-head" dir="rtl">'
-            '<div class="fg-side-kicker">پنل کنترل</div>'
-            '<div class="fg-side-title">تنظیمات تحلیل</div>'
-            '<div class="fg-side-sub">'
-            "تغییرات فقط در حافظه همین نشست مرورگر نگه داشته می‌شوند و ذخیره نمی‌شوند."
-            "</div></div>",
-            unsafe_allow_html=True,
-        )
-        st.markdown('<div class="fg-side-label">موتور VLM</div>', unsafe_allow_html=True)
-        mock_mode = st.toggle(
-            "حالت شبیه‌سازی VLM (بدون شبکه)",
-            value=base.vlm_mock_mode,
-            key="cfg_mock_mode",
-        )
-        if "cfg_provider" not in st.session_state:
-            st.session_state["cfg_provider"] = initial_provider(
-                base.vlm_base_url, base.vlm_model
-            )
-        if "cfg_base_url" not in st.session_state:
-            default_url, _ = provider_preset_fields(st.session_state["cfg_provider"])
-            st.session_state["cfg_base_url"] = base.vlm_base_url or default_url
-        if "cfg_model" not in st.session_state:
-            _, default_model = provider_preset_fields(st.session_state["cfg_provider"])
-            st.session_state["cfg_model"] = base.vlm_model or default_model
-
-        provider = st.selectbox(
-            "ارائه‌دهنده VLM",
-            options=list(PROVIDER_PRESETS),
-            key="cfg_provider",
-            on_change=_sync_provider_fields,
-            disabled=mock_mode,
-        )
-        base_url = st.text_input(
-            "آدرس سرویس (Base URL)",
-            key="cfg_base_url",
-            disabled=mock_mode,
-        )
-        model = st.text_input(
-            "نام مدل",
-            key="cfg_model",
-            disabled=mock_mode,
-        )
-        api_key = st.text_input(
-            "کلید API",
-            type="password",
-            key="cfg_api_key",
-            disabled=mock_mode,
-            placeholder="فقط در حافظه نشست",
-        )
-        if mock_mode:
-            st.caption("برای اتصال به سرویس واقعی، حالت شبیه‌سازی را خاموش کنید.")
-
-        with st.expander("آستانه‌های تشخیص", expanded=False):
-            blur_threshold = st.slider(
-                "آستانه تاری تصویر",
-                min_value=0.0,
-                max_value=500.0,
-                value=_clamp(float(base.blur_threshold), 0.0, 500.0),
-                step=5.0,
-                key="cfg_blur_threshold",
-            )
-            phash_distance = st.slider(
-                "فاصله همینگ تکراری",
-                min_value=0,
-                max_value=64,
-                value=int(_clamp(float(base.phash_duplicate_distance), 0.0, 64.0)),
-                step=1,
-                key="cfg_phash_distance",
-            )
-            risk_medium = st.slider(
-                "مرز ریسک متوسط",
-                min_value=0.0,
-                max_value=100.0,
-                value=_clamp(float(base.risk_threshold_medium), 0.0, 100.0),
-                step=1.0,
-                key="cfg_risk_medium",
-            )
-            risk_high = st.slider(
-                "مرز ریسک بالا",
-                min_value=0.0,
-                max_value=100.0,
-                value=_clamp(float(base.risk_threshold_high), 0.0, 100.0),
-                step=1.0,
-                key="cfg_risk_high",
-            )
-            risk_critical = st.slider(
-                "مرز ریسک بحرانی",
-                min_value=0.0,
-                max_value=100.0,
-                value=_clamp(float(base.risk_threshold_critical), 0.0, 100.0),
-                step=1.0,
-                key="cfg_risk_critical",
-            )
-            duplicate_penalty = st.slider(
-                "جریمه سند تکراری",
-                min_value=0.0,
-                max_value=50.0,
-                value=_clamp(float(base.duplicate_penalty), 0.0, 50.0),
-                step=1.0,
-                key="cfg_duplicate_penalty",
-            )
-            max_invoice_age_days = st.slider(
-                "حداکثر عمر مجاز فاکتور (روز)",
-                min_value=0,
-                max_value=3650,
-                value=int(_clamp(float(base.max_invoice_age_days), 0.0, 3650.0)),
-                step=10,
-                key="cfg_max_invoice_age_days",
-            )
-
-        settings = build_session_settings(
-            base,
-            mock_mode=mock_mode,
-            provider=provider,
-            base_url=base_url or "",
-            model=model or "",
-            api_key=api_key or "",
-            blur_threshold=float(blur_threshold),
-            phash_distance=int(phash_distance),
-            risk_medium=float(risk_medium),
-            risk_high=float(risk_high),
-            risk_critical=float(risk_critical),
-            duplicate_penalty=float(duplicate_penalty),
-            max_invoice_age_days=int(max_invoice_age_days),
-        )
-        st.markdown(render_sidebar_status_html(settings), unsafe_allow_html=True)
-    return settings
 
 
 def build_request(
@@ -1163,6 +932,10 @@ def list_sample_files(samples_dir: Path) -> list[Path]:
 
 def decision_label(decision: Decision) -> str:
     return _DECISION_LABELS[decision]
+
+
+def verdict_label(decision: Decision) -> str:
+    return _VERDICT_LABELS[decision]
 
 
 def risk_label(risk_level: RiskLevel) -> str:
@@ -1197,10 +970,6 @@ def format_datetime_fa(value: datetime) -> str:
     return to_persian_digits(value.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC"))
 
 
-def top_findings(findings: Sequence[Finding], limit: int = 3) -> list[Finding]:
-    return list(findings[: max(0, limit)])
-
-
 def resolve_artifact_path(
     report: AnalysisReport, recorded_path: str | None, artifacts_dir: Path
 ) -> Path | None:
@@ -1218,16 +987,8 @@ def resolve_overlay_path(report: AnalysisReport, artifacts_dir: Path) -> Path | 
     return resolve_artifact_path(report, report.layer2.overlay_path, artifacts_dir)
 
 
-def resolve_artifacts_dir(settings: Settings) -> Path:
-    stored = st.session_state.get(STATE_ARTIFACTS_DIR)
-    if isinstance(stored, str) and stored:
-        return Path(stored)
-    return settings.artifacts_dir
-
-
 def clear_stored_report() -> None:
     st.session_state.pop(STATE_REPORT, None)
-    st.session_state.pop(STATE_ARTIFACTS_DIR, None)
 
 
 def _clear_on_input_change() -> None:
@@ -1236,6 +997,7 @@ def _clear_on_input_change() -> None:
 
 def render_decision_card_html(report: AnalysisReport) -> str:
     css = _DECISION_CLASSES[report.decision]
+    verdict = html.escape(verdict_label(report.decision))
     decision = html.escape(decision_label(report.decision))
     risk = html.escape(risk_label(report.risk_level))
     score = html.escape(format_score(report.risk_score))
@@ -1245,9 +1007,10 @@ def render_decision_card_html(report: AnalysisReport) -> str:
     return (
         f'<div class="fg-card fg-result-card fg-decision-{css}" dir="rtl">'
         '<div class="fg-result-main">'
-        '<div class="fg-card-label">تصمیم پیشنهادی</div>'
-        f'<div class="fg-decision">{decision}</div>'
+        '<div class="fg-card-label">نتیجه تحلیل</div>'
+        f'<div class="fg-decision">{verdict}</div>'
         '<div class="fg-pill-row">'
+        f'<span class="fg-pill">تصمیم پیشنهادی: <b>{decision}</b></span>'
         f'<span class="fg-pill fg-risk-{report.risk_level.value}">'
         f"سطح ریسک: <b>{risk}</b></span>"
         f'<span class="fg-pill">VLM: <b>{model}</b> ({mode_label})</span>'
@@ -1558,11 +1321,10 @@ def render_report(report: AnalysisReport, *, artifacts_dir: Path) -> None:
             unsafe_allow_html=True,
         )
         st.markdown(
-            '<div class="fg-section-title">یافته‌های کلیدی</div>', unsafe_allow_html=True
+            '<div class="fg-section-title">دلایل و یافته‌ها</div>', unsafe_allow_html=True
         )
-        findings = top_findings(report.findings, limit=3)
-        if findings:
-            for finding in findings:
+        if report.findings:
+            for finding in report.findings:
                 st.markdown(render_finding_card_html(finding), unsafe_allow_html=True)
         else:
             st.markdown(
@@ -1657,17 +1419,20 @@ def render_expert_tab(settings: Settings) -> None:
                 new_report = run_analysis(request, settings=settings)
         except (UnreadableImageError, FileNotFoundError, ValueError) as exc:
             clear_stored_report()
+            logger.exception("analysis failed: %s", exc)
             st.error(f"تحلیل انجام نشد: {exc}")
+            st.caption(f"جزئیات فنی در فایل لاگ ثبت شد: {log_file_path(settings)}")
         except Exception as exc:
             clear_stored_report()
+            logger.exception("unexpected analysis error: %s", exc)
             st.error(f"خطای غیرمنتظره در تحلیل: {exc}")
+            st.caption(f"جزئیات فنی در فایل لاگ ثبت شد: {log_file_path(settings)}")
         else:
             st.session_state[STATE_REPORT] = new_report
-            st.session_state[STATE_ARTIFACTS_DIR] = str(settings.artifacts_dir)
 
     stored = st.session_state.get(STATE_REPORT)
     if isinstance(stored, AnalysisReport):
-        render_report(stored, artifacts_dir=resolve_artifacts_dir(settings))
+        render_report(stored, artifacts_dir=settings.artifacts_dir)
     else:
         st.markdown(
             render_empty_state_html(
@@ -1681,6 +1446,17 @@ def render_expert_tab(settings: Settings) -> None:
             ),
             unsafe_allow_html=True,
         )
+
+
+def render_log_expander(settings: Settings) -> None:
+    path = log_file_path(settings)
+    with st.expander("لاگ سیستم", expanded=False):
+        st.caption(f"فایل لاگ: {path}")
+        tail = read_log_tail(path)
+        if tail:
+            st.code(tail, language="text")
+        else:
+            st.caption("هنوز رویدادی در لاگ ثبت نشده است.")
 
 
 def render_lab_tab(settings: Settings) -> None:
@@ -1697,10 +1473,11 @@ def render_lab_tab(settings: Settings) -> None:
             ),
             unsafe_allow_html=True,
         )
+        render_log_expander(settings)
         return
 
     report = stored
-    artifacts_dir = resolve_artifacts_dir(settings)
+    artifacts_dir = settings.artifacts_dir
     st.markdown(render_result_bar_html(report), unsafe_allow_html=True)
 
     st.markdown(
@@ -1770,6 +1547,7 @@ def render_lab_tab(settings: Settings) -> None:
 
     with st.expander("JSON خام گزارش", expanded=False):
         st.code(report.model_dump_json(indent=2), language="json")
+    render_log_expander(settings)
 
 
 def main() -> None:
@@ -1777,12 +1555,22 @@ def main() -> None:
         page_title=APP_TITLE,
         page_icon="🧾",
         layout="wide",
-        initial_sidebar_state="expanded",
+        initial_sidebar_state="collapsed",
+    )
+    settings = build_settings()
+    log_path = configure_logging(settings.log_dir)
+    register_secret(settings.vlm_api_key)
+    logger.info(
+        "dashboard start mock=%s model=%s base_url_set=%s api_key_set=%s log_file=%s",
+        settings.vlm_mock_mode,
+        settings.vlm_model or "-",
+        bool(settings.vlm_base_url.strip()),
+        bool(settings.vlm_api_key),
+        log_path,
     )
     inject_global_styles()
     render_header()
-    base_settings = build_settings()
-    settings = render_sidebar(base_settings)
+    st.markdown(render_mode_notice_html(settings), unsafe_allow_html=True)
     expert_tab, lab_tab = st.tabs([TAB_EXPERT, TAB_LAB])
     with expert_tab:
         render_expert_tab(settings)

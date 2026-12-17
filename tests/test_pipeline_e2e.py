@@ -446,9 +446,13 @@ def test_mock_disabled_without_credentials_raises_before_layers(tmp_path: Path) 
         vlm_model="",
     )
 
-    with pytest.raises(ValueError, match="base_url, api_key and model must be non-empty"):
+    with pytest.raises(ValueError, match="VLM configuration incomplete") as excinfo:
         run_analysis(_request(), settings=settings, run_id="run-config", today=TODAY)
 
+    message = str(excinfo.value)
+    assert "FRAUDGUARD_VLM_BASE_URL" in message
+    assert "FRAUDGUARD_VLM_API_KEY" in message
+    assert "FRAUDGUARD_VLM_MODEL" in message
     assert not settings.archive_path.exists()
     assert not settings.artifacts_dir.exists()
 

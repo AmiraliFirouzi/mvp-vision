@@ -82,16 +82,17 @@
 
 ```
 insurance-fraud-mvp/
-├── app.py                          # ✅ J1/J2/J3: داشبورد دوتبه (کارشناس: آپلود/نمونه، کارت تصمیم، خلاصه، ۳ یافته، overlay؛ آزمایشگاه: JSON/EXIF/heatmap/hotspot/وزن‌ها/آرشیو) + سایدبار session-only + CSS بازطراحی‌شده
+├── app.py                          # ✅ J1/J2/J3/J3-fix: داشبورد دوتبه بدون سایدبار (کارشناس: آپلود/نمونه، حکم صریح + تصمیم/امتیاز، خلاصه، همه دلایل، overlay؛ آزمایشگاه: JSON/EXIF/heatmap/hotspot/وزن‌ها/آرشیو/لاگ سیستم) + خواندن .env + نوار حالت فقط‌خواندنی + CSS بازطراحی‌شده
 ├── pyproject.toml                  # ✅ متادیتا، وابستگی‌ها، تنظیمات pytest/ruff
 ├── requirements.txt                # ✅ وابستگی‌های اجرا (منبع deploy)
 ├── README.md                       # [قدم ۵] راهنمای اجرا + اسکرین‌شات
-├── .gitignore                      # ✅
+├── .gitignore                      # ✅ (+ logs/ از J3-fix)
 ├── .env.example                    # ✅ نمونه متغیرهای VLM (پیش‌فرض mock؛ نمونه Gemini/Groq)
 ├── .streamlit/config.toml          # ✅ J1: تم تیره + غیرفعال‌کردن gatherUsageStats
 ├── docs/                           # ✅ ARCHITECTURE, PROGRESS, DECISIONS, HANDOFF
 ├── data/archive.json               # ✅ آرشیو pHash (runtime، gitignore)
 ├── artifacts/                      # ✅ خروجی runtime لایه ۲: {run_id}/heatmap.png و overlay.png (gitignore)
+├── logs/fraudguard.log             # ✅ J3-fix: لاگ چرخشی runtime با redaction سکرت‌ها (gitignore)
 ├── samples/                        # [قدم ۵] ۳ نمونه دمو تولیدشده با اسکریپت
 ├── src/fraudguard/
 │   ├── __init__.py                 # ✅
@@ -102,7 +103,8 @@ insurance-fraud-mvp/
 │   ├── persian.py                  # ✅ نرمال‌سازی ارقام/حروف، پارس مبلغ بین‌المللی و تاریخ شمسی/میلادی
 │   ├── scoring.py                  # ✅ I4: score() وزن تطبیقی + پنالتی + سطح ریسک/تصمیم
 │   ├── report.py                   # ✅ I5: ReportComposer گزارش فارسی قطعی بدون محاسبه
-│   ├── pipeline.py                 # ✅ I6: run_analysis() اجرای لایه‌های ۰ تا ۴، خطای نرم، آرشیو، AnalysisReport
+│   ├── pipeline.py                 # ✅ I6: run_analysis() اجرای لایه‌های ۰ تا ۴، خطای نرم، آرشیو، AnalysisReport + J3-fix: لاگ‌گیری کامل
+│   ├── logs.py                     # ✅ J3-fix: configure_logging() چرخشی UTF-8، RedactingFormatter، register_secret، read_log_tail
 │   ├── layers/
 │   │   ├── __init__.py             # ✅
 │   │   ├── layer0_quality.py       # ✅
@@ -124,9 +126,10 @@ insurance-fraud-mvp/
 ├── scripts/
 │   └── make_demo_samples.py        # [قدم ۵] تولید ۳ نمونه دمو
 └── tests/
-    ├── test_smoke.py               # ✅ J1: نسخه + رندر app.py با AppTest (RTL/هدر/فونت) بدون شبکه
-    ├── test_config.py              # ✅ J1: + تم TOML و وابستگی streamlit
-    ├── test_app.py                 # ✅ J2/J3: helperهای خالص (settings session، provider، کارت/جدول‌ها، آرشیو) + ۹ سناریوی AppTest (کارشناس، آزمایشگاه، سایدبار، خطاها)
+    ├── test_smoke.py               # ✅ J1: نسخه + رندر app.py با AppTest (RTL/هدر/فونت) بدون شبکه، ایزوله از .env
+    ├── test_config.py              # ✅ J1: + تم TOML و وابستگی streamlit + J3-fix: log_dir و missing_vlm_fields
+    ├── test_app.py                 # ✅ J2/J3/J3-fix: helperهای خالص (settings از .env، نوار حالت، حکم/کارت/جدول‌ها، آرشیو) + سناریوهای AppTest واقعی‌تر (EXIF Photoshop + VLM اسکریپت‌شده، آپلود تکراری/آرشیو، .env واقعی/ناقص، عدم درز کلید، لاگ traceback)
+    ├── test_logs.py                # ✅ J3-fix: idempotence، redaction سکرت/الگوها/traceback، read_log_tail، لاگ خطای لایه در pipeline
     ├── test_schemas.py             # ✅
     ├── test_imaging.py             # ✅
     ├── test_archive.py             # ✅
@@ -264,6 +267,7 @@ class BasePixelForensicsDetector(ABC):
 - **زمینه لایه ۳:** خلاصه کیفی لایه‌های ۰ و ۲ (تاری، سند مشابه، وجود ناحیه مشکوک یا خطای لایه) به `context` داده می‌شود.
 - **آرشیو و آرتیفکت‌ها:** آرشیو فقط با `layer0_quality.analyze` (جست‌وجوی تکراری قبل از ثبت) به‌روزرسانی می‌شود؛ آرتیفکت‌ها فقط در `artifacts_dir / run_id /`. در خطای لایه ۰ آرشیو دست‌نخورده می‌ماند.
 - **ترکیب خروجی:** `scoring.score` روی خروجی ممیزی L4 اجرا و گزارش امتیازدهی‌شده در `AnalysisReport.layer4` می‌نشیند؛ `AnalysisReport.findings` تجمیع یافته‌های پنج لایه با ترتیب شدت نزولی سپس لایه صعودی (پایدار) است؛ `plain_report_fa` از `ReportComposer` ساخته می‌شود؛ `risk_score`/`risk_level`/`decision` از L4 امتیازدهی‌شده کپی می‌شوند و `created_at` UTC است.
+- **لاگ‌گیری (J3-fix، ADR-027):** کتابخانه handler نمی‌سازد؛ `logs.configure_logging` فقط از داشبورد صدا زده می‌شود. `run_analysis` کلید API را در `register_secret` ثبت می‌کند و شروع تحلیل، خطای `load_image`/ساخت کلاینت VLM، `logger.exception` با traceback در fallback هر لایه، وضعیت/زمان لایه‌ها و تصمیم/ریسک نهایی را لاگ می‌کند؛ `layer3_vlm` خطای VLM/پارس/ترمیم را لاگ می‌کند. `RedactingFormatter` سکرت‌های ثبت‌شده و الگوهای `AIza...`/`sk-...`/`Bearer ...`/`api_key=...` را در پیام و traceback ماسک می‌کند.
 
 ### گزارش فارسی (`report.py` — `ReportComposer`)
 
@@ -332,16 +336,18 @@ risk = clamp( Σ wᵢ · sᵢ + penalties , 0 , 100 )      Σ wᵢ = 1 , sᵢ �
 یک اپ Streamlit (`app.py`) با تم تیره، چیدمان راست‌به‌چپ و فونت وزیرمتن (ADR-024):
 
 - **اسکلت (J1):** `.streamlit/config.toml` تم تیره (`base="dark"`، پس‌زمینه `#0f172a`، رنگ تأکید `#38bdf8`) و `gatherUsageStats=false`؛ `app.py` CSS سراسری RTL (`direction: rtl`، `text-align: right`)، فونت `"Vazirmatn", Tahoma, sans-serif` از CDN جی‌اس‌دلیور با fallback محلی (به‌جز آیکون‌های Material؛ `code/pre` مونواسپیس و LTR)، هدر HTML شامل برچسب «ابزار کمک‌تصمیم»، عنوان سامانه و یادآوری «خروجی فقط پیشنهاد است». سایدبار در سمت چپ بومی Streamlit می‌ماند و محتوایش RTL است.
-- **تب کارشناس (J2/J3، ADR-025/026):** انتخاب منبع با `st.radio(key="source_mode")` («بارگذاری فایل» با `file_uploader(key="invoice_upload")` برای JPEG/PNG یا «انتخاب نمونه» با `selectbox(key="sample_choice")` از تصاویر پوشه `samples/`؛ نبود نمونه → `st.warning` و دکمه غیرفعال)؛ **هیچ ورودی اطلاعات ادعایی در UI نیست** (`AnalysisRequest.claim_id/declared_total/declared_date` در بک‌اند باقی می‌مانند). دکمه «تحلیل فاکتور» (`analyze_button`) تا انتخاب منبع غیرفعال. با کلیک، `build_request(*, uploaded_bytes=None, sample_path=None)` (دقیقاً یکی از `file_bytes`/`file_path`) و تنظیمات ساخته‌شده از سایدبار به `pipeline.run_analysis` داده می‌شود. نتیجه در `st.session_state["fg_report"]` (و مسیر آرتیفکت در `fg_artifacts_dir`) برای اشتراک دو تب نگه داشته می‌شود و با تغییر منبع/ورودی یا خطای تحلیل پاک می‌شود. نمایش: کارت تصمیم/امتیاز (`fg-decision-*` و نوار امتیاز `fg-score-*`) با یادآوری تصمیم انسانی، کارت‌های آماری، بلوک خلاصه فارسی (`plain_report_fa` escape شده در `.fg-report`)، حداکثر ۳ یافته اصلی از `report.findings` مرتب‌شده، و تصویر `overlay` از `artifacts_dir/run_id` (یا پیام نبود آن). خطاهای ورودی/تصویر/پیکربندی با `st.error` فارسی («تحلیل انجام نشد: ...») و بدون اثر جانبی نمایش داده می‌شوند؛ هیچ محاسبه عددی در UI انجام نمی‌شود.
-- **تب آزمایشگاه (J3، ADR-026):** کارت خلاصه اجرا؛ جدول خط لوله با وضعیت/زمان هر لایه (`durations_ms`) و مدل/حالت/`latency_ms` لایه ۳؛ وزن‌های `layer4.weights_used`؛ جدول hotspotها (bbox/امتیاز/روش)؛ تصویر heatmap تلفیقی از `layer2.heatmap_path`؛ chipهای خلاصه متادیتا، ناهنجاری‌های زمانی و جدول‌های EXIF/XMP؛ جدول سوابق تکراری `layer0.duplicate_candidates`؛ جدول آرشیو pHash از `settings.archive_path` (خرابی آرشیو → `st.warning`)؛ و expander «JSON خام گزارش» با `report.model_dump_json(indent=2)` که هیچ کلید API در آن نیست.
-- **سایدبار (J3، ADR-026):** فقط حافظه نشست (`st.session_state`) و روی پایه `Settings(_env_file=None)` (`.env` خوانده نمی‌شود): `toggle` حالت mock، `selectbox` ارائه‌دهنده (Gemini/Groq/سفارشی با `on_change` همگام‌ساز URL/مدل)، `text_input`های Base URL/نام مدل/کلید API (`type="password"`)، و expander آستانه‌ها (`blur_threshold`، `phash_duplicate_distance`، `risk_threshold_medium/high/critical`، `duplicate_penalty`، `max_invoice_age_days`). در حالت mock فیلدهای provider غیرفعال‌اند. `build_session_settings()` مقادیر session را روی پایه اعمال می‌کند (پیش‌تنظیم provider برای مقادیر خالی، fallback کلید به `base.vlm_api_key`). کلید API فقط در session می‌ماند و در HTML وضعیت/JSON/لاگ چاپ نمی‌شود؛ وضعیت سایدبار فقط فعال‌بودن mock/واقعی، مدل و ثبت‌شدن کلید را نشان می‌دهد. حالت واقعی با پیکربندی ناقص پیش از هر اثر جانبی خطای `ValueError` می‌دهد که در UI به `st.error` امن تبدیل می‌شود.
-- **بازطراحی ظاهر (J3، ADR-026):** CSS سراسری با متغیرهای `--fg-*`، پس‌زمینه گرادیانی، هدر `fg-hero` با chipها، تب‌های capsule، کانتینرهای تیره با سایه، کارت تصمیم دوستونی با نوار امتیاز، کارت‌های آماری سه‌ستونی، کارت یافته با نوار شدت، جدول‌های `.fg-table`، chip/وضعیت‌ها و breakpoint تک‌ستونی زیر ۹۰۰px؛ تم تیره `.streamlit/config.toml`، RTL، فونت وزیرمتن/Tahoma و CDN طبق ADR-024 حفظ شده‌اند.
+- **پیکربندی و حالت (J3-fix، ADR-027):** `build_settings()` = `Settings()` است تا `.env` (و override متغیرهای محیطی) خوانده شود؛ سایدبار و همه کنترل‌های تنظیمات (provider، مدل، کلید، آستانه‌ها) حذف شده‌اند و `initial_sidebar_state="collapsed"` است. نوار فقط‌خواندنی `render_mode_notice_html(settings)` حالت شبیه‌سازی، حالت واقعی با نام مدل، یا فهرست متغیرهای خالی `.env` را بدون افشای کلید نشان می‌دهد. تغییر provider/کلید/آستانه فقط با ویرایش `.env` یا متغیر محیطی انجام می‌شود و در rerun بعدی اعمال می‌شود. در `main()`، `configure_logging(settings.log_dir)` و `register_secret(settings.vlm_api_key)` صدا زده می‌شوند و شروع داشبورد لاگ می‌شود.
+- **تب کارشناس (J2/J3/J3-fix، ADR-025/026/027):** انتخاب منبع با `st.radio(key="source_mode")` («بارگذاری فایل» با `file_uploader(key="invoice_upload")` برای JPEG/PNG یا «انتخاب نمونه» با `selectbox(key="sample_choice")` از تصاویر پوشه `samples/`؛ نبود نمونه → `st.warning` و دکمه غیرفعال)؛ **هیچ ورودی اطلاعات ادعایی در UI نیست** (`AnalysisRequest.claim_id/declared_total/declared_date` در بک‌اند باقی می‌مانند). دکمه «تحلیل فاکتور» (`analyze_button`) تا انتخاب منبع غیرفعال. با کلیک، `build_request(*, uploaded_bytes=None, sample_path=None)` (دقیقاً یکی از `file_bytes`/`file_path`) و `settings` ساخته‌شده از `.env` به `pipeline.run_analysis` داده می‌شود. نتیجه در `st.session_state["fg_report"]` برای اشتراک دو تب نگه داشته می‌شود و با تغییر منبع/ورودی یا خطای تحلیل پاک می‌شود. نمایش: کارت نتیجه با **حکم صریح** (`verdict_label`: approve → «بدون نشانه تقلب»، manual_review → «نیازمند بررسی انسانی»، reject/refer_inspection → «مشکوک به تقلب») به‌همراه تصمیم پیشنهادی، سطح ریسک، امتیاز (`fg-decision-*`/`fg-score-*`) و مدل VLM، کارت‌های آماری، بلوک خلاصه فارسی (`plain_report_fa` escape شده در `.fg-report`)، **همه یافته‌ها** زیر «دلایل و یافته‌ها» (بدون سقف ۳ مورد؛ کارت هر یافته با شدت/لایه/عنوان/جزئیات)، و تصویر `overlay` از `artifacts_dir/run_id` (یا پیام نبود آن). خطاهای ورودی/تصویر/پیکربندی و سایر خطاها با `st.error` فارسی («تحلیل انجام نشد: ...»)، `st.caption` مسیر فایل لاگ و `logger.exception` (traceback در لاگ) و بدون اثر جانبی نمایش داده می‌شوند؛ هیچ محاسبه عددی در UI انجام نمی‌شود.
+- **تب آزمایشگاه (J3/J3-fix، ADR-026/027):** کارت خلاصه اجرا؛ جدول خط لوله با وضعیت/زمان هر لایه (`durations_ms`) و مدل/حالت/`latency_ms` لایه ۳؛ وزن‌های `layer4.weights_used`؛ جدول hotspotها (bbox/امتیاز/روش)؛ تصویر heatmap تلفیقی از `layer2.heatmap_path`؛ chipهای خلاصه متادیتا، ناهنجاری‌های زمانی و جدول‌های EXIF/XMP؛ جدول سوابق تکراری `layer0.duplicate_candidates`؛ جدول آرشیو pHash از `settings.archive_path` (خرابی آرشیو → `st.warning`)؛ expander «JSON خام گزارش» با `report.model_dump_json(indent=2)` که هیچ کلید API در آن نیست؛ و expander «لاگ سیستم» با مسیر فایل و `read_log_tail` (در نبود گزارش هم نمایش داده می‌شود).
+- **لاگ‌گیری (J3-fix، ADR-027):** `logs.configure_logging(settings.log_dir)` یک handler چرخشی UTF-8 (۱MB × ۳ backup) روی `logs/fraudguard.log` با `RedactingFormatter` می‌سازد و در هر rerun جایگزین handler قبلی می‌کند؛ `register_secret` سکرت‌ها را ماسک می‌کند. جزئیات در بخش Orchestrator.
+- **ظاهر (J3، ADR-026):** CSS سراسری با متغیرهای `--fg-*`، پس‌زمینه گرادیانی، هدر `fg-hero` با chipها، تب‌های capsule، کانتینرهای تیره با سایه، کارت تصمیم دوستونی با نوار امتیاز، کارت‌های آماری سه‌ستونی، کارت یافته با نوار شدت، جدول‌های `.fg-table`، chip/وضعیت‌ها، نوار حالت `.fg-mode-note`/`.fg-mode-warn` و breakpoint تک‌ستونی زیر ۹۰۰px؛ تم تیره `.streamlit/config.toml`، RTL، فونت وزیرمتن/Tahoma و CDN طبق ADR-024 حفظ شده‌اند.
 
 ## ۹. استراتژی تست
 
 - `pytest` با تصاویر ساختگی تولیدشده در کد (PIL/numpy) یا `tmp_path`؛ ریپو باینری سنگین ندارد.
 - هر لایه تست واحد دارد + تست قرارداد Pydantic + یک تست End-to-End روی سه نمونه دمو.
-- رابط کاربری با `streamlit.testing.v1.AppTest` در `tests/test_app.py`/`test_smoke.py` تست می‌شود (chdir به `tmp_path` تا `data/` و `artifacts/` پروژه دست نخورند) و هیچ درخواست شبکهای ندارد.
+- رابط کاربری با `streamlit.testing.v1.AppTest` در `tests/test_app.py`/`test_smoke.py` تست می‌شود (chdir به `tmp_path` و حذف موقت `FRAUDGUARD_*` تا `.env`/`data/`/`artifacts/`/`logs/` پروژه دست نخورند) و هیچ درخواست شبکه‌ای ندارد؛ سناریوهای J3-fix شامل تصویر با EXIF ویرایش + کلاینت VLM اسکریپت‌شده واقعی (ناسازگاری جمع)، آپلود تکراری و تشخیص آرشیو، `.env` واقعی/ناقص، و بررسی عدم درز کلید در HTML/JSON/لاگ است.
+- لاگ‌گیری در `tests/test_logs.py` تست می‌شود: idempotence، ماسک‌شدن سکرت ثبت‌شده و الگوها در پیام و traceback، خواندن tail، و ثبت traceback خطای لایه در pipeline.
 - هیچ تستی شبکه نمی‌زند: VLM همیشه mock؛ تست اختیاری provider واقعی با marker `integration` و `skipif` بدون کلید.
 - فاصله همینگ pHash و آستانه‌ها با tolerance تست می‌شوند، نه با عدد ثابت شکننده.
 - پوشش هدف: ≥ ۸۰٪ برای `layers/`, `scoring.py`, `pipeline.py`.

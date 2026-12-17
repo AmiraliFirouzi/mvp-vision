@@ -8,6 +8,7 @@ missing VLM configuration when mock mode is off) raise before side effects.
 
 from __future__ import annotations
 
+import logging
 import re
 import time
 import uuid
@@ -24,6 +25,7 @@ from fraudguard.layers import (
     layer3_vlm,
     layer4_audit,
 )
+from fraudguard.logs import register_secret
 from fraudguard.report import ReportComposer
 from fraudguard.schemas import (
     AnalysisReport,
@@ -41,6 +43,8 @@ from fraudguard.schemas import (
 from fraudguard.vlm.base import VLMClient
 from fraudguard.vlm.mock import MockVLMClient
 from fraudguard.vlm.openai_compatible import OpenAICompatibleVLMClient
+
+logger = logging.getLogger(__name__)
 
 _RUN_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
 _PLACEHOLDER_PHASH = "0" * 16
@@ -129,9 +133,11 @@ def run_analysis(
     today: date | None = None,
 ) -> AnalysisReport:
     """Run layers 0-4 sequentially, score the claim and compose the Persian report."""
+    register_secret(settings.vlm_api_key)
     if run_id is None:
         run_id = uuid.uuid4().hex
     elif not _RUN_ID_PATTERN.fullmatch(run_id):
+        logger.warning("analysis rejected: invalid run_id")
         raise ValueError("run_id must match [A-Za-z0-9_-]+")
 
     if request.file_bytes is not None:
@@ -144,9 +150,30 @@ def run_analysis(
         raw = path.read_bytes()
         filename = path.name
 
-    info, rgb = load_image(raw, settings)
+    logger.info(
+        "analysis start run_id=%s filename=%s bytes=%d mock=%s model=%s",
+        run_id,
+        filename,
+        len(raw),
+        settings.vlm_mock_mode,
+        settings.vlm_model or "-",
+    )
+    try:
+        info, rgb = load_image(raw, settings)
+    except Exception:
+        logger.exception("image load failed run_id=%s filename=%s", run_id, filename)
+        raise
     mime_type = _MIME_TYPES[info.format]
-    vlm_client = client if client is not None else _build_vlm_client(settings)
+    try:
+        vlm_client = client if client is not None else _build_vlm_client(settings)
+    except Exception:
+        logger.exception(
+            "VLM client setup failed run_id=%s mock=%s model=%s",
+            run_id,
+            settings.vlm_mock_mode,
+            settings.vlm_model or "-",
+        )
+        raise
     active_archive = archive if archive is not None else PhashArchive(settings.archive_path)
 
     started = time.perf_counter()
@@ -155,6 +182,7 @@ def run_analysis(
             rgb, active_archive, settings, doc_id=run_id, filename=filename
         )
     except Exception:
+        logger.exception("layer0 failed run_id=%s; using error fallback", run_id)
         layer0 = _fallback_layer0()
     duration0 = _elapsed_ms(started)
 
@@ -162,6 +190,7 @@ def run_analysis(
     try:
         layer1 = layer1_metadata.analyze(raw, filename=filename)
     except Exception:
+        logger.exception("layer1 failed run_id=%s; using error fallback", run_id)
         layer1 = _fallback_layer1()
     duration1 = _elapsed_ms(started)
 
@@ -169,6 +198,7 @@ def run_analysis(
     try:
         layer2 = layer2_pixel.analyze(rgb, settings, run_id=run_id)
     except Exception:
+        logger.exception("layer2 failed run_id=%s; using error fallback", run_id)
         layer2 = _fallback_layer2()
     duration2 = _elapsed_ms(started)
 
@@ -179,6 +209,7 @@ def run_analysis(
             raw, client=vlm_client, context=context, mime_type=mime_type
         )
     except Exception:
+        logger.exception("layer3 failed run_id=%s; using error fallback", run_id)
         layer3 = _fallback_layer3(vlm_client)
     duration3 = _elapsed_ms(started)
 
@@ -192,9 +223,29 @@ def run_analysis(
             max_age_days=settings.max_invoice_age_days,
         )
     except Exception:
+        logger.exception("layer4 failed run_id=%s; using error fallback", run_id)
         layer4 = Layer4Report(status=LayerStatus.ERROR)
     duration4 = _elapsed_ms(started)
 
+    durations = {
+        "layer0": duration0,
+        "layer1": duration1,
+        "layer2": duration2,
+        "layer3": duration3,
+        "layer4": duration4,
+    }
+    logger.info(
+        "layers completed run_id=%s statuses=%s durations_ms=%s",
+        run_id,
+        {
+            "layer0": layer0.status.value,
+            "layer1": layer1.status.value,
+            "layer2": layer2.status.value,
+            "layer3": layer3.status.value,
+            "layer4": layer4.status.value,
+        },
+        durations,
+    )
     scored = scoring.score(layer0, layer1, layer2, layer3, layer4, settings)
     plain_report = ReportComposer().compose(
         layer0=layer0,
@@ -204,7 +255,7 @@ def run_analysis(
         layer4=scored,
         claim_id=request.claim_id,
     )
-    return AnalysisReport(
+    report = AnalysisReport(
         run_id=run_id,
         created_at=datetime.now(UTC),
         claim_id=request.claim_id,
@@ -218,11 +269,14 @@ def run_analysis(
         risk_level=scored.risk_level,
         decision=scored.decision,
         plain_report_fa=plain_report,
-        durations_ms={
-            "layer0": duration0,
-            "layer1": duration1,
-            "layer2": duration2,
-            "layer3": duration3,
-            "layer4": duration4,
-        },
+        durations_ms=durations,
     )
+    logger.info(
+        "analysis done run_id=%s decision=%s risk_level=%s risk_score=%.2f findings=%d",
+        run_id,
+        report.decision.value,
+        report.risk_level.value,
+        report.risk_score,
+        len(report.findings),
+    )
+    return report

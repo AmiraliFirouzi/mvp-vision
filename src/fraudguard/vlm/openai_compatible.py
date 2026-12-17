@@ -7,6 +7,7 @@ from typing import Any
 
 from openai import OpenAI
 
+from fraudguard.config import missing_vlm_fields
 from fraudguard.vlm.base import VLMClient, VLMError
 
 
@@ -25,8 +26,9 @@ class OpenAICompatibleVLMClient(VLMClient):
         max_retries: int = 1,
         client: Any | None = None,
     ) -> None:
-        if not base_url.strip() or not api_key.strip() or not model.strip():
-            raise ValueError("base_url, api_key and model must be non-empty")
+        missing = missing_vlm_fields(base_url=base_url, api_key=api_key, model=model)
+        if missing:
+            raise ValueError("VLM configuration incomplete; missing: " + ", ".join(missing))
         self.model = model
         if client is None:
             client = OpenAI(
