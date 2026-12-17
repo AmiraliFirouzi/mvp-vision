@@ -5,6 +5,7 @@ import io
 import json
 import os
 from datetime import UTC, date, datetime
+from decimal import Decimal
 from pathlib import Path
 from types import ModuleType
 
@@ -274,6 +275,31 @@ def test_build_request_maps_sources_without_claim_fields() -> None:
         app.build_request()
     with pytest.raises(ValueError, match="exactly one"):
         app.build_request(uploaded_bytes=b"x", sample_path=Path("a.jpg"))
+
+
+def test_claim_input_parsing_and_build_request_with_claims() -> None:
+    assert app.parse_claim_total(None) is None
+    assert app.parse_claim_total("   ") is None
+    assert app.parse_claim_total("۲۵۰٬۰۰۰ ریال") == Decimal("250000")
+    with pytest.raises(ValueError, match="مبلغ ادعاشده"):
+        app.parse_claim_total("نامشخص")
+    assert app.normalize_claim_date(None) is None
+    assert app.normalize_claim_date("   ") is None
+    assert app.normalize_claim_date(" 1405/09/26 ") == "1405/09/26"
+
+    request = app.build_request(
+        uploaded_bytes=b"image-bytes",
+        declared_total=Decimal("250000"),
+        declared_date="1405/09/26",
+    )
+    assert request.declared_total == Decimal("250000")
+    assert request.declared_date == "1405/09/26"
+    sample = app.build_request(
+        sample_path=Path("samples/a.jpg"),
+        declared_total=Decimal("100"),
+    )
+    assert sample.declared_total == Decimal("100")
+    assert sample.declared_date is None
 
 
 def test_list_sample_files_filters_images_and_sorts(tmp_path: Path) -> None:
@@ -609,11 +635,17 @@ def test_app_initial_layout_has_no_settings_controls_and_shows_logs(
     assert [tab.label for tab in at.tabs] == [app.TAB_EXPERT, app.TAB_LAB]
     assert len(at.toggle) == 0
     assert len(at.slider) == 0
-    assert len(at.text_input) == 0
     assert len(at.selectbox) == 0
+    assert {
+        item.label: item.value for item in at.text_input
+    } == {
+        "مبلغ ادعاشده توسط بیمه‌گذار": "",
+        "تاریخ حادثه/ادعا": "",
+    }
 
     expander_labels = [expander.label for expander in at.expander]
     assert "لاگ سیستم" in expander_labels
+    assert "تطبیق با ادعای ثبت‌شده کاربر (اختیاری)" in expander_labels
     assert all("آستانه" not in label for label in expander_labels)
     assert all("اطلاعات ادعا" not in label for label in expander_labels)
 
@@ -709,6 +741,64 @@ def test_upload_mock_analyzes_and_renders_verdict_all_reasons_and_lab(
     assert f"analysis done run_id={data['run_id']}" in log_text
     assert "api_key_set=False" in log_text
     assert at.code[-1].value in log_text
+
+
+def test_claim_amount_mismatch_in_ui_yields_fraud_reject_verdict(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    secret = "sk-claim-secret-123456"
+    dotenv = (
+        "FRAUDGUARD_VLM_MOCK_MODE=false\n"
+        "FRAUDGUARD_VLM_BASE_URL=https://example.invalid/v1\n"
+        f"FRAUDGUARD_VLM_API_KEY={secret}\n"
+        "FRAUDGUARD_VLM_MODEL=gemini-test-model\n"
+    )
+    payload = json.dumps(
+        {
+            "extraction": {
+                "vendor_name": "داروخانه نمونه",
+                "invoice_number": "A-123",
+                "issue_date_raw": date.today().isoformat(),
+                "items": [
+                    {
+                        "description": "قرص استامینوفن",
+                        "quantity": "1",
+                        "unit_price": "250000",
+                        "line_total": "250000",
+                    }
+                ],
+                "declared_total": "250000",
+                "stamps": [],
+                "handwritten": False,
+            },
+            "narrative_fa": "سند سالم به نظر می‌رسد.",
+        },
+        ensure_ascii=False,
+    )
+    at = _run_app(
+        monkeypatch, tmp_path, dotenv=dotenv, real_client_response=payload
+    )
+    at.file_uploader(key="invoice_upload").set_value(
+        ("factor.jpg", _invoice_image(), "image/jpeg")
+    ).run()
+    assert at.text_input(key="claim_total_input").value == ""
+    assert at.text_input(key="claim_date_input").value == ""
+
+    at.text_input(key="claim_total_input").set_value("300,000").run()
+    at.button(key="analyze_button").click().run()
+
+    assert not at.exception
+    assert len(at.error) == 0
+    raw_json, data = _json_code(at)
+    codes = {finding["code"] for finding in data["findings"]}
+    assert "L4_CLAIM_TOTAL_MISMATCH" in codes
+    assert data["decision"] == "reject"
+    joined = _markdown(at)
+    assert app.verdict_label(Decision.REJECT) == "مشکوک به تقلب"
+    assert "مشکوک به تقلب" in joined
+    assert "L4_CLAIM_TOTAL_MISMATCH" in joined
+    assert secret not in raw_json
+    assert secret not in joined
 
 
 def test_sample_selection_persists_result_and_clears_on_input_change(

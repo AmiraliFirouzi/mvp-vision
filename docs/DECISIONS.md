@@ -497,3 +497,19 @@
 5. **تست‌ها:** کاغذ عکس‌برداری‌شده مصنوعی (گرادیان نور + نویز دوربین σ=2.5) با وصله تخت ۲۰×۱۵ رنگ Paint → هسته وصله در `DocumentErasureDetector` روشن، بیرون آن صفر و hotspot روش `erasure` در L2؛ تصویر سفید خالص و فاکتور چاپی دیجیتال تمیز → نقشه/امتیاز صفر و `pixel_risk == 0.0`؛ کاغذ عکس‌برداری‌شده تمیز بدون وصله → `pixel_risk == 0.0`؛ فیلتر نوار باریک ۸۰×۳ عمودی و افقی با نسبت > ۱۰؛ آستانه ۰٫۴۰ با قله صرفاً SRM/زیر آستانه؛ عدم تطابق shape با erasure؛ قطعیت detector. مجموع ۴۴۰ تست passed (+۱ integration deselected)، `ruff check .` پاک.
 
 **پیامد:** وصله‌های تخت Paint در عکس‌های کاغذی حتی وقتی ELA/SRM ضعیف‌اند از مسیر `erasure` دیده می‌شوند، در حالی که اسناد دیجیتال/چاپی تمیز همچنان `pixel_risk=0` می‌گیرند و خطوط باریک جدول/لبه کاغذ hotspot نمی‌سازند. محدودیت: وصله‌های هم‌رنگ با پس‌زمینه یا بسیار کوچک‌تر از حداقل مساحت/هسته تخت قابل تشخیص نیستند.
+
+---
+
+## ADR-033 — بررسی ناهمخوانی EXIF Thumbnail در L1 و بازگرداندن اختیاری «مبلغ/تاریخ ادعای کاربر» در UI (Phase 5 / P2)
+
+**وضعیت:** Accepted · 2026-12-17
+
+**زمینه:** ابزارهای قدیمی‌تر یا موبایل گاهی تصویر اصلی را ویرایش می‌کنند اما thumbnail داخل EXIF IFD1 همان تصویر قبل از ویرایش می‌ماند؛ مقایسه pHash آن‌ها شاهد قوی ویرایش است. همچنین در J3 ورودی‌های ادعای بیمه‌گذار از UI حذف شده بود و امکان تست `L4_CLAIM_TOTAL_MISMATCH`/`L4_DATE_MISMATCH` در داشبورد نبود.
+
+**تصمیم:**
+
+1. **بررسی thumbnail (`layers/layer1_metadata.py`):** ثابت `THUMBNAIL_MISMATCH_DISTANCE = 12`؛ `_thumbnail_mismatch(raw)` تگ‌های IFD1 (`0x0201` JPEGInterchangeFormat و `0x0202` طول) را از `img.getexif().get_ifd(-1)` می‌خواند، بایت‌های thumbnail را از `img.info["exif"]` (با در نظر گرفتن پیشوند `Exif\x00\x00`) استخراج می‌کند، pHash تصویر اصلی و thumbnail را با `imaging.compute_phash` محاسبه و فاصله همینگ را با `hamming_distance` می‌سنجد. اگر فاصله `> 12` باشد یافته `L1_THUMBNAIL_MISMATCH` با شدت `HIGH`، `layer=1` و `evidence={"hamming_distance", "main_phash", "thumbnail_phash"}` ثبت می‌شود. نبود thumbnail یا thumbnail خراب/خارج از محدوده بدون خطا نادیده گرفته می‌شود و `metadata_state` تغییر نمی‌کند.
+2. **UI اختیاری ادعا (`app.py`):** expander جمع‌وجور «تطبیق با ادعای ثبت‌شده کاربر (اختیاری)» (`expanded=False`) زیر بخش آپلود/نمونه با دو `st.text_input` کلیددار `claim_total_input` («مبلغ ادعاشده توسط بیمه‌گذار») و `claim_date_input` («تاریخ حادثه/ادعا») و `on_change=_clear_on_input_change`. خالی بودن هر دو دقیقاً رفتار قبلی را حفظ می‌کند. `parse_claim_total` با `parse_money` مبلغ فارسی/عربی/لاتین/واحددار را به `Decimal` تبدیل می‌کند (ورودی نامعتبر → `ValueError` فارسی و مسیر خطای موجود بدون اثر جانبی) و `normalize_claim_date` رشته تاریخ را trim می‌کند (اعتبار تاریخ در L4 بررسی می‌شود). `build_request(..., declared_total=None, declared_date=None)` مقادیر را به `AnalysisRequest` می‌رساند.
+3. **تست‌ها:** `test_layer1_metadata.py` با سازنده EXIF دستی شامل IFD1 (thumbnail متفاوت → `L1_THUMBNAIL_MISMATCH` HIGH؛ thumbnail ساخته‌شده از خود تصویر اصلی → بدون یافته)؛ `test_app.py` (پیش‌فرض خالی دو فیلد در چیدمان اولیه، `parse_claim_total`/`normalize_claim_date`/`build_request` با ادعا، و سناریوی AppTest با VLM اسکریپت‌شده و مبلغ ادعای مغایر `300,000` در برابر سند `250,000` → `L4_CLAIM_TOTAL_MISMATCH`، تصمیم `reject` و verdict «مشکوک به تقلب»). مجموع ۴۴۴ تست passed (+۱ integration deselected)، `ruff check .` پاک.
+
+**پیامد:** دست‌کاری تصویر اصلی بدون به‌روزرسانی thumbnail با یافته HIGH قابل مشاهده است و کارشناس می‌تواند بدون شلوغ شدن UI، ادعای مبلغ/تاریخ بیمه‌گذار را برای تطبیق با سند وارد کند؛ در حالت خالی هیچ تغییری در رفتار یا تست‌های قبلی نیست.

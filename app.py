@@ -15,7 +15,7 @@ from fraudguard.archive import ArchiveError, PhashArchive
 from fraudguard.config import Settings, missing_vlm_fields
 from fraudguard.imaging import UnreadableImageError
 from fraudguard.logs import LOG_FILE_NAME, configure_logging, read_log_tail, register_secret
-from fraudguard.persian import format_money_fa, to_persian_digits
+from fraudguard.persian import format_money_fa, parse_money, to_persian_digits
 from fraudguard.pipeline import run_analysis
 from fraudguard.schemas import (
     AnalysisReport,
@@ -907,16 +907,38 @@ def render_mode_notice_html(settings: Settings) -> str:
     )
 
 
+def parse_claim_total(value: str | None) -> Decimal | None:
+    """Parse an optional user-claimed amount; blank means no claim."""
+    if value is None or not value.strip():
+        return None
+    parsed = parse_money(value.strip())
+    if parsed is None:
+        raise ValueError("مبلغ ادعاشده معتبر نیست؛ لطفاً یک مبلغ عددی وارد کنید.")
+    return parsed
+
+
+def normalize_claim_date(value: str | None) -> str | None:
+    if value is None or not value.strip():
+        return None
+    return value.strip()
+
+
 def build_request(
     *,
     uploaded_bytes: bytes | None = None,
     sample_path: Path | None = None,
+    declared_total: Decimal | None = None,
+    declared_date: str | None = None,
 ) -> AnalysisRequest:
     if (uploaded_bytes is None) == (sample_path is None):
         raise ValueError("provide exactly one of uploaded_bytes or sample_path")
+    claims: dict[str, object] = {
+        "declared_total": declared_total,
+        "declared_date": declared_date,
+    }
     if uploaded_bytes is not None:
-        return AnalysisRequest(file_bytes=uploaded_bytes)
-    return AnalysisRequest(file_path=sample_path)
+        return AnalysisRequest(file_bytes=uploaded_bytes, **claims)
+    return AnalysisRequest(file_path=sample_path, **claims)
 
 
 def list_sample_files(samples_dir: Path) -> list[Path]:
@@ -1399,6 +1421,24 @@ def render_expert_tab(settings: Settings) -> None:
                     "در حالت «بارگذاری فایل» فایل خود را انتخاب کنید."
                 )
 
+        with st.expander("تطبیق با ادعای ثبت‌شده کاربر (اختیاری)", expanded=False):
+            st.caption(
+                "اگر خالی بماند فقط خود سند تحلیل می‌شود؛ در صورت پر شدن، مغایرت مبلغ "
+                "و تاریخ ادعا با سند در لایه ۴ بررسی می‌شود."
+            )
+            claim_total_input = st.text_input(
+                "مبلغ ادعاشده توسط بیمه‌گذار",
+                key="claim_total_input",
+                placeholder="مثلاً ۲۵۰٬۰۰۰ ریال",
+                on_change=_clear_on_input_change,
+            )
+            claim_date_input = st.text_input(
+                "تاریخ حادثه/ادعا",
+                key="claim_date_input",
+                placeholder="مثلاً ۱۴۰۵/۰۹/۲۶",
+                on_change=_clear_on_input_change,
+            )
+
         has_source = uploaded_bytes is not None or sample_path is not None
         analyze_clicked = st.button(
             "تحلیل فاکتور",
@@ -1414,7 +1454,12 @@ def render_expert_tab(settings: Settings) -> None:
 
     if analyze_clicked and has_source:
         try:
-            request = build_request(uploaded_bytes=uploaded_bytes, sample_path=sample_path)
+            request = build_request(
+                uploaded_bytes=uploaded_bytes,
+                sample_path=sample_path,
+                declared_total=parse_claim_total(claim_total_input),
+                declared_date=normalize_claim_date(claim_date_input),
+            )
             with st.spinner("در حال تحلیل فاکتور..."):
                 new_report = run_analysis(request, settings=settings)
         except (UnreadableImageError, FileNotFoundError, ValueError) as exc:

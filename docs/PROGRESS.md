@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | آخرین به‌روزرسانی | 2026-12-17 |
-| قدم فعال | برنامه ۶ فازی `docs/PENDING_FIXES.md` — **Phase 1 تا Phase 4 (ADR-029..032) کامل**؛ ۴۴۰ تست سبز |
-| وضعیت کلی | ۴۴۰ تست سبز (+۱ integration deselected): Phase 1 (کف حکم Fail-Safe + حذف جمع همه‌یا‌هیچ + متن دقیق گزارش، ADR-029)، Phase 2 (اسناد متنوع بیمه: `DocumentType`، فیلدهای مالی چندسطحی، سهم ردیف، معادلات L4 و سند غیرمالی، ADR-030)، Phase 3 (VLM بازرس بصری: `VisualAnomaly` → `L3_*`، context کامل L0+L1+L2، prompt ضدتصحیح، `vlm_max_tokens=2048`/timeout 60، ADR-031) و Phase 4 (`DocumentErasureDetector` + ادغام سه‌سیگناله `erasure`/آستانه ۰٫۴۰/فیلتر نسبت ابعاد، ADR-032)؛ ریپوی عمومی GitHub: `AmiraliFirouzi/mvp-vision` |
+| قدم فعال | برنامه ۶ فازی `docs/PENDING_FIXES.md` — **Phase 1 تا Phase 5 (ADR-029..033) کامل**؛ ۴۴۴ تست سبز |
+| وضعیت کلی | ۴۴۴ تست سبز (+۱ integration deselected): Phase 1 (کف حکم Fail-Safe + حذف جمع همه‌یا‌هیچ + متن دقیق گزارش، ADR-029)، Phase 2 (اسناد متنوع بیمه، ADR-030)، Phase 3 (VLM بازرس بصری، ADR-031)، Phase 4 (`DocumentErasureDetector` + ادغام سه‌سیگناله L2، ADR-032) و Phase 5 (ناهمخوانی EXIF Thumbnail در L1 + expander اختیاری ادعای کاربر در UI، ADR-033)؛ ریپوی عمومی GitHub: `AmiraliFirouzi/mvp-vision` |
 
 راهنما: ✅ Done · 🟡 In Progress · ⬜ Todo · ⛔ Blocked
 
@@ -124,7 +124,7 @@
 | Phase 2 (P1) | اسناد متنوع بیمه (داروخانه/بیمارستان/تعمیرگاه/پلیس) + `DocumentType` + معادلات چندسطحی L4 (ADR-030) | `schemas.py`, `layers/layer4_audit.py`, `layers/layer3_vlm.py`, `vlm/mock.py`, `scoring.py` | +۱۹ تست در `test_schemas.py`, `test_layer4_audit.py`, `test_layer3_vlm.py`, `test_vlm.py`, `test_scoring.py`, `test_pipeline_e2e.py` — مجموع ۴۱۱ passed | ✅ Done |
 | Phase 3 (P1) | VLM بازرس بصری: `VisualAnomaly`، context کامل L0+L1+L2، prompt ضدتصحیح، `vlm_max_tokens`/timeout (ADR-031) | `schemas.py`, `pipeline.py`, `layers/layer3_vlm.py`, `config.py`, `.env.example`, `vlm/openai_compatible.py`, `vlm/mock.py`, `scoring.py` | +۱۴ تست در `test_schemas.py`, `test_config.py`, `test_vlm.py`, `test_layer3_vlm.py`, `test_scoring.py`, `test_pipeline_e2e.py` و به‌روزرسانی `test_app.py` — مجموع ۴۲۵ passed | ✅ Done |
 | Phase 4 (P2) | `DocumentErasureDetector` + fusion سه‌سیگناله + آستانه ۰٫۴۰ و فیلتر نسبت ابعاد (ADR-032) | `pixel/inpaint.py`, `pixel/fusion.py`, `layers/layer2_pixel.py` | +۱۵ تست در `test_pixel.py`, `test_layer2_pixel.py` — مجموع ۴۴۰ passed | ✅ Done |
-| Phase 5 (P2) | EXIF Thumbnail Mismatch در L1 + expander اختیاری ادعای کاربر در UI (ADR-033) | `layers/layer1_metadata.py`, `app.py` | طبق `PENDING_FIXES.md` | ⬜ |
+| Phase 5 (P2) | EXIF Thumbnail Mismatch در L1 + expander اختیاری ادعای کاربر در UI (ADR-033) | `layers/layer1_metadata.py`, `app.py` | +۴ تست در `test_layer1_metadata.py`, `test_app.py` و به‌روزرسانی چیدمان اولیه — مجموع ۴۴۴ passed | ✅ Done |
 | Phase 6 (J4+J6) | ۴ نمونه دمو واقع‌گرایانه + `scripts/make_demo_samples.py` + `test_demo_samples.py` + به‌روزرسانی اسناد | `scripts/`, `samples/`, `tests/`, `docs/` | طبق `PENDING_FIXES.md` | ⬜ |
 
 ## گزارش اجرای تست‌ها
@@ -212,5 +212,7 @@
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | Phase 3 (ADR-031) |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest -o addopts="-m 'not integration'" -q` | **440 passed, 1 deselected** in 9.53s | Phase 4 (P2، ADR-032): `DocumentErasureDetector` روی کاغذ عکس‌برداری‌شده با وصله تخت ۲۰×۱۵ Paint، صفر ماندن روی سند دیجیتال/چاپی تمیز و کاغذ تمیز، ادغام سه‌سیگناله با `method="erasure"`، آستانه ۰٫۴۰ سخت‌گیرانه، فیلتر نوار باریک نسبت ابعاد > ۱۰ و عدم تطابق shape |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | Phase 4 (ADR-032) |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest -o addopts="-m 'not integration'" -q` | **444 passed, 1 deselected** in 10.14s | Phase 5 (P2، ADR-033): `L1_THUMBNAIL_MISMATCH` (HIGH) برای thumbnail متفاوت EXIF و بدون یافته برای thumbnail یکسان؛ فیلدهای خالی پیش‌فرض ادعا + parse مبلغ/تاریخ در `app.py` + سناریوی AppTest مبلغ ادعای مغایر → `L4_CLAIM_TOTAL_MISMATCH`، `reject` و «مشکوک به تقلب» |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | Phase 5 (ADR-033) |
 
 > پس از هر قدم، یک ردیف جدید با خروجی خلاصه pytest اضافه شود (تعداد passed/failed و زمان).

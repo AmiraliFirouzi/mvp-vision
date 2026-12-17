@@ -11,9 +11,10 @@ import xml.etree.ElementTree as ET
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import numpy as np
 from PIL import Image, UnidentifiedImageError
 
-from fraudguard.imaging import UnreadableImageError
+from fraudguard.imaging import UnreadableImageError, compute_phash, hamming_distance
 from fraudguard.schemas import (
     Finding,
     Layer1Report,
@@ -25,6 +26,7 @@ from fraudguard.schemas import (
 
 MAX_TIMESTAMP_DELTA = timedelta(hours=24)
 MIN_YEAR = 2000
+THUMBNAIL_MISMATCH_DISTANCE = 12
 
 _EXIF_TAGS: dict[int, str] = {
     270: "ImageDescription",
@@ -126,6 +128,27 @@ def analyze(raw: bytes, *, filename: str | None = None) -> Layer1Report:
                 layer=1,
             )
         )
+    thumbnail = _thumbnail_mismatch(raw)
+    if thumbnail is not None:
+        main_phash, thumbnail_phash, distance = thumbnail
+        findings.append(
+            Finding(
+                code="L1_THUMBNAIL_MISMATCH",
+                severity=Severity.HIGH,
+                title_fa="ناهمخوانی تصویر بندانگشتی EXIF با تصویر اصلی",
+                detail_fa=(
+                    "تصویر بندانگشتی ذخیره‌شده در EXIF با تصویر اصلی هماهنگ نیست "
+                    f"(فاصله همینگ {distance} از ۶۴)؛ این نشانه قوی ویرایش تصویر اصلی "
+                    "بدون به‌روزرسانی thumbnail است."
+                ),
+                evidence={
+                    "hamming_distance": distance,
+                    "main_phash": main_phash,
+                    "thumbnail_phash": thumbnail_phash,
+                },
+                layer=1,
+            )
+        )
 
     return Layer1Report(
         status=LayerStatus.WARNING if findings else LayerStatus.OK,
@@ -166,6 +189,52 @@ def _read_exif_and_xmp(raw: bytes) -> tuple[dict[str, str], dict[str, str]]:
     except (UnidentifiedImageError, Image.DecompressionBombError, OSError) as exc:
         raise UnreadableImageError(f"cannot read image metadata: {exc}") from exc
     return exif, _parse_xmp(xmp_raw)
+
+
+def _thumbnail_mismatch(raw: bytes) -> tuple[str, str, int] | None:
+    """Compare the main image pHash with any JPEG thumbnail embedded in EXIF IFD1."""
+    try:
+        with Image.open(io.BytesIO(raw)) as img:
+            ifd1 = img.getexif().get_ifd(-1)
+            offset = ifd1.get(0x0201)
+            length = ifd1.get(0x0202)
+            if (
+                not isinstance(offset, int)
+                or not isinstance(length, int)
+                or offset <= 0
+                or length <= 0
+            ):
+                return None
+            blob = img.info.get("exif")
+            if not isinstance(blob, (bytes, bytearray)):
+                return None
+            base = 6 if bytes(blob[:6]) == b"Exif\x00\x00" else 0
+            start = base + offset
+            end = start + length
+            if start < 0 or end > len(blob):
+                return None
+            thumbnail_bytes = bytes(blob[start:end])
+            main_rgb = np.asarray(img.convert("RGB"), dtype=np.uint8)
+            with Image.open(io.BytesIO(thumbnail_bytes)) as thumbnail_img:
+                thumbnail_rgb = np.asarray(thumbnail_img.convert("RGB"), dtype=np.uint8)
+    except (
+        UnidentifiedImageError,
+        Image.DecompressionBombError,
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+    ):
+        return None
+    try:
+        main_phash = compute_phash(main_rgb)
+        thumbnail_phash = compute_phash(thumbnail_rgb)
+    except ValueError:
+        return None
+    distance = hamming_distance(main_phash, thumbnail_phash)
+    if distance <= THUMBNAIL_MISMATCH_DISTANCE:
+        return None
+    return main_phash, thumbnail_phash, distance
 
 
 def _parse_xmp(xmp_raw: object) -> dict[str, str]:
