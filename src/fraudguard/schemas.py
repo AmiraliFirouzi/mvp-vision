@@ -89,6 +89,63 @@ class Finding(StrictModel):
     layer: int = Field(ge=0, le=4)
 
 
+class EvidenceItem(StrictModel):
+    """Standard evidence item produced by a classical detector or VLM sub-check.
+
+    ``status`` uses :class:`CheckStatus`; ``raw_metrics`` keeps method-specific
+    numbers for internal review/VLM-B; ``applicable``/``applicability_reason_fa``
+    and ``limitations_fa`` record whether and how far the method applied
+    (zero-training plan §5.2).
+    """
+
+    evidence_id: str = Field(min_length=1)
+    source: str = Field(min_length=1)
+    code: str = Field(min_length=1)
+    status: CheckStatus
+    severity: Severity
+    summary_fa: str
+    raw_metrics: dict[str, Any] = Field(default_factory=dict)
+    bbox: tuple[int, int, int, int] | None = None
+    image_artifact_path: str | None = None
+    applicable: bool = True
+    applicability_reason_fa: str | None = None
+    limitations_fa: str | None = None
+
+    @field_validator("evidence_id", "source", "code")
+    @classmethod
+    def _non_blank_identifier(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("identifier fields must not be blank")
+        return value
+
+    @field_validator("bbox")
+    @classmethod
+    def _valid_bbox(
+        cls, value: tuple[int, int, int, int] | None
+    ) -> tuple[int, int, int, int] | None:
+        if value is None:
+            return None
+        x, y, w, h = value
+        if x < 0 or y < 0 or w <= 0 or h <= 0:
+            raise ValueError("bbox must be (x, y, w, h) with x,y >= 0 and w,h > 0")
+        return value
+
+    @model_validator(mode="after")
+    def _applicability_consistent(self) -> Self:
+        if not self.applicable and not (self.applicability_reason_fa or "").strip():
+            raise ValueError(
+                "applicability_reason_fa is required when applicable is False"
+            )
+        if self.status is CheckStatus.NOT_APPLICABLE:
+            if self.applicable:
+                raise ValueError("NOT_APPLICABLE evidence must set applicable=False")
+            if not (self.applicability_reason_fa or "").strip():
+                raise ValueError(
+                    "NOT_APPLICABLE evidence requires applicability_reason_fa"
+                )
+        return self
+
+
 class AnalysisRequest(StrictModel):
     file_path: Path | None = None
     file_bytes: bytes | None = None

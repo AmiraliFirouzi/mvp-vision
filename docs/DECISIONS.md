@@ -1016,3 +1016,18 @@
 7. **بارگذاری/نمایش عمومی:** هنوز API عمومی وجود ندارد؛ داشبورد Streamlit طبق ADR-050 فقط ابزار تست داخلی است و JSON خام گزارش را از حافظه نشان می‌دهد (نه پاسخ خام VLM). در مرحلهٔ ۵، مسیر عمومی فقط `PublicResult` را برمی‌گرداند و هیچ پاسخ خام/Prompt/آستانه‌ای را افشا نمی‌کند.
 
 **پیامد:** آرتیفکت‌های ذخیره‌شده دیگر PII خام (نام، کد ملی، شرح اقلام/روایت) را در `report.json` و `vlm_raw.json` نگه نمی‌دارند، پاسخ خام VLM به‌صورت پیش‌فرض ذخیره نمی‌شود، لاگ‌ها PII ندارند، کلید API جایی نوشته نمی‌شود و آرتیفکت‌های کهنه‌تر از ۳۰ روز به‌طور خودکار پاک می‌شوند. ریسک/محدودیت: کسی که برای دیباگ به پاسخ خام کامل نیاز دارد باید موقتاً `store_raw_vlm=true` کند و ماسک‌شده می‌بیند؛ متن آزاد `detail_fa`/`title_fa` از VLM فقط از نظر الگوی کد ملی پاک می‌شود و نام‌های احتمالی داخل آن‌ها به‌صورت عمومی قابل تشخیص نیستند (نarrative/description کامل ماسک می‌شوند)؛ گروه‌های بررسی داخلی در مرحلهٔ ۵ به نسخهٔ کامل و دسترسی‌کنترل‌شده نیاز خواهند داشت که در طراحی API/ذخیره‌سازی امن لحاظ می‌شود.
+
+## ADR-056 — افزودن قرارداد استاندارد `EvidenceItem` (مرحلهٔ ۲.۱ سند، WIP=1)
+
+**وضعیت:** Accepted · 2026-12-18
+
+**زمینه:** مرحلهٔ ۲ سند جدید «استانداردسازی شواهد» است و اولین گام آن (بخش ۱۶ «مرحلهٔ دوم: ۱. افزودن `EvidenceItem`») تعریف قرارداد استاندارد شواهد در `schemas.py` است؛ بخش ۵.۲ فیلدهای آن را مشخص کرده و تصریح می‌کند Schemaهای موازی ساخته نشوند و تغییرات با مدل‌های موجود سازگار باشند. مرحلهٔ ۱ کامل شده بود (۵۸۴ تست سبز) و `CheckStatus` از ADR-054 در `schemas.py` آماده است.
+
+**تصمیم:**
+
+1. در `schemas.py` مدل `EvidenceItem(StrictModel)` با فیلدهای قرارداد بخش ۵.۲ اضافه شد: `evidence_id`, `source`, `code` (رشته‌های غیرخالی؛ `Field(min_length=1)` + validator غیر blank)، `status: CheckStatus`، `severity: Severity` (الزامی)، `summary_fa: str`، `raw_metrics: dict[str, Any] = {}`، `bbox: tuple[int,int,int,int] | None = None`، `image_artifact_path: str | None = None`، `applicable: bool = True`، `applicability_reason_fa: str | None = None`، `limitations_fa: str | None = None`. مدل از `StrictModel` (`extra="forbid"`) ارث می‌برد تا فیلد اضافه رد شود.
+2. اعتبارسنجی‌ها: `bbox` در صورت وجود باید `(x, y, w, h)` با `x,y >= 0` و `w,h > 0` باشد (هم‌راستا با `Hotspot.bbox`)؛ اگر `applicable=False` باشد `applicability_reason_fa` غیرخالی الزامی است؛ اگر `status=NOT_APPLICABLE` باشد `applicable` باید `False` و `applicability_reason_fa` غیرخالی باشد (وضعیت‌های `ERROR`/`SKIPPED`/`PASSED`/`FOUND` با `applicable=True` مجازند و `ERROR` به‌معنای شکست اجرای روش قابل‌اجراست).
+3. **تست‌ها (`tests/test_schemas.py`، ۱۱ تست جدید):** `test_evidence_item_round_trip_and_defaults` (round-trip JSON، حفظ `raw_metrics`/`bbox` و پیش‌فرض‌های minimal)؛ `test_evidence_item_rejects_invalid_values` (پارامتری: شناسه/منبع/کد خالی/فاصله، status/severity نامعتبر، bbox منفی/صفر/منفی در h)؛ `test_evidence_item_rejects_unknown_fields`؛ `test_evidence_item_applicability_consistency` (رد `applicable=False` بدون دلیل، رد `NOT_APPLICABLE` با `applicable=True` یا بدون دلیل، پذیرش `NOT_APPLICABLE` با دلیل و `ERROR` با `applicable=True`). مجموع **۵۹۵ passed + ۱ deselected** (در ۴۴٫۷۹s)، `ruff check .` پاک.
+4. **خارج از این گام:** اتصال تدریجی Detectorها/زیربررسی‌ها به `EvidenceItem` و ساخت `EvidencePackage`/`AuditCheck`/امتیاز خام/قابلیت اجرا و محدودیت‌ها در گام‌های ۲.۲ تا ۲.۵ انجام می‌شود؛ در این گام هیچ رفتار موجودی تغییر نکرد و فقط قرارداد اضافه شد.
+
+**پیامد:** قرارداد استاندارد شواهد برای مراحل بعد (ثبت امتیاز خام هر Detector، قابلیت اجرا/محدودیت، ساخت `EvidencePackage` و ورودی VLM-B) آماده است. ریسک: در حال حاضر هنوز هیچ لایه‌ای `EvidenceItem` تولید نمی‌کند؛ اتصال آن‌ها در گام‌های بعدی با حفظ تست‌های موجود و WIP=1 انجام می‌شود.

@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | آخرین به‌روزرسانی | 2026-12-18 |
-| قدم فعال | **طرح جدید بدون آموزش (`insurance-fraud-zero-training-mvp-plan.md`، ADR-050)**: مرحلهٔ ۱ (اصلاح پایه) کامل ✅ — ۱.۲ Mock/Client Factory (ADR-051)، ۱.۳ اختلاف‌های مالی (ADR-052)، ۱.۴ حفظ شواهد در ترمیم (ADR-053)، ۱.۵ وضعیت مستقل زیربررسی‌ها (ADR-054)، ۱.۶ کاهش ذخیرهٔ اطلاعات حساس (ADR-055)؛ ۱.۱ ادعاییِ مقایسه در لیست بررسی بعدی. **۵۸۴ تست سبز** (+۱ integration deselected)، `ruff check .` پاک؛ قدم بعدی: مرحلهٔ ۲.۱ افزودن `EvidenceItem` |
+| قدم فعال | **طرح جدید بدون آموزش (`insurance-fraud-zero-training-mvp-plan.md`، ADR-050)**: مرحلهٔ ۱ (اصلاح پایه) کامل ✅ (۱.۲ تا ۱.۶؛ ADR-051..055) + مرحلهٔ ۲.۱ افزودن `EvidenceItem` (ADR-056) ✅ — **۵۹۵ تست سبز** (+۱ integration deselected)، `ruff check .` پاک؛ قدم بعدی: مرحلهٔ ۲.۲ افزودن `AuditCheck` و ثبت ممیزی‌های L4 |
 | وضعیت کلی | ۵۵۶ تست سبز: Phase 1..6 (ADR-029..034) + گام ۱ (هویت خام/خط ارقام، ADR-035) + گام ۲ (کدهای بصری، ADR-036) + گام ۳ (تایپوگرافی نام، ADR-037) + گام ۴ (قرارداد ستون‌ها/ترمیم کیفیت، ADR-038) + گام ۵ (ممیزی پرداخت چندجزئی عمومی، ADR-039/040) + گام ۶ (آرشیو/تکرار claim-aware، ADR-041) + گام ۷ (پاسخ خام VLM + ابزار مقایسه مدل‌ها؛ ADR-042) + گام ۸ (جابه‌جایی نقش‌های پرداخت؛ ADR-043) + گام ۹ (Golden Set + ارزیاب آفلاین؛ ADR-044) + گام ۱۰ (Golden Set ۸ نمونه‌ای + Paint؛ ADR-045) + گام ۱۱ (`--real`؛ ADR-046) + گام ۱۲ (پاس خط ارقام + payable؛ ADR-047) + گام ۱۳ (کالیبراسیون مهر/غیرمالی + انتظار real؛ ADR-048) + گام ۱۴ (سنجش پایداری `--repeat` و متریک‌های stability؛ ADR-049)؛ `.env` محلی روی Gemini (`gemini-3.1-flash-lite`)؛ ارزیاب واقعی تک‌اجرا: ۸/۸؛ repeat=2: ۷/۸ strict با decision_stability=1.0 و precision/recall=1.0؛ رجیستر کامل پیشنهادها و وضعیت‌ها در همین سند |
 
 راهنما: ✅ Done · 🟡 In Progress · ⬜ Todo · ⛔ Blocked
@@ -27,8 +27,8 @@
 
 | # | ویژگی | فایل‌ها | تست | وضعیت |
 |---|---|---|---|---|
-| 2.1 | افزودن `EvidenceItem` (با `CheckStatus` موجود، `raw_metrics`، `bbox`، `applicable`، `applicability_reason_fa`، `limitations_fa`، `image_artifact_path`) به `schemas.py` و تبدیل تدریجی خروجی Detectorها/زیربررسی‌ها | `schemas.py`, `layers/`, `pixel/` | — | ⬜ **بعدی** |
-| 2.2 | افزودن `AuditCheck` و ثبت فرمول/مقدار واقعی/انتظاری/اختلاف/تلورانس/منبع/وضعیت برای هر ممیزی L4 | `schemas.py`, `layers/layer4_audit.py` | — | ⬜ |
+| 2.1 | افزودن `EvidenceItem` (قرارداد بخش ۵.۲: `evidence_id`, `source`, `code`, `status: CheckStatus`, `severity`, `summary_fa`, `raw_metrics`, `bbox`, `image_artifact_path`, `applicable`, `applicability_reason_fa`, `limitations_fa`) با اعتبارسنجی bbox، شناسه‌های غیرخالی، سازگاری `NOT_APPLICABLE`/`applicable` و `extra="forbid"` (ADR-056) | `schemas.py` | +۱۱ تست در `tests/test_schemas.py` (round-trip/defaults، مقادیر نامعتبر، فیلد اضافه، سازگاری applicability) — مجموع **۵۹۵ passed + ۱ deselected**، `ruff` پاک | ✅ انجام‌شده |
+| 2.2 | افزودن `AuditCheck` و ثبت فرمول/مقدار واقعی/انتظاری/اختلاف/تلورانس/منبع/وضعیت برای هر ممیزی L4 | `schemas.py`, `layers/layer4_audit.py` | — | ⬜ **بعدی** |
 | 2.3 | افزودن `EvidencePackage` (analysis_id، image_quality، classical_evidence، extraction، audit_checks، missing_checks، analysis_coverage، archive_matches) | `schemas.py`, `pipeline.py` | — | ⬜ |
 | 2.4 | ذخیرهٔ امتیاز خام هر Detector در خروجی استاندارد | `pixel/`, `layers/` | — | ⬜ |
 | 2.5 | ثبت قابلیت اجرا و محدودیت هر روش (`applicable`، `applicability_reason_fa`، `limitations_fa`) | `pixel/`, `layers/` | — | ⬜ |

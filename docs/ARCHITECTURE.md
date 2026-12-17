@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| نسخه سند | `0.32` — مهاجرت به طرح جدید بدون آموزش (ADR-050..055: Mock فقط‌سایدکار + اختلاف‌های مالی تفکیک‌شده + حفظ شواهد در ترمیم VLM + وضعیت مستقل زیربررسی‌ها با `CheckStatus` + ماسک PII/سیاست نگهداری آرتیفکت)؛ تاریخچهٔ معماری پیاده‌شده تا گام ۱۴ (ADR-049) |
+| نسخه سند | `0.33` — مهاجرت به طرح جدید بدون آموزش (ADR-050..056: Mock فقط‌سایدکار + اختلاف‌های مالی تفکیک‌شده + حفظ شواهد در ترمیم VLM + `CheckStatus` + ماسک PII/نگهداری آرتیفکت + `EvidenceItem`)؛ تاریخچهٔ معماری پیاده‌شده تا گام ۱۴ (ADR-049) |
 | آخرین به‌روزرسانی | 2026-12-18 |
 | وضعیت پیاده‌سازی | [`PROGRESS.md`](./PROGRESS.md) |
 | تصمیم‌های معماری | [`DECISIONS.md`](./DECISIONS.md) |
@@ -305,6 +305,7 @@ class BasePixelForensicsDetector(ABC):
 | `LayerStatus` (enum) | `ok`, `warning`, `error`, `skipped` | برای شکست نرم |
 | `CheckStatus` (enum) | `passed`, `found`, `error`, `skipped`, `not_applicable` | ✅ ADR-054؛ وضعیت مستقل هر زیربررسی/منبع شاهد (مرحلهٔ ۱.۵ و پایهٔ `EvidenceItem` مرحلهٔ ۲)؛ `error` هرگز با «یافته‌ای نیست» یکی نیست |
 | `Finding` | `code`, `severity`, `title_fa`, `detail_fa`, `evidence`, `layer` | واحد مشترک همه یافته‌ها |
+| `EvidenceItem` | `evidence_id`, `source`, `code`, `status`, `severity`, `summary_fa`, `raw_metrics`, `bbox`, `image_artifact_path`, `applicable`, `applicability_reason_fa`, `limitations_fa` | ✅ ADR-056؛ قرارداد استاندارد شواهد کلاسیک/VLM (بخش ۵.۲ سند)؛ `status` از `CheckStatus`؛ اگر `applicable=False` یا `status=not_applicable` باشد `applicability_reason_fa` الزامی است؛ `bbox=(x,y,w,h)` با `x,y>=0` و `w,h>0` |
 | `Layer0Report` | `status`, `blur_score`, `is_blurry`, `phash_hex`, `duplicate_candidates`, `findings` | ✅ پیاده‌شده |
 | `Layer1Report` | `status`, `metadata_state`, `exif`, `xmp`, `editor_markers`, `messenger_markers`, `timestamp_anomalies`, `findings` | ✅ پیاده‌شده؛ `exif` دیکشنری نام‌تگ→مقدار رشته‌ای |
 | `Layer2Report` | `status`, `heatmap_path`, `overlay_path`, `hotspots`, `pixel_risk`, `findings` | ✅ G1؛ `hotspots: list[Hotspot]` با `bbox=(x,y,w,h)` |

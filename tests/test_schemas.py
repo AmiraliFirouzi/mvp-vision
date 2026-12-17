@@ -16,6 +16,7 @@ from fraudguard.schemas import (
     Decision,
     DocumentType,
     DuplicateCandidate,
+    EvidenceItem,
     Finding,
     Hotspot,
     ImageInfo,
@@ -475,6 +476,103 @@ def test_check_status_enum_values() -> None:
         "not_applicable",
     ]
     assert Layer3Report(model="m", mock=True).subcheck_status == {}
+
+
+def _evidence_payload(**overrides: object) -> dict[str, object]:
+    payload: dict[str, object] = {
+        "evidence_id": "ev-ela-001",
+        "source": "ela",
+        "code": "L2_SUSPICIOUS_REGION",
+        "status": CheckStatus.FOUND,
+        "severity": Severity.HIGH,
+        "summary_fa": "ناهنجاری فشرده‌سازی در ناحیه مبلغ",
+        "raw_metrics": {"score": 77.5, "p50": 0.01, "p99_5": 0.42},
+        "bbox": (10, 20, 120, 40),
+        "image_artifact_path": "artifacts/run-1/heatmap.png",
+        "applicable": True,
+        "applicability_reason_fa": None,
+        "limitations_fa": "ELA به‌تنهایی اثبات تقلب نیست.",
+    }
+    payload.update(overrides)
+    return payload
+
+
+def test_evidence_item_round_trip_and_defaults() -> None:
+    item = EvidenceItem.model_validate(_evidence_payload())
+    restored = EvidenceItem.model_validate_json(item.model_dump_json(indent=2))
+    assert restored == item
+    assert restored.raw_metrics["score"] == 77.5
+    assert restored.bbox == (10, 20, 120, 40)
+
+    minimal = EvidenceItem(
+        evidence_id="ev-1",
+        source="metadata",
+        code="L1_OK",
+        status=CheckStatus.PASSED,
+        severity=Severity.INFO,
+        summary_fa="بررسی متادیتا انجام شد.",
+    )
+    assert minimal.raw_metrics == {}
+    assert minimal.bbox is None
+    assert minimal.image_artifact_path is None
+    assert minimal.applicable is True
+    assert minimal.applicability_reason_fa is None
+    assert minimal.limitations_fa is None
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"evidence_id": ""},
+        {"source": "  "},
+        {"code": ""},
+        {"status": "unknown"},
+        {"severity": "critical_unknown"},
+        {"bbox": (-1, 0, 10, 10)},
+        {"bbox": (0, 0, 0, 10)},
+        {"bbox": (0, 0, 10, -2)},
+    ],
+)
+def test_evidence_item_rejects_invalid_values(overrides: dict[str, object]) -> None:
+    with pytest.raises(ValidationError):
+        EvidenceItem.model_validate(_evidence_payload(**overrides))
+
+
+def test_evidence_item_rejects_unknown_fields() -> None:
+    with pytest.raises(ValidationError):
+        EvidenceItem.model_validate(_evidence_payload(extra_field="x"))
+
+
+def test_evidence_item_applicability_consistency() -> None:
+    with pytest.raises(ValidationError, match="applicability_reason_fa"):
+        EvidenceItem.model_validate(_evidence_payload(applicable=False))
+    with pytest.raises(ValidationError, match="NOT_APPLICABLE"):
+        EvidenceItem.model_validate(
+            _evidence_payload(
+                status=CheckStatus.NOT_APPLICABLE,
+                applicable=True,
+                applicability_reason_fa="تصویر دیجیتال خالص است",
+            )
+        )
+    with pytest.raises(ValidationError, match="applicability_reason_fa"):
+        EvidenceItem.model_validate(
+            _evidence_payload(status=CheckStatus.NOT_APPLICABLE, applicable=False)
+        )
+    not_applicable = EvidenceItem.model_validate(
+        _evidence_payload(
+            status=CheckStatus.NOT_APPLICABLE,
+            applicable=False,
+            applicability_reason_fa="تصویر دیجیتال خالص است",
+        )
+    )
+    assert not_applicable.applicable is False
+    assert not_applicable.status is CheckStatus.NOT_APPLICABLE
+
+    error_item = EvidenceItem.model_validate(
+        _evidence_payload(status=CheckStatus.ERROR, severity=Severity.INFO)
+    )
+    assert error_item.status is CheckStatus.ERROR
+    assert error_item.applicable is True
 
 
 def test_risk_and_decision_enum_values() -> None:
