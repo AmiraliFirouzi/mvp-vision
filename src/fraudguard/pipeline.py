@@ -29,6 +29,7 @@ from fraudguard.layers import (
     layer4_audit,
 )
 from fraudguard.logs import redact_secrets, register_secret
+from fraudguard.policy import evaluate_policy, validate_vlm_review
 from fraudguard.privacy import sanitize_artifact_payload, sanitize_vlm_response_text
 from fraudguard.report import ReportComposer
 from fraudguard.retention import prune_old_artifacts
@@ -636,17 +637,25 @@ def run_analysis(
             len(review_input.review_text),
         )
     vlm_review = None
+    review_errors: tuple[str, ...] = ()
     if settings.vlm_review_enabled and review_input is not None:
         try:
             review_outcome = review_evidence(
                 client=vlm_client,
                 review_input=review_input,
                 trace=vlm_trace,
+                validator=lambda candidate: validate_vlm_review(
+                    candidate, evidence_package
+                ),
             )
         except Exception:
-            logger.exception("vlm review failed run_id=%s; continuing without review", run_id)
+            logger.exception(
+                "vlm review failed run_id=%s; continuing without review", run_id
+            )
+            review_errors = ("vlm_review_exception",)
         else:
             vlm_review = review_outcome.review
+            review_errors = review_outcome.validation_errors
             logger.info(
                 "vlm review done run_id=%s status=%s model=%s mock=%s latency_ms=%d assessment=%s",
                 run_id,
@@ -658,6 +667,24 @@ def run_analysis(
             )
     elif settings.vlm_review_enabled:
         logger.info("vlm review skipped run_id=%s reason=review_input_unavailable", run_id)
+        review_errors = ("vlm_review_input_unavailable",)
+    else:
+        review_errors = ("vlm_review_disabled",)
+    public_result, internal_result = evaluate_policy(
+        evidence_package,
+        vlm_review=vlm_review,
+        vlm_review_errors=review_errors,
+    )
+    logger.info(
+        "policy decided run_id=%s public_status=%s verdict=%s priority=%s "
+        "analysis_status=%s coverage=%.4f",
+        run_id,
+        public_result.status.value,
+        internal_result.verdict.value,
+        internal_result.priority.value,
+        internal_result.analysis_status.value,
+        internal_result.evidence_coverage,
+    )
     report = AnalysisReport(
         run_id=run_id,
         created_at=datetime.now(UTC),
@@ -675,6 +702,8 @@ def run_analysis(
         durations_ms=durations,
         evidence_package=evidence_package,
         vlm_review=vlm_review,
+        public_result=public_result,
+        internal_result=internal_result,
     )
     analysis_ok = (
         layer0.status is not LayerStatus.ERROR

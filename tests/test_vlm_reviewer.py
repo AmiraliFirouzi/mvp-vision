@@ -214,6 +214,69 @@ def test_review_evidence_invalid_after_repair_is_soft_error() -> None:
     assert [entry["stage"] for entry in trace] == ["review", "review_repair"]
 
 
+def test_review_evidence_repairs_policy_validator_violation_once() -> None:
+    review_input = _review_input()
+    bad_policy = _review_payload(key_evidence_ids=["ev-unknown"])
+    client = _ScriptedClient([bad_policy, _review_payload()])
+    trace: list[dict[str, object]] = []
+
+    def validator(candidate: VLMReviewResult) -> list[str]:
+        if "ev-unknown" in candidate.key_evidence_ids:
+            return ["شناسهٔ شاهد ناموجود: ev-unknown"]
+        return []
+
+    outcome = review_evidence(
+        client=client,
+        review_input=review_input,
+        trace=trace,
+        validator=validator,
+    )
+
+    assert outcome.status is LayerStatus.OK
+    assert outcome.review is not None
+    assert outcome.validation_errors == ()
+    assert len(client.calls) == 2
+    repair_prompt = client.calls[1]["user_prompt"]
+    assert "نقض قواعد سیاست" in repair_prompt
+    assert "ev-unknown" in repair_prompt
+    assert [entry["stage"] for entry in trace] == ["review", "review_repair"]
+
+
+def test_review_evidence_policy_violation_after_repair_is_error() -> None:
+    review_input = _review_input()
+    client = _ScriptedClient([_review_payload(), _review_payload()])
+
+    def always_invalid(candidate: VLMReviewResult) -> list[str]:
+        return ["قاعدهٔ سیاستی نقض شد"]
+
+    outcome = review_evidence(
+        client=client, review_input=review_input, validator=always_invalid
+    )
+
+    assert outcome.status is LayerStatus.ERROR
+    assert outcome.review is None
+    assert len(client.calls) == 2
+    assert outcome.validation_errors
+    assert "نقض قواعد سیاست" in outcome.validation_errors[0]
+
+
+def test_review_evidence_validator_exception_is_soft() -> None:
+    review_input = _review_input()
+    client = _ScriptedClient([_review_payload(), _review_payload()])
+
+    def broken_validator(candidate: VLMReviewResult) -> list[str]:
+        raise RuntimeError("validator bug")
+
+    outcome = review_evidence(
+        client=client, review_input=review_input, validator=broken_validator
+    )
+
+    assert outcome.status is LayerStatus.ERROR
+    assert outcome.review is None
+    assert len(client.calls) == 2
+    assert any("RuntimeError" in error for error in outcome.validation_errors)
+
+
 def test_review_evidence_vlm_error_is_soft_without_retry() -> None:
     review_input = _review_input()
     client = _ScriptedClient([VLMError("timeout")])

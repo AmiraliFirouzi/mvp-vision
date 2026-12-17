@@ -13,6 +13,7 @@ import json
 import logging
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from fraudguard.schemas import LayerStatus, VLMReviewResult
@@ -71,6 +72,7 @@ class ReviewOutcome:
     model: str
     mock: bool
     latency_ms: int
+    validation_errors: tuple[str, ...] = ()
 
 
 def _strip_code_fence(text: str) -> str:
@@ -119,15 +121,37 @@ def build_review_user_prompt(review_input: VLMReviewInput) -> str:
     )
 
 
-def _build_review_repair_prompt(base_prompt: str, previous: str, error: ValueError) -> str:
-    summary = " ".join(str(error).split())[:_MAX_ERROR_CHARS]
+def _build_review_repair_prompt(
+    base_prompt: str, previous: str, error_text: str
+) -> str:
+    summary = " ".join(error_text.split())[:_MAX_ERROR_CHARS]
     return (
         f"{base_prompt}\n\n"
-        "پاسخ قبلی تو JSON معتبر مطابق ساختار VLMReviewResult نبود.\n"
+        "پاسخ قبلی تو JSON معتبر مطابق ساختار VLMReviewResult نبود یا قواعد سیاست را نقض کرد.\n"
         f"خلاصه خطا: {summary}\n"
         f"پاسخ قبلی:\n{previous}\n\n"
         "فقط یک شیء JSON معتبر مطابق ساختار خواسته‌شده برگردان؛ هیچ متن اضافه‌ای ننویس."
     )
+
+
+def _validate_candidate(
+    text: str,
+    validator: Callable[[VLMReviewResult], list[str]] | None,
+) -> tuple[VLMReviewResult | None, str | None]:
+    try:
+        review = _parse_review(text)
+    except ValueError as exc:
+        # Only the error class is recorded: pydantic messages can embed raw
+        # input values (document text/PII) which must not reach logs.
+        return None, f"خطای ساختار JSON/اسکیما: {type(exc).__name__}"
+    if validator is not None:
+        try:
+            violations = validator(review)
+        except Exception as exc:  # noqa: BLE001 - validator bugs stay soft
+            return None, f"خطای اعتبارسنجی سیاست: {type(exc).__name__}"
+        if violations:
+            return None, "نقض قواعد سیاست: " + "؛ ".join(violations)
+    return review, None
 
 
 def review_evidence(
@@ -135,11 +159,18 @@ def review_evidence(
     client: VLMClient,
     review_input: VLMReviewInput,
     trace: list[dict[str, object]] | None = None,
+    validator: Callable[[VLMReviewResult], list[str]] | None = None,
 ) -> ReviewOutcome:
-    """Run VLM-B on the prepared EvidencePackage/image sheet; soft-fail to ERROR."""
+    """Run VLM-B on the prepared EvidencePackage/image sheet; soft-fail to ERROR.
+
+    Structural JSON/schema errors and optional policy ``validator`` violations
+    share one repair attempt in total (plan §8.4); a final invalid output becomes
+    ``status=ERROR`` with ``review=None`` and the policy fallback takes over.
+    """
     started = time.monotonic()
     user_prompt = build_review_user_prompt(review_input)
     review: VLMReviewResult | None = None
+    validation_errors: tuple[str, ...] = ()
     try:
         raw = client.complete(
             image_bytes=review_input.sheet_png,
@@ -150,21 +181,19 @@ def review_evidence(
     except VLMError as exc:
         _trace_call(trace, "review", client, error=exc)
         logger.warning("VLM-B review request failed (%s): %s", client.model, exc)
+        validation_errors = (f"VLMError: {exc}",)
         raw = None
     else:
         _trace_call(trace, "review", client, response=raw)
     if raw is not None:
-        try:
-            review = _parse_review(raw)
-        except ValueError as exc:
-            # Log only the error class here: pydantic messages can embed raw
-            # input values (document text/PII) which must not reach logs.
+        review, error_text = _validate_candidate(raw, validator)
+        if error_text is not None:
             logger.warning(
-                "VLM-B response invalid (%s): %s; requesting one repair",
+                "VLM-B output invalid (%s): %s; requesting one repair",
                 client.model,
-                type(exc).__name__,
+                error_text,
             )
-            repair_prompt = _build_review_repair_prompt(user_prompt, raw, exc)
+            repair_prompt = _build_review_repair_prompt(user_prompt, raw, error_text)
             try:
                 raw_retry = client.complete(
                     image_bytes=review_input.sheet_png,
@@ -177,16 +206,17 @@ def review_evidence(
                 logger.error(
                     "VLM-B repair request failed (%s): %s", client.model, retry_exc
                 )
+                validation_errors = (f"VLMError: {retry_exc}",)
             else:
                 _trace_call(trace, "review_repair", client, response=raw_retry)
-                try:
-                    review = _parse_review(raw_retry)
-                except ValueError as retry_exc:
+                review, retry_error = _validate_candidate(raw_retry, validator)
+                if retry_error is not None:
                     logger.error(
-                        "VLM-B repair response still invalid (%s): %s",
+                        "VLM-B repair output still invalid (%s): %s",
                         client.model,
-                        type(retry_exc).__name__,
+                        retry_error,
                     )
+                    validation_errors = (retry_error,)
     latency_ms = max(0, int(round((time.monotonic() - started) * 1000.0)))
     return ReviewOutcome(
         review=review,
@@ -194,4 +224,5 @@ def review_evidence(
         model=client.model,
         mock=client.is_mock,
         latency_ms=latency_ms,
+        validation_errors=validation_errors if review is None else (),
     )

@@ -530,6 +530,15 @@ def test_pipeline_runs_vlm_b_after_audit_and_attaches_vlm_review(
     assert report.vlm_review.key_evidence_ids == ["items_total"]
     assert report.vlm_review.recommended_internal_priority.value == "LOW"
     assert report.decision is Decision.APPROVE
+    assert report.public_result is not None
+    assert report.public_result.status.value == "NO_SIGNIFICANT_SIGNAL"
+    assert report.public_result.analysis_id == "run-vlm-b"
+    assert report.internal_result is not None
+    assert report.internal_result.verdict.value == "NO_SIGNIFICANT_SIGNAL"
+    assert report.internal_result.analysis_status.value == "COMPLETE"
+    assert report.internal_result.priority.value == "LOW"
+    assert report.internal_result.review_required is False
+    assert report.internal_result.vlm_review == report.vlm_review
     assert len(client.calls) == 2
     vlm_a_call, vlm_b_call = client.calls
     assert vlm_a_call["image_bytes"] == _invoice_image()
@@ -570,6 +579,18 @@ def test_pipeline_vlm_b_failure_is_soft_and_preserves_decision(tmp_path: Path) -
     assert len(client.calls) == 3
     assert report.layer3.status is LayerStatus.OK
     assert report.decision is Decision.APPROVE
+    assert report.public_result is not None
+    assert report.public_result.status.value == "TEMPORARILY_UNAVAILABLE"
+    assert report.public_result.status.value != "NO_SIGNIFICANT_SIGNAL"
+    assert report.internal_result is not None
+    assert report.internal_result.verdict.value == "INCONCLUSIVE"
+    assert report.internal_result.analysis_status.value == "PARTIAL"
+    assert report.internal_result.review_required is True
+    assert report.internal_result.vlm_review is None
+    assert any(
+        conflict["type"] == "vlm_review_missing"
+        for conflict in report.internal_result.conflicts
+    )
 
 
 def test_pipeline_vlm_b_can_be_disabled(tmp_path: Path) -> None:
@@ -586,6 +607,86 @@ def test_pipeline_vlm_b_can_be_disabled(tmp_path: Path) -> None:
 
     assert report.vlm_review is None
     assert len(client.calls) == 1
+    assert report.public_result is not None
+    assert report.public_result.status.value == "TEMPORARILY_UNAVAILABLE"
+    assert report.internal_result is not None
+    assert report.internal_result.verdict.value == "INCONCLUSIVE"
+    missing_conflict = next(
+        conflict
+        for conflict in report.internal_result.conflicts
+        if conflict["type"] == "vlm_review_missing"
+    )
+    assert "vlm_review_disabled" in missing_conflict["detail"]
+
+
+def test_pipeline_vlm_b_policy_violation_triggers_one_repair(tmp_path: Path) -> None:
+    settings = _settings(tmp_path, vlm_review_enabled=True)
+    bad_review = _review_json(key_evidence_ids=["ev-unknown"])
+    client = _ReviewScriptedClient([_payload(), bad_review, _review_json()])
+
+    report = run_analysis(
+        _request(),
+        settings=settings,
+        client=client,
+        run_id="run-vlm-b-policy-repair",
+        today=TODAY,
+    )
+
+    assert len(client.calls) == 3
+    repair_prompt = client.calls[2]["user_prompt"]
+    assert isinstance(repair_prompt, str)
+    assert "نقض قواعد سیاست" in repair_prompt
+    assert "ev-unknown" in repair_prompt
+    assert report.vlm_review is not None
+    assert report.vlm_review.assessment.value == "NO_SIGNIFICANT_SIGNAL"
+    assert report.public_result is not None
+    assert report.public_result.status.value == "NO_SIGNIFICANT_SIGNAL"
+    assert report.internal_result is not None
+    assert report.internal_result.verdict.value == "NO_SIGNIFICANT_SIGNAL"
+    assert report.internal_result.analysis_status.value == "COMPLETE"
+
+
+def test_pipeline_policy_fallback_keeps_suspicion_when_vlm_claims_healthy(
+    tmp_path: Path,
+) -> None:
+    settings = _settings(tmp_path, vlm_review_enabled=True)
+    mismatch_payload = _payload(
+        unit_price="100.00", line_total="300.00", declared_total="250.00"
+    )
+    healthy_claim = _review_json(
+        assessment="NO_SIGNIFICANT_SIGNAL",
+        recommended_public_action="NO_SIGNIFICANT_SIGNAL",
+        recommended_internal_priority="LOW",
+        key_evidence_ids=[],
+        summary_fa="سند سالم است.",
+    )
+    client = _ReviewScriptedClient(
+        [mismatch_payload, healthy_claim, healthy_claim]
+    )
+
+    report = run_analysis(
+        _request(),
+        settings=settings,
+        client=client,
+        run_id="run-vlm-b-fallback",
+        today=TODAY,
+    )
+
+    assert len(client.calls) == 3
+    assert report.vlm_review is None
+    assert report.decision is Decision.REJECT
+    assert report.public_result is not None
+    assert report.public_result.status.value == "UNDER_REVIEW"
+    assert report.internal_result is not None
+    assert report.internal_result.verdict.value in {"SUSPICIOUS", "HIGH_SUSPICION"}
+    assert report.internal_result.verdict.value != "NO_SIGNIFICANT_SIGNAL"
+    assert report.internal_result.analysis_status.value == "PARTIAL"
+    assert report.internal_result.review_required is True
+    assert report.internal_result.vlm_review is None
+    assert any(
+        conflict["type"] == "vlm_review_missing"
+        for conflict in report.internal_result.conflicts
+    )
 
 
 def test_file_path_input_autogenerates_run_id_and_records_filename(tmp_path: Path) -> None:
