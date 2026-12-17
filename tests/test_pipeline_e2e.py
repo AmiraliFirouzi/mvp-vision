@@ -1,0 +1,659 @@
+"""End-to-end pipeline tests with mock/scripted VLM clients (no network)."""
+
+from __future__ import annotations
+
+import io
+import json
+import re
+from datetime import date
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+from PIL import Image, ImageDraw
+
+from fraudguard import pipeline
+from fraudguard.archive import PhashArchive
+from fraudguard.config import Settings
+from fraudguard.imaging import UnreadableImageError
+from fraudguard.pipeline import run_analysis
+from fraudguard.schemas import (
+    AnalysisReport,
+    AnalysisRequest,
+    Decision,
+    LayerStatus,
+    MetadataState,
+    RiskLevel,
+)
+from fraudguard.vlm.base import VLMClient, VLMError
+from fraudguard.vlm.openai_compatible import OpenAICompatibleVLMClient
+
+CLEAN_TOTAL = Decimal("250001.00")
+CLEAN_DATE = "1405/09/26"
+TODAY = date(2026, 12, 17)
+NARRATIVE = "مهر فروشنده در پایین سند دیده می‌شود."
+_SEVERITY_RANK = {"info": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
+
+
+def _settings(tmp_path: Path, **overrides: object) -> Settings:
+    return Settings(
+        _env_file=None,
+        artifacts_dir=tmp_path / "artifacts",
+        archive_path=tmp_path / "archive.json",
+        **overrides,
+    )
+
+
+def _invoice_image(fmt: str = "JPEG", *, lines: bool = True) -> bytes:
+    img = Image.new("RGB", (360, 260), "white")
+    if lines:
+        draw = ImageDraw.Draw(img)
+        draw.rectangle([10, 10, 349, 249], outline="black", width=3)
+        for index in range(6):
+            y = 50 + index * 30
+            draw.line([(30, y), (330, y)], fill="black", width=2)
+            draw.rectangle([30, y - 14, 120, y - 4], fill="black")
+    buffer = io.BytesIO()
+    if fmt == "JPEG":
+        img.save(buffer, format="JPEG", quality=95)
+    else:
+        img.save(buffer, format=fmt)
+    return buffer.getvalue()
+
+
+def _payload(
+    *,
+    issue_date: str = CLEAN_DATE,
+    quantity: str = "2",
+    unit_price: str = "125000.50",
+    line_total: str = "250001.00",
+    declared_total: str = "250001.00",
+    narrative: str = NARRATIVE,
+) -> str:
+    return json.dumps(
+        {
+            "extraction": {
+                "vendor_name": "داروخانه نمونه",
+                "invoice_number": "A-123",
+                "issue_date_raw": issue_date,
+                "items": [
+                    {
+                        "description": "قرص استامینوفن",
+                        "quantity": quantity,
+                        "unit_price": unit_price,
+                        "line_total": line_total,
+                    }
+                ],
+                "declared_total": declared_total,
+                "stamps": ["مهر داروخانه"],
+                "handwritten": False,
+            },
+            "narrative_fa": narrative,
+        },
+        ensure_ascii=False,
+    )
+
+
+def _request(**overrides: object) -> AnalysisRequest:
+    values: dict[str, object] = {
+        "file_bytes": _invoice_image(),
+        "declared_total": CLEAN_TOTAL,
+        "declared_date": CLEAN_DATE,
+        "claim_id": "CLM-100",
+    }
+    values.update(overrides)
+    return AnalysisRequest(**values)
+
+
+class _ScriptedClient(VLMClient):
+    is_mock = False
+
+    def __init__(self, response: str | Exception, *, model: str = "scripted-vlm") -> None:
+        self.model = model
+        self._response = response
+        self.calls: list[dict[str, object]] = []
+
+    def complete(
+        self,
+        *,
+        image_bytes: bytes,
+        mime_type: str,
+        system_prompt: str,
+        user_prompt: str,
+    ) -> str:
+        self.calls.append(
+            {
+                "image_bytes": image_bytes,
+                "mime_type": mime_type,
+                "system_prompt": system_prompt,
+                "user_prompt": user_prompt,
+            }
+        )
+        if isinstance(self._response, Exception):
+            raise self._response
+        return self._response
+
+
+def _boom(*args: object, **kwargs: object) -> None:
+    raise RuntimeError("boom")
+
+
+def test_full_pipeline_with_scripted_vlm_approves_clean_invoice(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    client = _ScriptedClient(_payload())
+    report = run_analysis(
+        _request(), settings=settings, client=client, run_id="run-clean-1", today=TODAY
+    )
+
+    assert report.run_id == "run-clean-1"
+    assert report.claim_id == "CLM-100"
+    assert report.created_at.tzinfo is not None
+    assert report.layer0.status is LayerStatus.OK
+    assert report.layer0.is_blurry is False
+    assert report.layer0.duplicate_candidates == []
+    assert report.layer1.metadata_state is MetadataState.STRIPPED_UNKNOWN
+    assert report.layer2.overlay_path == "artifacts/run-clean-1/overlay.png"
+    assert report.layer2.heatmap_path == "artifacts/run-clean-1/heatmap.png"
+    assert (settings.artifacts_dir / "run-clean-1" / "overlay.png").exists()
+    assert (settings.artifacts_dir / "run-clean-1" / "heatmap.png").exists()
+    assert report.layer3.status is LayerStatus.OK
+    assert report.layer3.model == "scripted-vlm"
+    assert report.layer3.mock is False
+    assert report.layer3.extraction is not None
+    assert len(report.layer3.extraction.items) == 1
+    assert report.layer4.status is LayerStatus.OK
+    assert report.layer4.math_ok is True
+    assert report.layer4.total_diff == Decimal("0")
+    assert report.layer4.date_valid is True
+    assert report.layer4.findings == []
+    assert report.risk_level is RiskLevel.LOW
+    assert report.decision is Decision.APPROVE
+    assert 0 < report.risk_score < 25
+    assert set(report.layer4.weights_used) == {"l1", "l2", "l3", "l4"}
+    assert report.layer4.weights_used["l1"] == pytest.approx(0.06)
+    assert report.layer4.weights_used["l2"] == pytest.approx(0.32)
+    assert report.layer4.weights_used["l3"] == pytest.approx(0.26)
+    assert report.layer4.weights_used["l4"] == pytest.approx(0.36)
+    assert report.risk_score == report.layer4.risk_score
+    assert report.risk_level is report.layer4.risk_level
+    assert report.decision is report.layer4.decision
+
+    assert report.findings
+    ranks = [_SEVERITY_RANK[finding.severity.value] for finding in report.findings]
+    assert ranks == sorted(ranks, reverse=True)
+    codes = {finding.code for finding in report.findings}
+    assert "L1_METADATA_MISSING" in codes
+    assert "L2_SUSPICIOUS_REGION" in codes
+
+    assert set(report.durations_ms) == {f"layer{index}" for index in range(5)}
+    assert all(isinstance(value, int) and value >= 0 for value in report.durations_ms.values())
+    assert report.plain_report_fa.splitlines()[0] == "گزارش ساده تحلیل فاکتور بیمه"
+    assert "شناسه ادعا: CLM-100" in report.plain_report_fa
+    assert "- تصمیم پیشنهادی: تأیید" in report.plain_report_fa
+    assert "روایت مشاهدات سند (توصیفی):" in report.plain_report_fa
+
+    entries = PhashArchive(settings.archive_path).entries()
+    assert [entry.doc_id for entry in entries] == ["run-clean-1"]
+    assert entries[0].filename == "upload"
+    assert entries[0].source == "ui"
+
+    assert AnalysisReport.model_validate_json(report.model_dump_json()) == report
+
+
+def test_file_path_input_autogenerates_run_id_and_records_filename(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    image_path = tmp_path / "factor.jpg"
+    image_path.write_bytes(_invoice_image())
+
+    report = run_analysis(
+        AnalysisRequest(file_path=image_path),
+        settings=settings,
+        client=_ScriptedClient(_payload()),
+        today=TODAY,
+    )
+
+    assert re.fullmatch(r"[A-Za-z0-9_-]+", report.run_id)
+    entries = PhashArchive(settings.archive_path).entries()
+    assert [entry.doc_id for entry in entries] == [report.run_id]
+    assert entries[0].filename == "factor.jpg"
+    assert (settings.artifacts_dir / report.run_id / "heatmap.png").exists()
+    assert (settings.artifacts_dir / report.run_id / "overlay.png").exists()
+    assert report.layer4.date_valid is True
+    assert report.decision is Decision.APPROVE
+
+
+def test_mismatched_invoice_goes_to_manual_review(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    payload = _payload(unit_price="100.00", line_total="300.00", declared_total="250.00")
+    request = AnalysisRequest(
+        file_bytes=_invoice_image(),
+        declared_total=Decimal("250.00"),
+        declared_date=CLEAN_DATE,
+    )
+
+    report = run_analysis(
+        request,
+        settings=settings,
+        client=_ScriptedClient(payload),
+        run_id="run-mismatch",
+        today=TODAY,
+    )
+
+    assert report.layer4.status is LayerStatus.WARNING
+    assert report.layer4.math_ok is False
+    assert report.layer4.total_diff == Decimal("50.00")
+    codes = {finding.code for finding in report.layer4.findings}
+    assert {"L4_LINE_TOTAL_MISMATCH", "L4_TOTAL_MISMATCH"} <= codes
+    assert report.risk_level is RiskLevel.MEDIUM
+    assert report.decision is Decision.MANUAL_REVIEW
+    assert 25 <= report.risk_score < 50
+    assert "- تصمیم پیشنهادی: بررسی دستی" in report.plain_report_fa
+    assert "- جمع‌های فاکتور: جمع‌های فاکتور ناسازگار است." in report.plain_report_fa
+    assert "- اختلاف جمع کل: ۵۰" in report.plain_report_fa
+    assert report.layer4.weights_used == pytest.approx(
+        {"l1": 0.06, "l2": 0.32, "l3": 0.26, "l4": 0.36}
+    )
+
+
+def test_second_identical_upload_is_flagged_and_requires_review(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    request = _request()
+    client = _ScriptedClient(_payload())
+
+    first = run_analysis(
+        request, settings=settings, client=client, run_id="run-1", today=TODAY
+    )
+    second = run_analysis(
+        request, settings=settings, client=client, run_id="run-2", today=TODAY
+    )
+
+    assert first.decision is Decision.APPROVE
+    assert second.layer0.duplicate_candidates
+    candidate = second.layer0.duplicate_candidates[0]
+    assert candidate.doc_id == "run-1"
+    assert candidate.hamming_distance == 0
+    assert "L0_DUPLICATE_CANDIDATE" in {f.code for f in second.layer0.findings}
+    assert second.risk_score == pytest.approx(first.risk_score + 12.0, abs=0.01)
+    assert second.risk_level is RiskLevel.LOW
+    assert second.decision is Decision.MANUAL_REVIEW
+    assert "- تصمیم پیشنهادی: بررسی دستی" in second.plain_report_fa
+    assert "فاکتور مشابه در آرشیو پیدا شد" in second.plain_report_fa
+    assert [entry.doc_id for entry in PhashArchive(settings.archive_path).entries()] == [
+        "run-1",
+        "run-2",
+    ]
+
+
+def test_blurry_image_gets_manual_review_floor(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    request = AnalysisRequest(
+        file_bytes=_invoice_image(lines=False),
+        declared_total=CLEAN_TOTAL,
+        declared_date=CLEAN_DATE,
+    )
+
+    report = run_analysis(
+        request,
+        settings=settings,
+        client=_ScriptedClient(_payload()),
+        run_id="run-blur",
+        today=TODAY,
+    )
+
+    assert report.layer0.is_blurry is True
+    assert report.layer0.status is LayerStatus.WARNING
+    assert "L0_BLURRY" in {finding.code for finding in report.layer0.findings}
+    assert report.layer4.status is LayerStatus.OK
+    assert report.risk_level is RiskLevel.LOW
+    assert report.decision is Decision.MANUAL_REVIEW
+    assert "کیفیت تصویر پایین است" in report.plain_report_fa
+    assert "- تصمیم پیشنهادی: بررسی دستی" in report.plain_report_fa
+
+
+def test_vlm_failure_degrades_to_error_and_renormalizes_weights(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    client = _ScriptedClient(VLMError("offline"))
+    request = AnalysisRequest(
+        file_bytes=_invoice_image(),
+        declared_total=Decimal("100000"),
+        declared_date=CLEAN_DATE,
+    )
+
+    report = run_analysis(
+        request,
+        settings=settings,
+        client=client,
+        run_id="run-vlm-error",
+        today=TODAY,
+    )
+
+    assert len(client.calls) == 1
+    assert report.layer3.status is LayerStatus.ERROR
+    assert report.layer3.extraction is None
+    assert report.layer3.narrative_fa is None
+    assert report.layer3.findings == []
+    assert report.layer4.status is LayerStatus.OK
+    assert report.layer4.math_ok is None
+    assert report.layer4.total_diff is None
+    assert report.layer4.date_valid is True
+    assert "l3" not in report.layer4.weights_used
+    assert set(report.layer4.weights_used) == {"l1", "l2", "l4"}
+    assert sum(report.layer4.weights_used.values()) == pytest.approx(1.0, abs=1e-5)
+    assert report.layer4.weights_used["l1"] == pytest.approx(0.06 / 0.74, abs=1e-5)
+    assert report.risk_level is RiskLevel.LOW
+    assert report.decision is Decision.APPROVE
+    assert "روایت مشاهدات سند" not in report.plain_report_fa
+    error_line = next(
+        line for line in report.plain_report_fa.splitlines() if line.startswith("توجه:")
+    )
+    assert error_line == "توجه: این بررسی‌ها با خطا مواجه شدند: استخراج VLM"
+
+
+@pytest.mark.parametrize(
+    ("layer_index", "module_name", "error_label"),
+    [
+        (0, "layer0_quality", "کیفیت تصویر"),
+        (1, "layer1_metadata", "متادیتا"),
+        (2, "layer2_pixel", "تحلیل پیکسلی"),
+        (3, "layer3_vlm", "استخراج VLM"),
+        (4, "layer4_audit", "ممیزی ریاضی/تاریخ"),
+    ],
+)
+def test_layer_failure_is_isolated(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    layer_index: int,
+    module_name: str,
+    error_label: str,
+) -> None:
+    settings = _settings(tmp_path)
+    module = getattr(pipeline, module_name)
+    function_name = "audit" if layer_index == 4 else "analyze"
+    monkeypatch.setattr(module, function_name, _boom)
+    client = _ScriptedClient(_payload())
+
+    report = run_analysis(
+        _request(),
+        settings=settings,
+        client=client,
+        run_id=f"run-err-{layer_index}",
+        today=TODAY,
+    )
+
+    layers = (report.layer0, report.layer1, report.layer2, report.layer3, report.layer4)
+    assert layers[layer_index].status is LayerStatus.ERROR
+    for index, layer in enumerate(layers):
+        if index != layer_index:
+            assert layer.status is not LayerStatus.ERROR
+    assert set(report.durations_ms) == {f"layer{index}" for index in range(5)}
+    error_line = next(
+        line for line in report.plain_report_fa.splitlines() if line.startswith("توجه:")
+    )
+    assert error_line == f"توجه: این بررسی‌ها با خطا مواجه شدند: {error_label}"
+    assert 0 <= report.risk_score <= 100
+    assert AnalysisReport.model_validate_json(report.model_dump_json()) == report
+
+    if layer_index == 0:
+        assert report.layer0.phash_hex == "0" * 16
+        assert not settings.archive_path.exists()
+        prompt = client.calls[0]["user_prompt"]
+        assert "بررسی کیفیت تصویر انجام نشد." in prompt
+    elif layer_index == 1:
+        assert "- وضعیت متادیتا: نامشخص (خطا در بررسی متادیتا)" in report.plain_report_fa
+        assert "l1" not in report.layer4.weights_used
+        assert report.layer4.weights_used["l2"] == pytest.approx(0.25 / 0.80, abs=1e-5)
+    elif layer_index == 2:
+        prompt = client.calls[0]["user_prompt"]
+        assert "تحلیل پیکسلی انجام نشد." in prompt
+    if layer_index in (2, 3, 4):
+        assert f"l{layer_index}" not in report.layer4.weights_used
+    if layer_index in (1, 2, 3, 4):
+        assert sum(report.layer4.weights_used.values()) == pytest.approx(1.0, abs=1e-5)
+
+
+def test_mock_mode_default_uses_mock_vlm_without_network(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def _forbidden(*args: object, **kwargs: object) -> None:
+        raise AssertionError("OpenAI-compatible client must not be built in mock mode")
+
+    monkeypatch.setattr(pipeline, "OpenAICompatibleVLMClient", _forbidden)
+    settings = _settings(tmp_path)
+
+    report = run_analysis(
+        AnalysisRequest(file_bytes=_invoice_image(), claim_id="CLM-MOCK"),
+        settings=settings,
+        run_id="run-mock",
+        today=TODAY,
+    )
+
+    assert report.layer3.status is LayerStatus.OK
+    assert report.layer3.mock is True
+    assert report.layer3.model == "mock-vlm"
+    assert report.layer3.narrative_fa
+    assert not any(ch.isdigit() for ch in report.layer3.narrative_fa)
+    assert "روایت مشاهدات سند (توصیفی):" in report.plain_report_fa
+    assert report.plain_report_fa.splitlines()[1] == "شناسه ادعا: CLM-MOCK"
+    assert AnalysisReport.model_validate_json(report.model_dump_json()) == report
+
+
+def test_mock_disabled_without_credentials_raises_before_layers(tmp_path: Path) -> None:
+    settings = _settings(
+        tmp_path,
+        vlm_mock_mode=False,
+        vlm_base_url="",
+        vlm_api_key=None,
+        vlm_model="",
+    )
+
+    with pytest.raises(ValueError, match="base_url, api_key and model must be non-empty"):
+        run_analysis(_request(), settings=settings, run_id="run-config", today=TODAY)
+
+    assert not settings.archive_path.exists()
+    assert not settings.artifacts_dir.exists()
+
+
+def test_real_client_is_built_from_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    captured: dict[str, object] = {}
+
+    class _FakeRealClient(VLMClient):
+        is_mock = False
+
+        def __init__(
+            self,
+            *,
+            base_url: str,
+            api_key: str,
+            model: str,
+            timeout: float,
+            max_retries: int,
+        ) -> None:
+            captured.update(
+                base_url=base_url,
+                api_key=api_key,
+                model=model,
+                timeout=timeout,
+                max_retries=max_retries,
+            )
+            self.model = model
+
+        def complete(
+            self,
+            *,
+            image_bytes: bytes,
+            mime_type: str,
+            system_prompt: str,
+            user_prompt: str,
+        ) -> str:
+            return _payload()
+
+    monkeypatch.setattr(pipeline, "OpenAICompatibleVLMClient", _FakeRealClient)
+    settings = _settings(
+        tmp_path,
+        vlm_mock_mode=False,
+        vlm_base_url="https://example.invalid/v1",
+        vlm_api_key="test-key",
+        vlm_model="test-model",
+        vlm_timeout_seconds=12.5,
+        vlm_max_retries=0,
+    )
+
+    report = run_analysis(_request(), settings=settings, run_id="run-real", today=TODAY)
+
+    assert captured == {
+        "base_url": "https://example.invalid/v1",
+        "api_key": "test-key",
+        "model": "test-model",
+        "timeout": 12.5,
+        "max_retries": 0,
+    }
+    assert report.layer3.status is LayerStatus.OK
+    assert report.layer3.model == "test-model"
+    assert report.layer3.mock is False
+
+
+def test_real_client_class_from_settings_is_used_when_mock_disabled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[tuple[str, str]] = []
+
+    def fake_complete(
+        self: OpenAICompatibleVLMClient,
+        *,
+        image_bytes: bytes,
+        mime_type: str,
+        system_prompt: str,
+        user_prompt: str,
+    ) -> str:
+        calls.append((self.model, mime_type))
+        return _payload()
+
+    monkeypatch.setattr(OpenAICompatibleVLMClient, "complete", fake_complete)
+    settings = _settings(
+        tmp_path,
+        vlm_mock_mode=False,
+        vlm_base_url="https://example.invalid/v1",
+        vlm_api_key="test-key",
+        vlm_model="test-model",
+    )
+
+    report = run_analysis(
+        _request(), settings=settings, run_id="run-real-class", today=TODAY
+    )
+
+    assert calls == [("test-model", "image/jpeg")]
+    assert report.layer3.model == "test-model"
+    assert report.layer3.mock is False
+    assert report.layer3.status is LayerStatus.OK
+
+
+def test_injected_client_receives_context_and_png_mime(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    png = _invoice_image("PNG")
+    client = _ScriptedClient(_payload())
+
+    report = run_analysis(
+        AnalysisRequest(
+            file_bytes=png,
+            declared_total=CLEAN_TOTAL,
+            declared_date=CLEAN_DATE,
+        ),
+        settings=settings,
+        client=client,
+        run_id="run-png",
+        today=TODAY,
+    )
+
+    assert report.layer3.status is LayerStatus.OK
+    assert len(client.calls) == 1
+    call = client.calls[0]
+    assert call["image_bytes"] == png
+    assert call["mime_type"] == "image/png"
+    user_prompt = call["user_prompt"]
+    assert "خلاصه شواهد لایه‌های ۰ و ۲" in user_prompt
+    quality_line = "- کیفیت تصویر: وضوح تصویر قابل قبول است. سند مشابهی در آرشیو پیدا نشد."
+    assert quality_line in user_prompt
+    assert "- تحلیل پیکسلی:" in user_prompt
+
+
+def test_invalid_image_raises_without_side_effects(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+
+    with pytest.raises(UnreadableImageError):
+        run_analysis(
+            AnalysisRequest(file_bytes=b"not-an-image"),
+            settings=settings,
+            client=_ScriptedClient(_payload()),
+            run_id="run-bad-image",
+        )
+
+    assert not settings.archive_path.exists()
+    assert not settings.artifacts_dir.exists()
+
+
+def test_missing_file_raises_without_side_effects(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+
+    with pytest.raises(FileNotFoundError):
+        run_analysis(
+            AnalysisRequest(file_path=tmp_path / "missing.jpg"),
+            settings=settings,
+            client=_ScriptedClient(_payload()),
+            run_id="run-missing",
+        )
+
+    assert not settings.archive_path.exists()
+    assert not settings.artifacts_dir.exists()
+
+
+@pytest.mark.parametrize("run_id", ["", "bad/run", "run with space", "الف"])
+def test_invalid_run_id_rejected_before_side_effects(tmp_path: Path, run_id: str) -> None:
+    settings = _settings(tmp_path)
+
+    with pytest.raises(ValueError, match=r"run_id must match \[A-Za-z0-9_-\]\+"):
+        run_analysis(
+            _request(),
+            settings=settings,
+            client=_ScriptedClient(_payload()),
+            run_id=run_id,
+            today=TODAY,
+        )
+
+    assert not settings.archive_path.exists()
+    assert not settings.artifacts_dir.exists()
+
+
+def test_scoring_settings_are_passed_through(tmp_path: Path) -> None:
+    settings = _settings(tmp_path, risk_threshold_medium=5.0)
+
+    report = run_analysis(
+        _request(),
+        settings=settings,
+        client=_ScriptedClient(_payload()),
+        run_id="run-threshold",
+        today=TODAY,
+    )
+
+    assert report.risk_score >= 5.0
+    assert report.risk_level is RiskLevel.MEDIUM
+    assert report.decision is Decision.MANUAL_REVIEW
+
+
+def test_injected_archive_instance_is_used(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    archive = PhashArchive(tmp_path / "custom-archive.json")
+
+    report = run_analysis(
+        _request(),
+        settings=settings,
+        archive=archive,
+        client=_ScriptedClient(_payload()),
+        run_id="run-archive",
+        today=TODAY,
+    )
+
+    assert [entry.doc_id for entry in archive.entries()] == ["run-archive"]
+    assert not settings.archive_path.exists()
+    assert report.layer0.duplicate_candidates == []

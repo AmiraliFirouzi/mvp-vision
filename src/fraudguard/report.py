@@ -124,10 +124,15 @@ class ReportComposer:
         )
         if layer4.total_diff is not None:
             lines.append(f"- اختلاف جمع کل: {_decimal_fa(layer4.total_diff)}")
+        metadata_label = (
+            "نامشخص (خطا در بررسی متادیتا)"
+            if layer1.status is LayerStatus.ERROR
+            else _METADATA_LABELS[layer1.metadata_state]
+        )
         lines.extend(
             [
                 f"- تاریخ سند: {_date_status(layer4.date_valid)}",
-                f"- وضعیت متادیتا: {_METADATA_LABELS[layer1.metadata_state]}",
+                f"- وضعیت متادیتا: {metadata_label}",
             ]
         )
 

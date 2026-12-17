@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | آخرین به‌روزرسانی | 2026-12-17 |
-| وضعیت | قدم ۴ در جریان — I5 کامل، ۳۱۲ تست سبز |
-| قدم بعدی | ویژگی **I6**: `pipeline.py` (Orchestrator، اجرای لایه‌های ۰ تا ۴، خطای نرم، زمان‌ها، آرشیو، `AnalysisReport`) + تست E2E |
+| وضعیت | قدم ۴ کامل — I6 کامل، ۳۳۷ تست سبز |
+| قدم بعدی | قدم ۵ — ویژگی **J1**: اسکلت Streamlit + تم تیره/RTL/فونت + وابستگی `streamlit` (نقشه در §۶.۲) |
 
 این سند طوری نوشته شده که یک سشن جدید بدون خواندن تاریخچه گفتگو بتواند ادامه دهد. قبل از هر کاری، `ARCHITECTURE.md` و `PROGRESS.md` را بخوانید.
 
@@ -33,10 +33,17 @@
   20. کامیت بیستم — `feat: add layer 3 VLM analysis` (H5)
   21. کامیت بیست‌ویکم — `docs: record Groq VLM provider configuration` (ثبت آزمایش Groq)
   22. کامیت بیست‌ودوم — `docs: close step 3 and plan step 4` (H6)
+  23. `5ebee76` — `feat: add Persian text normalization and parsers` (I1)
+  24. `7f42c30` — `feat: add layer 4 and final report contracts` (I2)
+  25. `2c119c9` — `feat: add layer 4 math and Jalali date audit` (I3)
+  26. `76512e9` — `feat: support Gregorian dates and international money formats` (ADR-020)
+  27. `d3b3cdf` — `feat: add adaptive risk scoring` (I4)
+  28. `184e1d6` — `feat: add deterministic Persian report composer` (I5)
+  29. کامیت بیست‌ونهم — `feat: add end-to-end analysis pipeline` (I6)
 - هویت کامیت موقت است: `OpenCode <opencode@localhost>` (فقط local همین ریپو). برای تغییر: `git config user.name "..."` و `git config user.email "..."` سپس `git commit --amend --reset-author`.
 - پکیج `fraudguard` با `src/` layout ساخته و به‌صورت editable در `.venv` نصب شده است.
 - `FRAUDGUARD_*` env vars تنظیمات را override می‌کنند (`blur_threshold`, `phash_duplicate_distance`, `archive_path`, `artifacts_dir`, `max_image_pixels`, `vlm_mock_mode`, `vlm_base_url`, `vlm_api_key`, `vlm_model`, `vlm_timeout_seconds`, `vlm_max_retries`, `weights_base`, `weights_edited`, `weights_stripped`, `risk_threshold_medium`, `risk_threshold_high`, `risk_threshold_critical`, `duplicate_penalty`, `max_invoice_age_days`).
-- تست‌ها: **۳۱۲ passed + ۱ deselected** (`test_smoke.py`, `test_config.py`, `test_schemas.py`, `test_imaging.py`, `test_archive.py`, `test_layer0_quality.py`, `test_layer1_metadata.py`, `test_pixel.py`, `test_layer2_pixel.py`, `test_vlm.py`, `test_layer3_vlm.py`, `test_persian.py`, `test_layer4_audit.py`, `test_scoring.py`, `test_report.py`)؛ تست واقعی Gemini در H4 و دوباره در H6 با `pytest -m integration -v` سبز شد. `ruff check .` پاک.
+- تست‌ها: **۳۳۷ passed + ۱ deselected** (`test_smoke.py`, `test_config.py`, `test_schemas.py`, `test_imaging.py`, `test_archive.py`, `test_layer0_quality.py`, `test_layer1_metadata.py`, `test_pixel.py`, `test_layer2_pixel.py`, `test_vlm.py`, `test_layer3_vlm.py`, `test_persian.py`, `test_layer4_audit.py`, `test_scoring.py`, `test_report.py`, `test_pipeline_e2e.py`)؛ تست واقعی Gemini در H4 و دوباره در H6 با `pytest -m integration -v` سبز شد. `ruff check .` پاک.
 - تست دستی H6 روی تصویر فاکتورمانند ۶۰۰×۸۰۰ با `gemini-4-hydrogen`: `status=ok`، `latency_ms=6797`، دو ردیف استخراج شد (`2×125000=250000` و `1×98000=98000`)، `declared_total=348000`، تاریخ `1405/09/26`، مهر و وضعیت دست‌نویس خوانده شد و روایت فارسی برگشت. این اجرا بخشی از pytest نیست.
 - `.env` محلی (gitignore) اکنون برای Gemini تنظیم است: `FRAUDGUARD_VLM_API_KEY` (کلید Gemini موجود؛ چاپ نمی‌شود)، `FRAUDGUARD_VLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/`، `FRAUDGUARD_VLM_MODEL=gemini-4-hydrogen`، `FRAUDGUARD_VLM_MOCK_MODE=false`. بلوک Groq به‌صورت کامنت در همان `.env` نگه داشته شده است. `Settings` فایل `env_file=".env"` را می‌خواند (اولویت env vars سیستم بالاتر از `.env`)؛ تست‌های config برای پیش‌فرض‌ها `Settings(_env_file=None)` می‌سازند تا `.env` محلی روی تست‌ها اثر نگذارد. بدون کلید، تست integration به‌صورت skip رد می‌شود.
 - گزینه جایگزین Groq (در `.env.example` هم نمونه دارد): مدل بینایی رایگان `qwen/qwen3.8-27b` با JSON mode؛ سقف پلن رایگان ۱۰ RPM / ۱۰۰ RPD / ۸K TPM / ۲۰۰K TPD و هر تصویر ۲۰۴۸ توکن. برای دموی فعلی Gemini انتخاب شده چون کیفیت بهتری داشت.
@@ -59,9 +66,10 @@
 - `layers/layer4_audit.py` آماده است (I3): `audit(extraction, *, declared_total=None, declared_date=None, today=None, max_age_days=730) -> Layer4Report` — جمع ردیف‌ها با `Decimal` از `line_total` یا `quantity × unit_price`؛ مقایسه با `extraction.declared_total` (یا `declared_total` اگر روی سند نبود) با تلورانس `max(1, 0.5% × |مرجع|)` و `total_diff = computed - reference`؛ بررسی `declared_total` درخواست با جمع سند (تلورانس مشابه)؛ مقادیر صفر/منفی؛ تاریخ با `parse_date` (شمسی یا میلادی، ارقام فارسی/عربی/لاتین؛ `today: datetime.date`؛ نامعتبر، آینده، قدیمی‌تر از `max_age_days`، تفاوت تاریخ سند و درخواست پس از تبدیل به میلادی). یافته‌ها: `L4_LINE_TOTAL_MISMATCH` (HIGH)، `L4_TOTAL_MISMATCH` (HIGH)، `L4_CLAIM_TOTAL_MISMATCH` (HIGH)، `L4_NON_POSITIVE_VALUE` (HIGH منفی / MEDIUM صفر)، `L4_DATE_INVALID` (HIGH)، `L4_DATE_FUTURE` (HIGH)، `L4_DATE_TOO_OLD` (MEDIUM)، `L4_DATE_MISMATCH` (MEDIUM)؛ همه با `layer=4` و evidence رشته‌ای JSON-safe (یافته‌های تاریخ شامل `calendar` و تاریخ میلادی ISO). اگر extraction و ادعاها هیچ‌کدام نباشند `status=SKIPPED`؛ وگرنه `WARNING` در صورت یافته و `OK`؛ `math_ok=None` فقط وقتی `extraction is None`؛ فیلدهای امتیازدهی در I4 پر می‌شوند.
 - `scoring.py` آماده است (I4): `score(layer0, layer1, layer2, layer3, layer4, settings) -> Layer4Report` — امتیاز یافته‌محور هر لایه بیشینه شدت یافته‌ها (`info=0, low=15, medium=45, high=75, critical=100`) و L2 همان `pixel_risk`؛ انتخاب وزن از روی L1: `edited → weights_edited`، `stripped_messenger|stripped_unknown → weights_stripped`، در غیر این صورت (یا اگر L1 `error`/`skipped` باشد) `weights_base`؛ لایه‌های `error`/`skipped` حذف و وزن‌های مثبت باقی‌مانده بازنرمال و گرد تا ۶ رقم اعشار در `weights_used`؛ پنالتی تکراری `duplicate_penalty` وقتی `duplicate_candidates` غیرخالی است؛ `risk_score = round(clamp(وزنی + پنالتی, 0, 100), 2)`؛ `risk_level_for_score` با آستانه‌های `config` (`>= critical`, `>= high`, `>= medium`, وگرنه low)؛ تصمیم نگاشت `low→approve, medium→manual_review, high→reject, critical→refer_inspection`؛ اگر `layer0.is_blurry` یا تکراری باشد یا هیچ لایه‌ای وزن مثبت نداشته باشد تصمیم حداقل `manual_review` می‌شود؛ خروجی `Layer4Report` جدید با حفظ فیلدهای ممیزی و بدون جهش ورودی (ADR-021).
 - `report.py` آماده است (I5): `ReportComposer().compose(*, layer0, layer1, layer2, layer3, layer4, claim_id=None) -> str` — گزارش فارسی قطعی و خالص بدون هیچ محاسبه روی پول/تاریخ؛ اعداد فقط از خروجی لایه ۴/امتیازدهی با `format_money_fa(value, unit="")` (ارقام فارسی، بدون واحد پول فرضی) قالب‌بندی می‌شوند. بخش‌ها: عنوان «گزارش ساده تحلیل فاکتور بیمه»؛ خط «شناسه ادعا» فقط اگر `claim_id` غیرخالی باشد؛ «نتیجه کلی» (تصمیم پیشنهادی، سطح ریسک، امتیاز «از ۱۰۰»)؛ «ممیزی عددی و تاریخ» (وضعیت جمع، «اختلاف جمع کل» فقط اگر `total_diff is not None`، وضعیت تاریخ، وضعیت متادیتا)؛ «یافته‌ها» (همه یافته‌های پنج لایه، مرتب با شدت نزولی و سپس شماره لایه صعودی و حفظ ترتیب ورودی؛ در نبود یافته «یافته‌ای ثبت نشد.»)؛ «روایت مشاهدات سند (توصیفی)» فقط اگر `narrative_fa` غیرخالی باشد؛ خط پایانی خطا فقط برای لایه‌های `status=error` با نام فارسی لایه (ADR-022).
+- `pipeline.py` آماده است (I6): `run_analysis(request: AnalysisRequest, *, settings: Settings, archive: PhashArchive | None = None, client: VLMClient | None = None, run_id: str | None = None, today: date | None = None) -> AnalysisReport` — تنها نقطه اتصال لایه‌ها (ADR-023). `run_id` پیش‌فرض `uuid4().hex` و باید با `^[A-Za-z0-9_-]+$` بخواند (همان پوشه آرتیفکت لایه ۲ و `doc_id` آرشیو)؛ `filename` برای `file_path` نام فایل و برای `file_bytes` `"upload"` (`source="ui"`). خطاهای سخت ورودی پیش از هر اثر جانبی: نقض `AnalysisRequest`، `FileNotFoundError`، `UnreadableImageError` از `load_image`، `run_id` نامعتبر و پیکربندی ناقص VLM در حالت غیر mock (`ValueError` از `OpenAICompatibleVLMClient`). انتخاب کلاینت: تزریقی → همان؛ وگرنه `vlm_mock_mode=True` → `MockVLMClient()` (بدون شبکه) و `False` → `OpenAICompatibleVLMClient(base_url, api_key or "", model, timeout=vlm_timeout_seconds, max_retries=vlm_max_retries)`؛ کلاینت پیش از لایه‌ها ساخته می‌شود. هر لایه در `try/except Exception` جدا با جایگزین schema-valid و `status=ERROR` (L0: `blur_score=0.0`، `is_blurry=False`، `phash_hex="0"*16`؛ L1: `metadata_state=STRIPPED_UNKNOWN`؛ L2: `pixel_risk=0.0`؛ L3: `extraction=None`/`narrative_fa=None` با `model`/`mock` کلاینت؛ L4: خالی) تا بقیه ادامه دهند و امتیازدهی وزن لایه خطادار را حذف/بازنرمال کند. `context` لایه ۳ خلاصه کیفی شواهد L0/L2 است (تاری/سند مشابه/ناحیه مشکوک یا خطای لایه). آرشیو فقط در `layer0_quality.analyze` (جست‌وجوی تکراری قبل از ثبت) به‌روزرسانی می‌شود و در خطای L0 دست‌نخورده می‌ماند. خروجی: `scoring.score` روی L4 و `AnalysisReport.layer4` امتیازدهی‌شده، `findings` تجمیع پنج لایه با ترتیب شدت نزولی سپس لایه صعودی پایدار، `plain_report_fa` از `ReportComposer`، `risk_score`/`risk_level`/`decision` از L4 امتیازدهی‌شده، `durations_ms` با کلیدهای `layer0..layer4` (صحیح نامنفی با `perf_counter`)، `created_at` UTC. در گزارش فارسی، وقتی L1 `error` باشد وضعیت متادیتا «نامشخص (خطا در بررسی متادیتا)» نمایش داده می‌شود.
 - `layers/layer2_pixel.py` آماده است: `analyze(rgb, settings, *, run_id, detectors=None) -> Layer2Report` — اعتبارسنجی `run_id` با `^[A-Za-z0-9_-]+$` و `rgb`، detectorهای پیش‌فرض `[ELADetector(), SRMDetector()]` (یا تزریقی که نتایج `ela` و `srm` بدهند)، `fuse`، نوشتن `artifacts_dir/{run_id}/heatmap.png` (رنگ JET) و `overlay.png` (کادر قرمز + برچسب امتیاز)، مسیرهای نسبی posix در گزارش (`artifacts/{run_id}/...` یا مشتق از نام پوشه وقتی `artifacts_dir` مطلق است)، یافته `L2_SUSPICIOUS_REGION` به ازای هر hotspot (HIGH اگر `score >= 60` وگرنه MEDIUM، `layer=2`، `evidence={"bbox": list(bbox), "score": score, "method": method}`)، `status=WARNING` در صورت وجود یافته وگرنه `OK`.
-- قدم ۳ کامل است: قرارداد داده در `schemas.py`، تنظیمات `vlm_*`، `MockVLMClient`، `OpenAICompatibleVLMClient`، `layer3_vlm.analyze` و `.env.example`. قدم ۴ در جریان است و `persian.py` (I1)، قرارداد/تنظیمات لایه ۴ (I2)، `layer4_audit.audit` (I3)، `scoring.score` (I4) و `ReportComposer.compose` (I5) آماده شده‌اند؛ فقط `pipeline.py` و تست E2E باقی مانده‌اند؛ نقشه ویژگی‌های قدم ۴ (`I1..`) در §۶.۱ آمده است.
-- تصمیم‌های ضمنی قدم ۱، ۲ و ۳ در ADR-017، ADR-018 و ADR-019 ثبت شده‌اند؛ پشتیبانی جهانی ارقام/تقویم (شمسی و میلادی) در ADR-020، جزئیات امتیازدهی تطبیقی در ADR-021 و ساختار گزارش فارسی در ADR-022 ثبت شده است.
+- قدم ۴ کامل است (I1..I6): `persian.py`، قرارداد/تنظیمات لایه ۴، `layer4_audit.audit`، `scoring.score`، `ReportComposer.compose` و `pipeline.run_analysis` به‌همراه تست E2E آماده‌اند؛ قدم ۳ (قرارداد داده در `schemas.py`، تنظیمات `vlm_*`، `MockVLMClient`، `OpenAICompatibleVLMClient`، `layer3_vlm.analyze` و `.env.example`) نیز کامل است. قدم ۵ (داشبورد Streamlit + ۳ نمونه دمو + README) بعدی است؛ نقشه ویژگی‌های قدم ۵ (`J1..`) در §۶.۲ آمده است.
+- تصمیم‌های ضمنی قدم ۱، ۲ و ۳ در ADR-017، ADR-018 و ADR-019 ثبت شده‌اند؛ پشتیبانی جهانی ارقام/تقویم (شمسی و میلادی) در ADR-020، جزئیات امتیازدهی تطبیقی در ADR-021، ساختار گزارش فارسی در ADR-022 و خط لوله سرتاسری در ADR-023 ثبت شده است.
 
 ## ۲. فایل‌های ساخته‌شده
 
@@ -74,7 +82,7 @@ insurance-fraud-mvp/
 ├── docs/
 │   ├── ARCHITECTURE.md
 │   ├── PROGRESS.md
-│   ├── DECISIONS.md      # ADR-001..022
+│   ├── DECISIONS.md      # ADR-001..023
 │   └── HANDOFF.md
 ├── src/fraudguard/
 │   ├── __init__.py       # __version__ = "0.1.0"
@@ -85,6 +93,7 @@ insurance-fraud-mvp/
 │   ├── persian.py        # نرمال‌سازی ارقام/حروف، پارس مبلغ بین‌المللی و تاریخ شمسی/میلادی
 │   ├── scoring.py        # وزن تطبیقی، پنالتی، سطح ریسک و تصمیم
 │   ├── report.py         # ReportComposer: گزارش فارسی قطعی بدون محاسبه
+│   ├── pipeline.py       # run_analysis: اجرای لایه‌های ۰ تا ۴، خطای نرم، آرشیو، AnalysisReport
 │   ├── layers/
 │   │   ├── __init__.py
 │   │   ├── layer0_quality.py   # تاری + pHash + تکراری
@@ -118,7 +127,8 @@ insurance-fraud-mvp/
     ├── test_persian.py         # نرمال‌سازی، پارس مبلغ بین‌المللی و تاریخ شمسی/میلادی، قالب‌بندی فارسی
     ├── test_layer4_audit.py    # ممیزی ریاضی/تاریخ: تلورانس، خطوط، جمع، تاریخ‌ها، SKIPPED، JSON
     ├── test_scoring.py         # امتیازدهی: وزن‌ها، بازنرمال‌سازی، پنالتی تکراری/تاری، آستانه‌ها، تصمیم
-    └── test_report.py          # ReportComposer: بخش‌ها، ترتیب یافته‌ها، قالب اعداد، روایت VLM، خطای لایه
+    ├── test_report.py          # ReportComposer: بخش‌ها، ترتیب یافته‌ها، قالب اعداد، روایت VLM، خطای لایه
+    └── test_pipeline_e2e.py    # run_analysis: E2E با mock/scripted، خطای نرم، آرشیو/آرتیفکت، تکراری/تاری، وزن‌ها
 ```
 
 ## ۳. اجرا و تست
@@ -281,9 +291,24 @@ python -m venv .venv
 | I3 | ممیزی ریاضی و تاریخ: جمع ردیف‌ها، `line_total = quantity × unit_price`، مقادیر منفی/صفر، اختلاف با `declared_total`، اعتبار تاریخ شمسی/آینده/قدیمی | `layers/layer4_audit.py` + یافته‌های `L4_*` | `test_layer4_audit.py` | ✅ Done |
 | I4 | امتیازدهی تطبیقی: وزن پایه/متادیتای سالم/پاک‌شده، بازنرمال‌سازی در خطای لایه، پنالتی تکراری و تاری، سطح ریسک و تصمیم | `scoring.py` | `test_scoring.py` | ✅ Done |
 | I5 | گزارش فارسی قطعی (`ReportComposer`): همه اعداد از خروجی لایه ۴/امتیازدهی، بدون محاسبه در متن | `report.py` | `test_report.py` | ✅ Done |
-| I6 | Orchestrator: اجرای لایه‌های ۰ تا ۴، خطای نرم هر لایه، زمان هر لایه، آرشیو، `AnalysisReport`؛ جمع‌بندی اسناد قدم ۴ | `pipeline.py`, `test_pipeline_e2e.py` | E2E با mock |
+| I6 | Orchestrator: اجرای لایه‌های ۰ تا ۴، خطای نرم هر لایه، زمان هر لایه، آرشیو، `AnalysisReport`؛ جمع‌بندی اسناد قدم ۴ | `pipeline.py`, `test_pipeline_e2e.py` | E2E با mock | ✅ Done |
 
 **اصول مشترک قدم ۴:** همه محاسبات با `Decimal`؛ تاریخ فقط با `jdatetime`؛ هیچ عددی در روایت VLM محاسبه نمی‌شود؛ خطای هر لایه وزنش را صفر و بقیه را بازنرمال می‌کند؛ هیچ تستی شبکه نمی‌زند.
+
+## ۶.۲. نقشه ویژگی‌های قدم ۵ (وضعیت در `PROGRESS.md`)
+
+> قدم ۵: داشبورد Streamlit (دو تب کارشناس/آزمایشگاه) + ۳ نمونه دمو + README. WIP=1؛ شروع از J1. هیچ تستی شبکه نمی‌زند و `run_analysis` با mock اجرا می‌شود.
+
+| # | ویژگی | خروجی | تست |
+|---|---|---|---|
+| J1 | اسکلت Streamlit: وابستگی `streamlit`، `.streamlit/config.toml` تم تیره، چیدمان RTL و فونت وزیرمتن (CDN با fallback وزیرمتن/Tahoma)، هدر «ابزار کمک‌تصمیم» | `app.py`, `.streamlit/config.toml`, `pyproject.toml`, `requirements.txt` | `test_config.py`/`test_smoke.py` به‌روز |
+| J2 | تب کارشناس: آپلود فایل یا انتخاب نمونه، ساخت `AnalysisRequest` و `Settings`، اجرای `pipeline.run_analysis`، کارت تصمیم/امتیاز، خلاصه فارسی، ۳ یافته اصلی، overlay قرمز | `app.py` (helperهای خالص جدا) | `test_app.py` |
+| J3 | تب آزمایشگاه + سایدبار: JSON خام، جدول EXIF، heatmap تلفیقی، جدول hotspot، وزن‌های استفاده‌شده، مدل/زمان هر لایه، سوابق تکراری آرشیو، تنظیم `mock_mode`/provider/مدل/کلید (فقط حافظه سشن)/آستانه‌ها | `app.py` | `test_app.py` |
+| J4 | ۳ نمونه دمو ساختگی با PIL + اسکریپت بازتولیدپذیر: سالم، ادیت‌شده با نشانه فتوشاپ، ردشده از واتساپ/تکراری | `scripts/make_demo_samples.py`, `samples/` | `test_demo_samples.py` (E2E mock روی نمونه‌ها) |
+| J5 | `README.md`: معرفی، معماری، دستور نصب/اجرا (mock و provider واقعی)، اسکرین‌شات، محدودیت‌ها | `README.md` | — |
+| J6 | جمع‌بندی اسناد قدم ۵، کالیبراسیون آستانه تاری/همینگ با نمونه‌ها (در صورت نیاز ADR جدید) و بازبینی نهایی | `docs/` | — |
+
+**اصول مشترک قدم ۵:** هیچ تستی شبکه نمی‌زند و `app.py` در تست‌ها با mock اجرا می‌شود؛ مسیر آرتیفکت/آرشیو در دمو زیر `data/` و `artifacts/` (gitignore) است؛ کلید API فقط در session state می‌ماند و هرگز در گیت/لاگ نوشته نمی‌شود؛ هیچ محاسبه عددی جدیدی در UI انجام نمی‌شود و اعداد نمایشی از `AnalysisReport` می‌آیند.
 
 ## ۷. قواعد ثابت سشن‌ها
 

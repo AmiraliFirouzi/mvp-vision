@@ -1,0 +1,228 @@
+"""End-to-end orchestration of layers 0 to 4 (the only module that knows every layer).
+
+Layer failures degrade softly: each layer call is wrapped so an unexpected
+error becomes a schema-valid report with ``status=ERROR`` and the remaining
+layers still run. Input validation errors (unreadable image, invalid run_id,
+missing VLM configuration when mock mode is off) raise before side effects.
+"""
+
+from __future__ import annotations
+
+import re
+import time
+import uuid
+from datetime import UTC, date, datetime
+
+from fraudguard import scoring
+from fraudguard.archive import PhashArchive
+from fraudguard.config import Settings
+from fraudguard.imaging import load_image
+from fraudguard.layers import (
+    layer0_quality,
+    layer1_metadata,
+    layer2_pixel,
+    layer3_vlm,
+    layer4_audit,
+)
+from fraudguard.report import ReportComposer
+from fraudguard.schemas import (
+    AnalysisReport,
+    AnalysisRequest,
+    Finding,
+    Layer0Report,
+    Layer1Report,
+    Layer2Report,
+    Layer3Report,
+    Layer4Report,
+    LayerStatus,
+    MetadataState,
+    Severity,
+)
+from fraudguard.vlm.base import VLMClient
+from fraudguard.vlm.mock import MockVLMClient
+from fraudguard.vlm.openai_compatible import OpenAICompatibleVLMClient
+
+_RUN_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
+_PLACEHOLDER_PHASH = "0" * 16
+_MIME_TYPES = {"JPEG": "image/jpeg", "PNG": "image/png"}
+_SEVERITY_RANK: dict[Severity, int] = {
+    Severity.INFO: 0,
+    Severity.LOW: 1,
+    Severity.MEDIUM: 2,
+    Severity.HIGH: 3,
+    Severity.CRITICAL: 4,
+}
+
+
+def _elapsed_ms(started: float) -> int:
+    return max(0, int(round((time.perf_counter() - started) * 1000.0)))
+
+
+def _build_vlm_client(settings: Settings) -> VLMClient:
+    if settings.vlm_mock_mode:
+        return MockVLMClient()
+    return OpenAICompatibleVLMClient(
+        base_url=settings.vlm_base_url,
+        api_key=settings.vlm_api_key or "",
+        model=settings.vlm_model,
+        timeout=settings.vlm_timeout_seconds,
+        max_retries=settings.vlm_max_retries,
+    )
+
+
+def _fallback_layer0() -> Layer0Report:
+    return Layer0Report(
+        status=LayerStatus.ERROR,
+        blur_score=0.0,
+        is_blurry=False,
+        phash_hex=_PLACEHOLDER_PHASH,
+    )
+
+
+def _fallback_layer1() -> Layer1Report:
+    return Layer1Report(status=LayerStatus.ERROR, metadata_state=MetadataState.STRIPPED_UNKNOWN)
+
+
+def _fallback_layer2() -> Layer2Report:
+    return Layer2Report(status=LayerStatus.ERROR, pixel_risk=0.0)
+
+
+def _fallback_layer3(client: VLMClient) -> Layer3Report:
+    return Layer3Report(status=LayerStatus.ERROR, model=client.model, mock=client.is_mock)
+
+
+def _build_vlm_context(layer0: Layer0Report, layer2: Layer2Report) -> str:
+    if layer0.status is LayerStatus.ERROR:
+        quality = "بررسی کیفیت تصویر انجام نشد."
+    else:
+        quality = "تصویر تار است." if layer0.is_blurry else "وضوح تصویر قابل قبول است."
+        if layer0.duplicate_candidates:
+            quality += " سند مشابه در آرشیو پیدا شد."
+        else:
+            quality += " سند مشابهی در آرشیو پیدا نشد."
+    if layer2.status is LayerStatus.ERROR:
+        pixel = "تحلیل پیکسلی انجام نشد."
+    elif layer2.hotspots:
+        pixel = f"تحلیل پیکسلی {len(layer2.hotspots)} ناحیه مشکوک پیدا کرد."
+    else:
+        pixel = "تحلیل پیکسلی ناحیه مشکوکی پیدا نکرد."
+    return f"- کیفیت تصویر: {quality}\n- تحلیل پیکسلی: {pixel}"
+
+
+def _collect_findings(
+    reports: tuple[
+        Layer0Report, Layer1Report, Layer2Report, Layer3Report, Layer4Report
+    ],
+) -> list[Finding]:
+    findings = [finding for report in reports for finding in report.findings]
+    findings.sort(key=lambda finding: (-_SEVERITY_RANK[finding.severity], finding.layer))
+    return findings
+
+
+def run_analysis(
+    request: AnalysisRequest,
+    *,
+    settings: Settings,
+    archive: PhashArchive | None = None,
+    client: VLMClient | None = None,
+    run_id: str | None = None,
+    today: date | None = None,
+) -> AnalysisReport:
+    """Run layers 0-4 sequentially, score the claim and compose the Persian report."""
+    if run_id is None:
+        run_id = uuid.uuid4().hex
+    elif not _RUN_ID_PATTERN.fullmatch(run_id):
+        raise ValueError("run_id must match [A-Za-z0-9_-]+")
+
+    if request.file_bytes is not None:
+        raw = bytes(request.file_bytes)
+        filename = "upload"
+    else:
+        path = request.file_path
+        if path is None:  # pragma: no cover - AnalysisRequest enforces one source
+            raise ValueError("AnalysisRequest requires file_path or file_bytes")
+        raw = path.read_bytes()
+        filename = path.name
+
+    info, rgb = load_image(raw, settings)
+    mime_type = _MIME_TYPES[info.format]
+    vlm_client = client if client is not None else _build_vlm_client(settings)
+    active_archive = archive if archive is not None else PhashArchive(settings.archive_path)
+
+    started = time.perf_counter()
+    try:
+        layer0 = layer0_quality.analyze(
+            rgb, active_archive, settings, doc_id=run_id, filename=filename
+        )
+    except Exception:
+        layer0 = _fallback_layer0()
+    duration0 = _elapsed_ms(started)
+
+    started = time.perf_counter()
+    try:
+        layer1 = layer1_metadata.analyze(raw, filename=filename)
+    except Exception:
+        layer1 = _fallback_layer1()
+    duration1 = _elapsed_ms(started)
+
+    started = time.perf_counter()
+    try:
+        layer2 = layer2_pixel.analyze(rgb, settings, run_id=run_id)
+    except Exception:
+        layer2 = _fallback_layer2()
+    duration2 = _elapsed_ms(started)
+
+    context = _build_vlm_context(layer0, layer2)
+    started = time.perf_counter()
+    try:
+        layer3 = layer3_vlm.analyze(
+            raw, client=vlm_client, context=context, mime_type=mime_type
+        )
+    except Exception:
+        layer3 = _fallback_layer3(vlm_client)
+    duration3 = _elapsed_ms(started)
+
+    started = time.perf_counter()
+    try:
+        layer4 = layer4_audit.audit(
+            layer3.extraction,
+            declared_total=request.declared_total,
+            declared_date=request.declared_date,
+            today=today,
+            max_age_days=settings.max_invoice_age_days,
+        )
+    except Exception:
+        layer4 = Layer4Report(status=LayerStatus.ERROR)
+    duration4 = _elapsed_ms(started)
+
+    scored = scoring.score(layer0, layer1, layer2, layer3, layer4, settings)
+    plain_report = ReportComposer().compose(
+        layer0=layer0,
+        layer1=layer1,
+        layer2=layer2,
+        layer3=layer3,
+        layer4=scored,
+        claim_id=request.claim_id,
+    )
+    return AnalysisReport(
+        run_id=run_id,
+        created_at=datetime.now(UTC),
+        claim_id=request.claim_id,
+        layer0=layer0,
+        layer1=layer1,
+        layer2=layer2,
+        layer3=layer3,
+        layer4=scored,
+        findings=_collect_findings((layer0, layer1, layer2, layer3, scored)),
+        risk_score=scored.risk_score,
+        risk_level=scored.risk_level,
+        decision=scored.decision,
+        plain_report_fa=plain_report,
+        durations_ms={
+            "layer0": duration0,
+            "layer1": duration1,
+            "layer2": duration2,
+            "layer3": duration3,
+            "layer4": duration4,
+        },
+    )

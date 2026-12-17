@@ -303,3 +303,22 @@
 5. **خطای لایه‌ها:** فقط لایه‌های `status=error` در خط پایانی یادداشت می‌شوند (با نام فارسی لایه)؛ `skipped` یادداشت خطا نمی‌گیرد. خروجی قطعی و بدون I/O است و ورودی‌ها را تغییر نمی‌دهد.
 
 **پیامد:** متن گزارش قابل پیش‌بینی و تست‌پذیر است؛ UI می‌تواند همان رشته را نمایش دهد یا ۳ یافته اصلی را از `AnalysisReport.findings` جدا کند؛ تغییر چیدمان/عبارت‌ها فقط در `report.py` و با به‌روزرسانی تست‌ها انجام می‌شود.
+
+---
+
+## ADR-023 — خط لوله سرتاسری (`pipeline.py`)
+
+**وضعیت:** Accepted · 2026-12-17
+
+**زمینه:** لایه‌های ۰ تا ۴، امتیازدهی و گزارش‌ساز هر کدام مستقل و خالص‌اند؛ قدم ۴ به تنها نقطه اتصال نیاز دارد که اعتبارسنجی ورودی، ترتیب اجرا، خطای نرم هر لایه، ساخت کلاینت VLM، آرشیو، امتیازدهی و گزارش را مدیریت کند و `AnalysisReport` را برگرداند.
+
+**تصمیم:**
+
+1. **امضا و اثرات جانبی:** `run_analysis(request: AnalysisRequest, *, settings: Settings, archive: PhashArchive | None = None, client: VLMClient | None = None, run_id: str | None = None, today: date | None = None) -> AnalysisReport`. `run_id` پیش‌فرض `uuid4().hex` است و باید با `^[A-Za-z0-9_-]+$` بخواند؛ همان `run_id` هم پوشه آرتیفکت‌های لایه ۲ و هم `doc_id` رکورد آرشیو در لایه ۰ است. `filename` برای `file_path` نام فایل و برای `file_bytes` مقدار `"upload"` است؛ `source="ui"`. آرشیو فقط از طریق `layer0_quality.analyze` (جست‌وجوی تکراری قبل از ثبت) به‌روزرسانی می‌شود؛ آرتیفکت‌ها فقط زیر `settings.artifacts_dir / run_id /`.
+2. **خطاهای سخت ورودی (پیش از هر اثر جانبی):** نقض قرارداد `AnalysisRequest`، فایل ناموجود (`FileNotFoundError`)، تصویر غیرقابل خواندن (`UnreadableImageError` از `load_image`)، `run_id` نامعتبر (`ValueError`) و پیکربندی ناقص VLM در حالت غیر mock (`ValueError` از سازنده کلاینت: `base_url`/`api_key`/`model` خالی) به بیرون منتشر می‌شوند و نه در آرشیو چیزی ثبت می‌شود و نه آرتیفکتی نوشته می‌شود.
+3. **انتخاب کلاینت VLM:** اگر `client` تزریق شود همان استفاده می‌شود؛ وگرنه `vlm_mock_mode=True` → `MockVLMClient()` (بدون شبکه) و `vlm_mock_mode=False` → `OpenAICompatibleVLMClient(base_url, api_key or "", model, timeout=vlm_timeout_seconds, max_retries=vlm_max_retries)`. کلاینت پیش از اجرای لایه‌ها ساخته می‌شود.
+4. **خطای نرم هر لایه:** فراخوانی هر لایه در `try/except Exception` جداگانه است؛ در صورت خطا یک گزارش معتبر مطابق schema با `status=LayerStatus.ERROR` جایگزین می‌شود: L0 با `blur_score=0.0`، `is_blurry=False`، `phash_hex="0"*16`؛ L1 با `metadata_state=STRIPPED_UNKNOWN`؛ L2 با `pixel_risk=0.0`؛ L3 با `extraction=None`، `narrative_fa=None`، `model`/`mock` از کلاینت؛ L4 خالی با `status=ERROR`. سپس امتیازدهی طبق ADR-021 لایه خطادار را حذف و وزن‌های موجود را بازنرمال می‌کند. در گزارش فارسی، وقتی `layer1.status=ERROR` باشد وضعیت متادیتا «نامشخص (خطا در بررسی متادیتا)» نمایش داده می‌شود تا با «حذف‌شده» اشتباه نشود.
+5. **زمینه لایه ۳:** خلاصه کیفی شواهد لایه‌های ۰ و ۲ (وضعیت تاری/تکراری و وجود ناحیه مشکوک یا خطای آن لایه) به‌صورت متن کوتاه فارسی به `context` لایه ۳ داده می‌شود؛ هیچ محاسبه‌ای انجام نمی‌شود.
+6. **ترکیب خروجی:** `scoring.score(layer0..layer4, settings)` روی خروجی ممیزی لایه ۴ اجرا و `Layer4Report` امتیازدهی‌شده در `AnalysisReport.layer4` قرار می‌گیرد. `AnalysisReport.findings` همه یافته‌های پنج لایه (با L4 امتیازدهی‌شده) است، مرتب بر اساس شدت نزولی و سپس شماره لایه صعودی با حفظ ترتیب ورودی؛ `plain_report_fa` از `ReportComposer` با همان گزارش‌ها و `claim_id` ساخته می‌شود. `risk_score`/`risk_level`/`decision` از `Layer4Report` امتیازدهی‌شده کپی می‌شوند، `created_at` UTC و `durations_ms` شامل کلیدهای `layer0..layer4` با میلی‌ثانیه صحیح نامنفی اندازه‌گیری‌شده با `time.perf_counter()` است. `today` فقط برای قطعیت تست/دمو به `layer4_audit.audit` پاس می‌شود.
+
+**پیامد:** یک فراخوانی ساده `run_analysis` کل مسیر را با mock به‌صورت آفلاین اجرا می‌کند و UI قدم ۵ فقط باید `AnalysisRequest` و `Settings` بسازد؛ رفتار خطای نرم و ترتیب یافته‌ها در `test_pipeline_e2e.py` قفل شده است. افزودن لایه جدید یا تغییر ترتیب اجرا نیازمند ADR جدید است.

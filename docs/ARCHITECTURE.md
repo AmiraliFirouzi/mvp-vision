@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| نسخه سند | `0.4` — همگام با پایان قدم ۳ |
+| نسخه سند | `0.5` — همگام با پایان قدم ۴ |
 | آخرین به‌روزرسانی | 2026-12-17 |
 | وضعیت پیاده‌سازی | [`PROGRESS.md`](./PROGRESS.md) |
 | تصمیم‌های معماری | [`DECISIONS.md`](./DECISIONS.md) |
@@ -78,7 +78,7 @@
 
 ## ۴. ساختار پروژه
 
-ساختار نهایی زیر است. در هر قدم فقط فایل‌های همان قدم ساخته می‌شوند؛ برچسب `[قدم N]` نقطه ساخت را نشان می‌دهد و ✅ یعنی ساخته و تست‌شده تا پایان قدم ۳.
+ساختار نهایی زیر است. در هر قدم فقط فایل‌های همان قدم ساخته می‌شوند؛ برچسب `[قدم N]` نقطه ساخت را نشان می‌دهد و ✅ یعنی ساخته و تست‌شده تا پایان قدم ۴.
 
 ```
 insurance-fraud-mvp/
@@ -102,7 +102,7 @@ insurance-fraud-mvp/
 │   ├── persian.py                  # ✅ نرمال‌سازی ارقام/حروف، پارس مبلغ بین‌المللی و تاریخ شمسی/میلادی
 │   ├── scoring.py                  # ✅ I4: score() وزن تطبیقی + پنالتی + سطح ریسک/تصمیم
 │   ├── report.py                   # ✅ I5: ReportComposer گزارش فارسی قطعی بدون محاسبه
-│   ├── pipeline.py                 # [قدم ۴] Orchestrator
+│   ├── pipeline.py                 # ✅ I6: run_analysis() اجرای لایه‌های ۰ تا ۴، خطای نرم، آرشیو، AnalysisReport
 │   ├── layers/
 │   │   ├── __init__.py             # ✅
 │   │   ├── layer0_quality.py       # ✅
@@ -139,7 +139,7 @@ insurance-fraud-mvp/
     ├── test_layer4_audit.py        # ✅ I3: تلورانس، ردیف/جمع/ادعا، تاریخ‌ها، SKIPPED
     ├── test_scoring.py             # ✅ I4: وزن‌ها، بازنرمال‌سازی، پنالتی، آستانه‌ها، تصمیم
     ├── test_report.py              # ✅ I5: بخش‌ها، ترتیب یافته‌ها، قالب اعداد، روایت VLM، خطای لایه
-    └── test_pipeline_e2e.py        # [قدم ۴]
+    └── test_pipeline_e2e.py        # ✅ I6: E2E با mock/scripted، خطای نرم هر لایه، آرشیو/آرتیفکت، دوباره‌کاری، وزن‌ها
 ```
 
 ## ۵. لایه‌ها
@@ -252,14 +252,22 @@ class BasePixelForensicsDetector(ABC):
 - **امتیاز تطبیقی:** جزئیات در بخش ۷.
 - **قطعیت:** این لایه تابع خالص است (بدون I/O) و خروجی‌اش با ورودی یکسان همیشه یکی است.
 
-### Orchestrator
+### Orchestrator (`pipeline.py`)
 
-`pipeline.py` تنها جایی است که لایه‌ها را می‌شناسد: اعتبارسنجی ورودی، اجرای ترتیبی، گرفتن خطای هر لایه به‌صورت جدا، فراخوانی scorer و composer، به‌روزرسانی آرشیو، و بازگشت `AnalysisReport`. ثبت زمان هر لایه (`duration_ms`) برای تب آزمایشگاه.
+`pipeline.py` تنها جایی است که لایه‌ها را می‌شناسد و ADR-023 را پیاده می‌کند:
+
+- **امضا:** `run_analysis(request: AnalysisRequest, *, settings: Settings, archive: PhashArchive | None = None, client: VLMClient | None = None, run_id: str | None = None, today: date | None = None) -> AnalysisReport`.
+- **اعتبارسنجی سخت ورودی (پیش از هر اثر جانبی):** فایل ناموجود، `run_id` نامعتبر (الگوی `^[A-Za-z0-9_-]+$`؛ پیش‌فرض `uuid4().hex`)، تصویر غیرقابل خواندن (`load_image` → `UnreadableImageError`) و پیکربندی ناقص VLM در حالت غیر mock (`ValueError`). `run_id` هم پوشه آرتیفکت لایه ۲ و هم `doc_id` آرشیو است؛ `filename` برای مسیر فایل نام فایل و برای بایت‌ها `"upload"`.
+- **کلاینت VLM:** تزریقی در اولویت؛ در غیر این صورت `vlm_mock_mode=True` → `MockVLMClient()` (بدون شبکه) و `False` → `OpenAICompatibleVLMClient` با `vlm_*` تنظیمات. کلاینت قبل از اجرای لایه‌ها ساخته می‌شود.
+- **اجرای ترتیبی با خطای نرم:** لایه‌های ۰ تا ۴ با `time.perf_counter()` زمان‌گیری می‌شوند (`durations_ms` با کلیدهای `layer0..layer4`، اعداد صحیح نامنفی). هر خطای غیرمنتظره یک گزارش جایگزین معتبر با `status=error` می‌سازد (L0: `blur_score=0`، `phash_hex="0"*16`، `is_blurry=False`؛ L1: `metadata_state=stripped_unknown`؛ L2: `pixel_risk=0`؛ L3: بدون extraction/narrative با `model`/`mock` کلاینت؛ L4: خالی) و بقیه لایه‌ها ادامه می‌دهند؛ امتیازدهی طبق ADR-021 وزن لایه خطادار را حذف می‌کند.
+- **زمینه لایه ۳:** خلاصه کیفی لایه‌های ۰ و ۲ (تاری، سند مشابه، وجود ناحیه مشکوک یا خطای لایه) به `context` داده می‌شود.
+- **آرشیو و آرتیفکت‌ها:** آرشیو فقط با `layer0_quality.analyze` (جست‌وجوی تکراری قبل از ثبت) به‌روزرسانی می‌شود؛ آرتیفکت‌ها فقط در `artifacts_dir / run_id /`. در خطای لایه ۰ آرشیو دست‌نخورده می‌ماند.
+- **ترکیب خروجی:** `scoring.score` روی خروجی ممیزی L4 اجرا و گزارش امتیازدهی‌شده در `AnalysisReport.layer4` می‌نشیند؛ `AnalysisReport.findings` تجمیع یافته‌های پنج لایه با ترتیب شدت نزولی سپس لایه صعودی (پایدار) است؛ `plain_report_fa` از `ReportComposer` ساخته می‌شود؛ `risk_score`/`risk_level`/`decision` از L4 امتیازدهی‌شده کپی می‌شوند و `created_at` UTC است.
 
 ### گزارش فارسی (`report.py` — `ReportComposer`)
 
 - **مرز محاسبه:** گزارش از خروجی آماده لایه‌ها و `Layer4Report` امتیازدهی‌شده ساخته می‌شود و هیچ محاسبه‌ای روی پول/تاریخ انجام نمی‌دهد؛ تنها قالب‌بندی اعداد با ارقام فارسی (`format_money_fa(..., unit="")`) است (ADR-022).
-- **بخش‌ها:** عنوان و شناسه ادعا (اختیاری)؛ «نتیجه کلی» (تصمیم، سطح ریسک، امتیاز از ۱۰۰)؛ «ممیزی عددی و تاریخ» (وضعیت جمع، اختلاف جمع کل در صورت وجود، وضعیت تاریخ، وضعیت متادیتا)؛ «یافته‌ها» (همه یافته‌های لایه‌ها، مرتب بر اساس شدت نزولی و سپس شماره لایه صعودی با حفظ ترتیب ورودی)؛ «روایت مشاهدات سند (توصیفی)» فقط اگر `narrative_fa` غیرخالی باشد؛ یادداشت خطای لایه‌ها فقط برای `status=error`.
+- **بخش‌ها:** عنوان و شناسه ادعا (اختیاری)؛ «نتیجه کلی» (تصمیم، سطح ریسک، امتیاز از ۱۰۰)؛ «ممیزی عددی و تاریخ» (وضعیت جمع، اختلاف جمع کل در صورت وجود، وضعیت تاریخ، وضعیت متادیتا)؛ «یافته‌ها» (همه یافته‌های لایه‌ها، مرتب بر اساس شدت نزولی و سپس شماره لایه صعودی با حفظ ترتیب ورودی)؛ «روایت مشاهدات سند (توصیفی)» فقط اگر `narrative_fa` غیرخالی باشد؛ یادداشت خطای لایه‌ها فقط برای `status=error`. اگر لایه ۱ `error` باشد، وضعیت متادیتا «نامشخص (خطا در بررسی متادیتا)» نمایش داده می‌شود (ADR-023).
 - **قطعیت:** `ReportComposer().compose(*, layer0..layer4, claim_id=None) -> str` تابع خالص و قطعی است؛ ورودی را تغییر نمی‌دهد.
 
 ## ۶. مدل داده (`schemas.py` — لایه ۰ تا ۴ و گزارش نهایی پیاده شده)
@@ -277,7 +285,7 @@ class BasePixelForensicsDetector(ABC):
 | `InvoiceExtraction` | `vendor_name`, `invoice_number`, `issue_date_raw`, `items`, `declared_total`, `stamps`, `handwritten` | ✅ H1؛ ادعا، نه حقیقت |
 | `InvoiceItem` | `description`, `quantity`, `unit_price`, `line_total` | ✅ H1؛ مقادیر عددی `Decimal \| None` |
 | `Layer4Report` | `status`, `math_ok`, `total_diff`, `date_valid`, `weights_used`, `risk_score`, `risk_level`, `decision`, `findings` | ✅ I2؛ `RiskLevel` و `Decision` enum؛ `risk_score ∈ [0,100]` |
-| `AnalysisReport` | `run_id`, `created_at`, `claim_id`, `layer0..layer4`, `findings`, `risk_score`, `risk_level`, `decision`, `plain_report_fa`, `durations_ms` | ✅ I2؛ `created_at` UTC-aware؛ `durations_ms` نامنفی |
+| `AnalysisReport` | `run_id`, `created_at`, `claim_id`, `layer0..layer4`, `findings`, `risk_score`, `risk_level`, `decision`, `plain_report_fa`, `durations_ms` | ✅ I2 + I6؛ `created_at` UTC-aware؛ `durations_ms` کلیدهای `layer0..layer4` نامنفی |
 
 قواعد:
 
@@ -346,6 +354,6 @@ risk = clamp( Σ wᵢ · sᵢ + penalties , 0 , 100 )      Σ wᵢ = 1 , sᵢ �
 ## ۱۱. محیط و وابستگی‌ها
 
 - Python `>= 3.11`، ساختار `src layout`، پکیج `fraudguard`.
-- نصب‌شده تا I1 قدم ۴: `opencv-python-headless 5.1.0.95`, `numpy 2.4.6`, `Pillow 13.0.0`, `pydantic 2.14.4`, `pydantic-settings 2.16.4`, `openai 3.72.0`, `jdatetime 6.1.1` + ابزار توسعه `pytest`, `pytest-cov`, `ruff`.
+- نصب‌شده تا پایان قدم ۴: `opencv-python-headless 5.1.0.95`, `numpy 2.4.6`, `Pillow 13.0.0`, `pydantic 2.14.4`, `pydantic-settings 2.16.4`, `openai 3.72.0`, `jdatetime 6.1.1` + ابزار توسعه `pytest`, `pytest-cov`, `ruff`.
 - در قدم‌های بعد: `streamlit` (قدم ۵).
 - شبکه pypi روی این سیستم ناپایدار است؛ دستور نصب کارساز در `HANDOFF.md` §۳ ثبت شده است.

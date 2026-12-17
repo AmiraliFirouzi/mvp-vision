@@ -301,6 +301,12 @@ def test_claim_id_is_trimmed() -> None:
     assert "شناسه ادعا: CLM-7" in report
 
 
+def test_layer1_error_shows_unknown_metadata_state() -> None:
+    report = _compose(layer1=_layer1(status=LayerStatus.ERROR))
+    assert "- وضعیت متادیتا: نامشخص (خطا در بررسی متادیتا)" in report
+    assert report.endswith("توجه: این بررسی‌ها با خطا مواجه شدند: متادیتا")
+
+
 def test_compose_is_deterministic_and_does_not_mutate_inputs() -> None:
     layer0 = _layer0(findings=[_finding(Severity.LOW, 0)])
     layer1 = _layer1(findings=[_finding(Severity.MEDIUM, 1)])

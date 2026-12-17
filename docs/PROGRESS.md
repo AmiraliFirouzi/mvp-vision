@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | آخرین به‌روزرسانی | 2026-12-17 |
-| قدم فعال | قدم ۴ — ویژگی I5 کامل، I6 بعدی |
-| وضعیت کلی | ۳۱۲ تست سبز؛ `persian.py`، قرارداد/تنظیمات لایه ۴، ممیزی ریاضی/تاریخ شمسی-میلادی، امتیازدهی تطبیقی و گزارش فارسی قطعی آماده‌اند |
+| قدم فعال | قدم ۴ کامل شد — قدم ۵ (J1) بعدی |
+| وضعیت کلی | ۳۳۷ تست سبز؛ `persian.py`، قرارداد/تنظیمات لایه ۴، ممیزی ریاضی/تاریخ شمسی-میلادی، امتیازدهی تطبیقی، گزارش فارسی قطعی و خط لوله سرتاسری `pipeline.run_analysis` آماده‌اند |
 
 راهنما: ✅ Done · 🟡 In Progress · ⬜ Todo · ⛔ Blocked
 
@@ -16,8 +16,8 @@
 | ۱ | اسکلت کد + لایه ۰ (کیفیت/تکرار) + لایه ۱ (EXIF/XMP) + تست | ✅ | `schemas.py`, `layer0`, `layer1`, ۷۱ تست سبز |
 | ۲ | لایه ۲: ELA + SRM + heatmap + hotspot | ✅ | `pixel/`, `layer2_pixel.py`, overlay قرمز؛ ۱۳۰ تست سبز (مجموع) |
 | ۳ | لایه ۳: کلاینت VLM + mock + گزارش فارسی | ✅ | `vlm/`, `layer3_vlm.py`, `.env.example` |
-| ۴ | لایه ۴: ممیزی ریاضی/شمسی + امتیاز تطبیقی + Orchestrator | 🟡 در جریان | `persian.py`, `scoring.py`, `pipeline.py`, تست E2E |
-| ۵ | داشبورد Streamlit + ۳ نمونه دمو | ⬜ | `app.py`, `scripts/make_demo_samples.py`, `README.md` |
+| ۴ | لایه ۴: ممیزی ریاضی/شمسی + امتیاز تطبیقی + Orchestrator | ✅ | `persian.py`, `scoring.py`, `report.py`, `pipeline.py`, تست E2E؛ ۳۳۷ تست سبز |
+| ۵ | داشبورد Streamlit + ۳ نمونه دمو | ⬜ **بعدی** | `app.py`, `scripts/make_demo_samples.py`, `README.md` |
 
 ## قدم ۰ — اسکلت و مستندات
 
@@ -94,15 +94,22 @@
 | I3 | ممیزی ریاضی/شمسی-میلادی + یافته‌های `L4_*` | `layers/layer4_audit.py`, `config.py` | `test_layer4_audit.py` — ۲۰ تست (مجموع ۲۵۸ passed) | ✅ |
 | I4 | امتیازدهی تطبیقی + سطح ریسک/تصمیم | `scoring.py` | `test_scoring.py` — ۳۰ تست (مجموع ۲۸۸ passed) | ✅ |
 | I5 | گزارش فارسی قطعی (`ReportComposer`) | `report.py` | `test_report.py` — ۲۴ تست (مجموع ۳۱۲ passed) | ✅ |
-| I6 | Orchestrator + تست E2E + جمع‌بندی اسناد | `pipeline.py` | `test_pipeline_e2e.py` | ⬜ **بعدی** |
+| I6 | Orchestrator + تست E2E + جمع‌بندی اسناد | `pipeline.py` | `test_pipeline_e2e.py` — ۲۴ تست + ۱ تست گزارش خطای متادیتا (مجموع ۳۳۷ passed) | ✅ |
+
+**تعریف انجام‌شده قدم:** `pytest -q` سبز، هیچ تستی شبکه نمی‌زند و آرتیفکتی بیرون از `tmp_path` نوشته نمی‌شود، `docs/` به‌روز، هیچ `TODO` باقی‌مانده در کد؛ `run_analysis` با mock کل مسیر لایه‌های ۰ تا ۴ تا `AnalysisReport` را می‌سازد.
 
 ## قدم ۵ — داشبورد و دمو
 
-- [ ] `app.py` با دو تب (کارشناس/آزمایشگاه)، RTL و تم تیره
-- [ ] `.streamlit/config.toml`
-- [ ] `scripts/make_demo_samples.py`: سالم، ادیت‌شده با فتوشاپ، ردشده از واتساپ
-- [ ] `README.md` با اسکرین‌شات و دستور اجرا
-- [ ] به‌روزرسانی نهایی اسناد
+> **WIP limit = 1** (ADR-016). دستورالعمل هر ویژگی در `HANDOFF.md` §۶.۲ است.
+
+| # | ویژگی | فایل‌ها | تست | وضعیت |
+|---|---|---|---|---|
+| J1 | اسکلت Streamlit + تم تیره/RTL/فونت + وابستگی `streamlit` | `app.py`, `.streamlit/config.toml`, `pyproject.toml`, `requirements.txt` | `test_config.py`/`test_smoke.py` به‌روز | ⬜ **بعدی** |
+| J2 | تب کارشناس: آپلود/نمونه، اجرای `run_analysis`، کارت تصمیم/امتیاز، خلاصه فارسی، ۳ یافته اصلی، overlay | `app.py` (helperهای خالص) | `test_app.py` | ⬜ |
+| J3 | تب آزمایشگاه + سایدبار: JSON خام، EXIF، heatmap، hotspot، وزن‌ها، مدل/زمان لایه‌ها، سوابق تکراری، تنظیمات session | `app.py` | `test_app.py` | ⬜ |
+| J4 | ۳ نمونه دمو ساختگی + اسکریپت بازتولیدپذیر | `scripts/make_demo_samples.py`, `samples/` | `test_demo_samples.py` | ⬜ |
+| J5 | `README.md` + اسکرین‌شات + دستور اجرا | `README.md` | — | ⬜ |
+| J6 | جمع‌بندی اسناد قدم ۵ + کالیبراسیون آستانه‌ها + بازبینی نهایی | `docs/` | — | ⬜ |
 
 ## گزارش اجرای تست‌ها
 
@@ -162,5 +169,7 @@
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | I4 |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest` | **312 passed, 1 deselected** in 3.17s | I5: +۲۴ تست `ReportComposer` (گزارش سالم، ترتیب یافته‌ها، ناسازگاری/تاریخ، مقادیر انجام‌نشده، یادداشت خطای لایه، روایت VLM، برچسب‌های متادیتا/تصمیم/ریسک، قالب امتیاز، claim_id، قطعیت و عدم جهش ورودی) |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | I5 |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest` | **337 passed, 1 deselected** in 4.62s | I6: +۲۴ تست `pipeline.run_analysis` (E2E سالم/تأیید، ورودی مسیر/بایت، ناسازگاری→بررسی دستی، تکراری→پنالتی+کف تصمیم، تاری→کف تصمیم، خطای VLM→بازنرمال‌سازی وزن، خطای ایزوله هر ۵ لایه، mock پیش‌فرض بدون شبکه، ساخت کلاینت واقعی از تنظیمات، خطای پیکربندی، context/mime، ورودی/run_id نامعتبر بدون اثر جانبی، تنظیمات امتیازدهی، آرشیو تزریقی) + ۱ تست گزارش برای خطای متادیتا |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | I6 |
 
 > پس از هر قدم، یک ردیف جدید با خروجی خلاصه pytest اضافه شود (تعداد passed/failed و زمان).
