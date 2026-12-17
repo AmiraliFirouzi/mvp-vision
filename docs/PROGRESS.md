@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | آخرین به‌روزرسانی | 2026-12-17 |
-| قدم فعال | قدم ۴ — ویژگی I2 کامل، I3 بعدی |
-| وضعیت کلی | ۲۱۵ تست سبز؛ `persian.py` و قرارداد/تنظیمات لایه ۴ آماده‌اند |
+| قدم فعال | قدم ۴ — ویژگی I3 کامل، I4 بعدی |
+| وضعیت کلی | ۲۳۱ تست سبز؛ `persian.py`، قرارداد/تنظیمات لایه ۴ و ممیزی ریاضی/شمسی آماده‌اند |
 
 راهنما: ✅ Done · 🟡 In Progress · ⬜ Todo · ⛔ Blocked
 
@@ -91,8 +91,8 @@
 |---|---|---|---|---|
 | I1 | `persian.py`: نرمال‌سازی ارقام/حروف، پارس مبلغ و تاریخ شمسی | `persian.py`, `pyproject.toml`, `requirements.txt` | `test_persian.py` — ۲۵ تست (مجموع ۲۰۰ passed) | ✅ |
 | I2 | قرارداد لایه ۴ و گزارش نهایی + تنظیمات وزن/آستانه | `schemas.py`, `config.py` | `test_schemas.py`, `test_config.py` — ۱۵ تست (مجموع ۲۱۵ passed) | ✅ |
-| I3 | ممیزی ریاضی/شمسی + یافته‌های `L4_*` | `layers/layer4_audit.py` | `test_layer4_audit.py` | ⬜ **بعدی** |
-| I4 | امتیازدهی تطبیقی + سطح ریسک/تصمیم | `scoring.py` | `test_scoring.py` | ⬜ |
+| I3 | ممیزی ریاضی/شمسی + یافته‌های `L4_*` | `layers/layer4_audit.py`, `config.py` | `test_layer4_audit.py` — ۱۶ تست (مجموع ۲۳۱ passed) | ✅ |
+| I4 | امتیازدهی تطبیقی + سطح ریسک/تصمیم | `scoring.py` | `test_scoring.py` | ⬜ **بعدی** |
 | I5 | گزارش فارسی قطعی (`ReportComposer`) | `report.py` | `test_report.py` | ⬜ |
 | I6 | Orchestrator + تست E2E + جمع‌بندی اسناد | `pipeline.py` | `test_pipeline_e2e.py` | ⬜ |
 
@@ -154,5 +154,7 @@
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | I1 |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest` | **215 passed, 1 deselected** in 11.83s | I2: +۱۵ تست قرارداد `Layer4Report`/`AnalysisReport`/`RiskLevel`/`Decision` و تنظیمات وزن/آستانه |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | I2 |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest` | **231 passed, 1 deselected** in 3.38s | I3: +۱۶ تست ممیزی لایه ۴ (سند سالم، ناسازگاری ردیف/جمع/ادعا، تلورانس، مقادیر غیرمثبت، تاریخ نامعتبر/آینده/قدیمی/ناهمخوان، SKIPPED، سریال‌سازی) + `max_invoice_age_days` در config |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | I3 |
 
 > پس از هر قدم، یک ردیف جدید با خروجی خلاصه pytest اضافه شود (تعداد passed/failed و زمان).

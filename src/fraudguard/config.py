@@ -33,3 +33,4 @@ class Settings(BaseSettings):
     risk_threshold_high: float = 50.0
     risk_threshold_critical: float = 75.0
     duplicate_penalty: float = 12.0
+    max_invoice_age_days: int = 730

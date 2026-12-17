@@ -74,6 +74,7 @@ def test_scoring_defaults() -> None:
         assert sum(weights.values()) == pytest.approx(1.0)
     assert 0 < s.risk_threshold_medium < s.risk_threshold_high < s.risk_threshold_critical <= 100
     assert s.duplicate_penalty == 12.0
+    assert s.max_invoice_age_days == 730
 
 
 def test_scoring_env_override(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -81,6 +82,7 @@ def test_scoring_env_override(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("FRAUDGUARD_RISK_THRESHOLD_HIGH", "55")
     monkeypatch.setenv("FRAUDGUARD_RISK_THRESHOLD_CRITICAL", "80")
     monkeypatch.setenv("FRAUDGUARD_DUPLICATE_PENALTY", "15.5")
+    monkeypatch.setenv("FRAUDGUARD_MAX_INVOICE_AGE_DAYS", "365")
     monkeypatch.setenv(
         "FRAUDGUARD_WEIGHTS_BASE", '{"l1": 0.1, "l2": 0.2, "l3": 0.3, "l4": 0.4}'
     )
@@ -91,4 +93,5 @@ def test_scoring_env_override(monkeypatch: pytest.MonkeyPatch) -> None:
     assert s.risk_threshold_high == 55.0
     assert s.risk_threshold_critical == 80.0
     assert s.duplicate_penalty == 15.5
+    assert s.max_invoice_age_days == 365
     assert s.weights_base == {"l1": 0.1, "l2": 0.2, "l3": 0.3, "l4": 0.4}

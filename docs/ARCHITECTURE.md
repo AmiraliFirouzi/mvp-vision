@@ -109,7 +109,7 @@ insurance-fraud-mvp/
 │   │   ├── layer1_metadata.py      # ✅
 │   │   ├── layer2_pixel.py         # ✅ analyze(): ELA+SRM+fusion، آرتیفکت‌ها، یافته L2_SUSPICIOUS_REGION
 │   │   ├── layer3_vlm.py           # ✅ analyze(): prompt فارسی، حذف code fence، ترمیم یک‌باره JSON، شکست نرم
-│   │   └── layer4_audit.py         # [قدم ۴]
+│   │   └── layer4_audit.py         # ✅ I3: audit() ممیزی Decimal + تاریخ شمسی، یافته‌های L4_*
 │   ├── pixel/
 │   │   ├── __init__.py             # ✅
 │   │   ├── base.py                 # ✅ ABC + helperهای مشترک (validate_rgb, block_mean, tail_score)
@@ -136,7 +136,7 @@ insurance-fraud-mvp/
     ├── test_vlm.py                 # ✅ قرارداد VLM + MockVLMClient + OpenAICompatibleVLMClient (+ تست integration)
     ├── test_layer3_vlm.py          # ✅ H5: prompt/context، code fence، ترمیم JSON، شکست نرم
     ├── test_persian.py             # ✅ I1: نرمال‌سازی، پارس مبلغ/تاریخ
-    ├── test_layer4_audit.py        # [قدم ۴]
+    ├── test_layer4_audit.py        # ✅ I3: تلورانس، ردیف/جمع/ادعا، تاریخ‌ها، SKIPPED
     ├── test_scoring.py             # [قدم ۴]
     ├── test_report.py              # [قدم ۴]
     └── test_pipeline_e2e.py        # [قدم ۴]
@@ -246,9 +246,9 @@ class BasePixelForensicsDetector(ABC):
 | ورودی | `InvoiceExtraction`، ادعاهای بیمه‌شده، گزارش لایه ۱ |
 | خروجی | `Layer4Report` |
 
-- **پول:** همه محاسبات با `Decimal`. جمع `qty × unit_price`، مقایسه با `declared_total` با تلورانس `max(1 واحد پول, 0.5%)`؛ اختلاف دقیق در یافته ثبت می‌شود.
-- **تاریخ شمسی:** نرمال‌سازی ارقام فارسی/عربی و حروف (`ي→ی`, `ك→ک`)، پشتیبانی از `YYYY/MM/DD`, `YYYY-MM-DD` و نام ماه؛ اعتبارسنجی با سازنده `jdatetime` (روز معتبر، سال کبیسه)، رد تاریخ آینده و تاریخ قدیمی‌تر از حد مجاز.
-- **ناسازگاری‌ها:** اقلام با تعداد/مبلغ صفر یا منفی، ردیف تکراری، جمع ردیف‌ها ≠ جمع اظهارشده، تاریخ فاکتور خارج از بازه مجاز.
+- **پول:** ✅ همه محاسبات با `Decimal` (I3). جمع ردیف‌ها از `line_total` یا `quantity × unit_price`؛ مقایسه با `declared_total` (سند یا ادعا) با تلورانس `max(1 واحد پول, 0.5% × |مرجع|)`؛ اختلاف دقیق در `total_diff` و یافته ثبت می‌شود؛ مقادیر صفر/منفی یافته می‌سازند.
+- **تاریخ شمسی:** ✅ نرمال‌سازی ارقام فارسی/عربی و حروف (`ي→ی`, `ك→ک`)، پشتیبانی از `YYYY/MM/DD`, `YYYY-MM-DD`, `YYYY.MM.DD`؛ اعتبارسنجی با سازنده `jdatetime` (روز معتبر، سال کبیسه)، رد تاریخ آینده و تاریخ قدیمی‌تر از `max_invoice_age_days` (پیش‌فرض ۷۳۰)؛ تفاوت تاریخ سند و ادعا یافته MEDIUM.
+- **ناسازگاری‌ها:** ✅ اقلام با تعداد/مبلغ صفر یا منفی، `line_total ≠ quantity × unit_price`، جمع ردیف‌ها ≠ جمع اظهارشده، ادعای بیمه ≠ جمع سند، تاریخ نامعتبر/آینده/قدیمی/ناهمخوان (`L4_*`، I3).
 - **امتیاز تطبیقی:** جزئیات در بخش ۷.
 - **قطعیت:** این لایه تابع خالص است (بدون I/O) و خروجی‌اش با ورودی یکسان همیشه یکی است.
 
