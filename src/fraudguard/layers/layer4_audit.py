@@ -8,6 +8,7 @@ from typing import Any
 
 from fraudguard.persian import parse_date
 from fraudguard.schemas import (
+    DocumentType,
     Finding,
     InvoiceExtraction,
     Layer4Report,
@@ -18,7 +19,18 @@ from fraudguard.schemas import (
 DEFAULT_MAX_AGE_DAYS = 730
 TOLERANCE_RATE = Decimal("0.005")
 TOLERANCE_MIN = Decimal("1")
+DOC_TOLERANCE_MIN = Decimal("100")
 TAMPERING_LABEL_FA = "نشانه احتمال دست‌کاری مبلغ در سند"
+_NON_FINANCIAL_TYPES = frozenset(
+    {DocumentType.POLICE_REPORT, DocumentType.MEDICAL_CERTIFICATE}
+)
+_AGGREGATE_MONEY_FIELDS = (
+    "subtotal",
+    "discount",
+    "tax_and_fees",
+    "insurance_share",
+    "payable_total",
+)
 
 
 def _tampering_evidence() -> dict[str, str]:
@@ -27,6 +39,10 @@ def _tampering_evidence() -> dict[str, str]:
 
 def _within_tolerance(diff: Decimal, reference: Decimal) -> bool:
     return abs(diff) <= max(TOLERANCE_MIN, abs(reference) * TOLERANCE_RATE)
+
+
+def _within_doc_tolerance(diff: Decimal, reference: Decimal) -> bool:
+    return abs(diff) <= max(DOC_TOLERANCE_MIN, abs(reference) * TOLERANCE_RATE)
 
 
 def _finding(
@@ -91,11 +107,24 @@ def audit(
                             field_name, value, item_index=index, description=item.description
                         )
                     )
-            if (
+            for field_name, value in (
+                ("insurance_share", item.insurance_share),
+                ("patient_share", item.patient_share),
+            ):
+                if value is not None and value < 0:
+                    math_problem = True
+                    findings.append(
+                        _non_positive_finding(
+                            field_name, value, item_index=index, description=item.description
+                        )
+                    )
+            has_any_share = item.insurance_share is not None or item.patient_share is not None
+            core_all_none = (
                 item.quantity is None
                 and item.unit_price is None
                 and item.line_total is None
-            ):
+            )
+            if core_all_none and not has_any_share:
                 # Descriptive/non-financial row (e.g. "number of people served"):
                 # it must not disable the sum check of the other rows (ADR-029).
                 descriptive_indices.append(index)
@@ -124,14 +153,80 @@ def audit(
                             },
                         )
                     )
+            shares_total = (item.insurance_share or Decimal("0")) + (
+                item.patient_share or Decimal("0")
+            )
+            if has_any_share and item.line_total is not None:
+                if item.insurance_share is not None and item.patient_share is not None:
+                    expected_shares = shares_total
+                elif item.insurance_share is not None:
+                    expected_shares = item.insurance_share
+                else:
+                    expected_shares = item.patient_share or Decimal("0")
+                if expected_shares != item.line_total:
+                    math_problem = True
+                    findings.append(
+                        _finding(
+                            "L4_LINE_TOTAL_MISMATCH",
+                            Severity.HIGH,
+                            "ناسازگاری جمع ردیف",
+                            f"جمع ردیف {index + 1} با سهم بیمه و سهم بیمار برابر نیست؛ "
+                            f"{TAMPERING_LABEL_FA} است.",
+                            {
+                                "item_index": index,
+                                "description": item.description,
+                                "expected": str(expected_shares),
+                                "line_total": str(item.line_total),
+                                **_tampering_evidence(),
+                            },
+                        )
+                    )
             if item.line_total is not None:
                 amounts.append(item.line_total)
             elif item.quantity is not None and item.unit_price is not None:
                 amounts.append(item.quantity * item.unit_price)
+            elif has_any_share:
+                amounts.append(shares_total)
             else:
                 incomplete_indices.append(index)
 
-        if not extraction.items and extraction.declared_total is None:
+        is_non_financial = extraction.document_type in _NON_FINANCIAL_TYPES
+        has_money = any(
+            getattr(extraction, field_name) is not None for field_name in _AGGREGATE_MONEY_FIELDS
+        ) or extraction.declared_total is not None
+        if not has_money:
+            has_money = any(
+                any(
+                    value is not None
+                    for value in (
+                        item.quantity,
+                        item.unit_price,
+                        item.line_total,
+                        item.insurance_share,
+                        item.patient_share,
+                    )
+                )
+                for item in extraction.items
+            )
+        non_financial_without_money = is_non_financial and not has_money
+
+        if non_financial_without_money:
+            findings.append(
+                _finding(
+                    "L4_NON_FINANCIAL_DOCUMENT",
+                    Severity.INFO,
+                    "سند غیرمالی",
+                    f"نوع سند «{extraction.document_type.value}» غیرمالی است و اقلام مالی ندارد؛ "
+                    "بررسی ریاضی انجام نشد و محتوای سند نیازمند بازبینی کارشناس است.",
+                    {"document_type": extraction.document_type.value},
+                )
+            )
+        elif (
+            not extraction.items
+            and extraction.declared_total is None
+            and extraction.subtotal is None
+            and extraction.payable_total is None
+        ):
             math_problem = True
             findings.append(
                 _finding(
@@ -176,68 +271,147 @@ def audit(
         elif amounts:
             computed_total = sum(amounts, Decimal("0"))
 
+        for field_name in _AGGREGATE_MONEY_FIELDS:
+            value = getattr(extraction, field_name)
+            if value is not None and value < 0:
+                math_problem = True
+                findings.append(
+                    _non_positive_finding(f"extraction.{field_name}", value)
+                )
         if extraction.declared_total is not None and extraction.declared_total <= 0:
             math_problem = True
             findings.append(
                 _non_positive_finding("extraction.declared_total", extraction.declared_total)
             )
 
-        reference_total = (
-            extraction.declared_total
-            if extraction.declared_total is not None
-            else declared_total
+        subtotal = extraction.subtotal
+        discount = extraction.discount or Decimal("0")
+        tax = extraction.tax_and_fees or Decimal("0")
+        insurance = extraction.insurance_share or Decimal("0")
+        payable = extraction.payable_total
+        adjustments_present = any(
+            value is not None and value != 0
+            for value in (extraction.discount, extraction.tax_and_fees, extraction.insurance_share)
         )
-        reference_source = (
-            "extraction.declared_total"
-            if extraction.declared_total is not None
-            else "declared_total"
+        document_total = payable if payable is not None else extraction.declared_total
+        document_source = (
+            "extraction.payable_total" if payable is not None else "extraction.declared_total"
         )
-        if computed_total is not None and reference_total is not None:
-            total_diff = computed_total - reference_total
-            if total_diff != 0 and not _within_tolerance(total_diff, reference_total):
+
+        if not non_financial_without_money:
+            if subtotal is not None:
+                if computed_total is not None:
+                    total_diff = computed_total - subtotal
+                    if total_diff != 0 and not _within_doc_tolerance(total_diff, subtotal):
+                        math_problem = True
+                        findings.append(
+                            _finding(
+                                "L4_TOTAL_MISMATCH",
+                                Severity.HIGH,
+                                "ناسازگاری جمع اقلام با جمع قبل از کسورات",
+                                "جمع ردیف‌ها با جمع اقلام اعلام‌شده در سند برابر نیست؛ "
+                                f"{TAMPERING_LABEL_FA} است.",
+                                {
+                                    "computed": str(computed_total),
+                                    "declared": str(subtotal),
+                                    "diff": str(total_diff),
+                                    "source": "extraction.subtotal",
+                                    **(
+                                        {"non_financial_indices": descriptive_indices}
+                                        if descriptive_indices
+                                        else {}
+                                    ),
+                                    **_tampering_evidence(),
+                                },
+                            )
+                        )
+                if payable is not None:
+                    expected_payable = subtotal - discount + tax - insurance
+                    alt_payable = subtotal + tax
+                    diff_payable = payable - expected_payable
+                    formula_ok = (
+                        diff_payable == 0
+                        or _within_doc_tolerance(diff_payable, expected_payable)
+                        or _within_doc_tolerance(payable - alt_payable, alt_payable)
+                    )
+                    if not formula_ok:
+                        math_problem = True
+                        if total_diff is None:
+                            total_diff = diff_payable
+                        findings.append(
+                            _finding(
+                                "L4_TOTAL_MISMATCH",
+                                Severity.HIGH,
+                                "ناسازگاری مبلغ قابل پرداخت",
+                                "مبلغ قابل پرداخت با جمع اقلام، تخفیف، مالیات و سهم بیمه برابر "
+                                f"نیست؛ {TAMPERING_LABEL_FA} است.",
+                                {
+                                    "computed": str(expected_payable),
+                                    "declared": str(payable),
+                                    "diff": str(diff_payable),
+                                    "source": "extraction.payable_total",
+                                    "subtotal": str(subtotal),
+                                    "discount": str(discount),
+                                    "tax_and_fees": str(tax),
+                                    "insurance_share": str(insurance),
+                                    **_tampering_evidence(),
+                                },
+                            )
+                        )
+            elif not adjustments_present:
+                reference_total = (
+                    document_total if document_total is not None else declared_total
+                )
+                reference_source = (
+                    document_source if document_total is not None else "declared_total"
+                )
+                if computed_total is not None and reference_total is not None:
+                    total_diff = computed_total - reference_total
+                    if total_diff != 0 and not _within_tolerance(total_diff, reference_total):
+                        math_problem = True
+                        findings.append(
+                            _finding(
+                                "L4_TOTAL_MISMATCH",
+                                Severity.HIGH,
+                                "ناسازگاری جمع کل فاکتور",
+                                "جمع ردیف‌ها با جمع کل اعلام‌شده در سند برابر نیست؛ "
+                                f"{TAMPERING_LABEL_FA} است.",
+                                {
+                                    "computed": str(computed_total),
+                                    "declared": str(reference_total),
+                                    "diff": str(total_diff),
+                                    "source": reference_source,
+                                    **(
+                                        {"non_financial_indices": descriptive_indices}
+                                        if descriptive_indices
+                                        else {}
+                                    ),
+                                    **_tampering_evidence(),
+                                },
+                            )
+                        )
+            if (
+                document_total is not None
+                and declared_total is not None
+                and document_total != declared_total
+                and not _within_tolerance(document_total - declared_total, declared_total)
+            ):
                 math_problem = True
                 findings.append(
                     _finding(
-                        "L4_TOTAL_MISMATCH",
+                        "L4_CLAIM_TOTAL_MISMATCH",
                         Severity.HIGH,
-                        "ناسازگاری جمع کل فاکتور",
-                        "جمع ردیف‌ها با جمع کل اعلام‌شده در سند برابر نیست؛ "
+                        "تفاوت جمع کل سند با ادعای بیمه",
+                        "جمع کل چاپ‌شده روی سند با مبلغ اعلام‌شده در درخواست بیمه برابر نیست؛ "
                         f"{TAMPERING_LABEL_FA} است.",
                         {
-                            "computed": str(computed_total),
-                            "declared": str(reference_total),
-                            "diff": str(total_diff),
-                            "source": reference_source,
-                            **(
-                                {"non_financial_indices": descriptive_indices}
-                                if descriptive_indices
-                                else {}
-                            ),
+                            "extraction_total": str(document_total),
+                            "extraction_source": document_source,
+                            "claimed_total": str(declared_total),
                             **_tampering_evidence(),
                         },
                     )
                 )
-        if (
-            extraction.declared_total is not None
-            and declared_total is not None
-            and extraction.declared_total != declared_total
-            and not _within_tolerance(extraction.declared_total - declared_total, declared_total)
-        ):
-            math_problem = True
-            findings.append(
-                _finding(
-                    "L4_CLAIM_TOTAL_MISMATCH",
-                    Severity.HIGH,
-                    "تفاوت جمع کل سند با ادعای بیمه",
-                    "جمع کل چاپ‌شده روی سند با مبلغ اعلام‌شده در درخواست بیمه برابر نیست؛ "
-                    f"{TAMPERING_LABEL_FA} است.",
-                    {
-                        "extraction_total": str(extraction.declared_total),
-                        "claimed_total": str(declared_total),
-                        **_tampering_evidence(),
-                    },
-                )
-            )
 
     math_ok: bool | None = None if extraction is None else not math_problem
 

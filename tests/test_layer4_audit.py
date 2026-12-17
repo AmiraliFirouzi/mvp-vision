@@ -2,7 +2,13 @@ from datetime import date
 from decimal import Decimal
 
 from fraudguard.layers import layer4_audit
-from fraudguard.schemas import InvoiceExtraction, InvoiceItem, LayerStatus, Severity
+from fraudguard.schemas import (
+    DocumentType,
+    InvoiceExtraction,
+    InvoiceItem,
+    LayerStatus,
+    Severity,
+)
 
 TODAY = date(2026, 12, 22)  # equivalent to 1405/10/01
 
@@ -308,3 +314,166 @@ def test_report_serializes_findings_with_string_evidence() -> None:
     dumped = report.model_dump_json()
     assert '"L4_TOTAL_MISMATCH"' in dumped
     assert '"diff":"-50000"' in dumped
+
+
+def _pharmacy_extraction(
+    *, payable_total: str = "115000", declared_total: str | None = None
+) -> InvoiceExtraction:
+    return InvoiceExtraction(
+        document_type=DocumentType.MEDICAL_PRESCRIPTION,
+        vendor_name="داروخانه نمونه",
+        issue_date_raw="1405/09/26",
+        items=[
+            InvoiceItem(
+                description="قرص A",
+                quantity=Decimal("2"),
+                unit_price=Decimal("100000"),
+                line_total=Decimal("200000"),
+                insurance_share=Decimal("140000"),
+                patient_share=Decimal("60000"),
+            ),
+            InvoiceItem(
+                description="شربت B",
+                quantity=Decimal("1"),
+                unit_price=Decimal("150000"),
+                line_total=Decimal("150000"),
+                insurance_share=Decimal("105000"),
+                patient_share=Decimal("45000"),
+            ),
+        ],
+        subtotal=Decimal("350000"),
+        tax_and_fees=Decimal("10000"),
+        insurance_share=Decimal("245000"),
+        payable_total=Decimal(payable_total),
+        declared_total=Decimal(declared_total) if declared_total is not None else None,
+    )
+
+
+def test_pharmacy_prescription_with_shares_is_consistent() -> None:
+    report = layer4_audit.audit(_pharmacy_extraction(), today=TODAY)
+    assert report.status is LayerStatus.OK
+    assert report.math_ok is True
+    assert report.findings == []
+    assert report.total_diff == Decimal("0")
+
+
+def test_pharmacy_prescription_tampered_payable_is_total_mismatch() -> None:
+    report = layer4_audit.audit(_pharmacy_extraction(payable_total="165000"), today=TODAY)
+    assert report.math_ok is False
+    finding = next(f for f in report.findings if f.code == "L4_TOTAL_MISMATCH")
+    assert finding.severity is Severity.HIGH
+    assert layer4_audit.TAMPERING_LABEL_FA in finding.detail_fa
+    assert finding.evidence["fraud_label"] == layer4_audit.TAMPERING_LABEL_FA
+    assert finding.evidence["computed"] == "115000"
+    assert finding.evidence["declared"] == "165000"
+    assert finding.evidence["diff"] == "50000"
+
+
+def test_pharmacy_prescription_claim_compares_with_payable_total() -> None:
+    extraction = _pharmacy_extraction()
+    ok = layer4_audit.audit(
+        extraction, declared_total=Decimal("115000"), today=TODAY
+    )
+    assert ok.math_ok is True
+    assert ok.findings == []
+
+    mismatch = layer4_audit.audit(
+        extraction, declared_total=Decimal("1150000"), today=TODAY
+    )
+    assert mismatch.math_ok is False
+    finding = next(f for f in mismatch.findings if f.code == "L4_CLAIM_TOTAL_MISMATCH")
+    assert finding.severity is Severity.HIGH
+    assert finding.evidence["extraction_total"] == "115000"
+    assert finding.evidence["extraction_source"] == "extraction.payable_total"
+
+
+def test_taxed_invoice_formula_passes() -> None:
+    extraction = InvoiceExtraction(
+        document_type=DocumentType.AUTO_REPAIR,
+        items=[
+            InvoiceItem(
+                description="تعمیرات",
+                quantity=Decimal("1"),
+                unit_price=Decimal("123000000"),
+                line_total=Decimal("123000000"),
+            )
+        ],
+        subtotal=Decimal("123000000"),
+        tax_and_fees=Decimal("12300000"),
+        payable_total=Decimal("135300000"),
+        issue_date_raw="1405/09/26",
+    )
+    report = layer4_audit.audit(extraction, today=TODAY)
+    assert report.status is LayerStatus.OK
+    assert report.math_ok is True
+    assert report.total_diff == Decimal("0")
+    assert report.findings == []
+
+
+def test_pharmacy_alternative_equation_without_insurance_deduction_passes() -> None:
+    extraction = _pharmacy_extraction()
+    # subtotal is already the patient share; payable = subtotal + tax (no deduction).
+    extraction = extraction.model_copy(
+        update={
+            "items": [
+                InvoiceItem(
+                    description="دارو",
+                    quantity=Decimal("1"),
+                    unit_price=Decimal("100000"),
+                    line_total=Decimal("100000"),
+                )
+            ],
+            "subtotal": Decimal("100000"),
+            "tax_and_fees": Decimal("10000"),
+            "insurance_share": Decimal("50000"),
+            "payable_total": Decimal("110000"),
+        }
+    )
+    report = layer4_audit.audit(extraction, today=TODAY)
+    assert report.math_ok is True
+    assert report.findings == []
+
+
+def test_row_shares_must_match_line_total() -> None:
+    extraction = _pharmacy_extraction().model_copy(
+        update={
+            "items": [
+                InvoiceItem(
+                    description="دارو",
+                    quantity=Decimal("1"),
+                    unit_price=Decimal("100000"),
+                    line_total=Decimal("100000"),
+                    insurance_share=Decimal("70000"),
+                    patient_share=Decimal("40000"),
+                )
+            ],
+            "subtotal": Decimal("100000"),
+            "tax_and_fees": Decimal("0"),
+            "insurance_share": Decimal("70000"),
+            "payable_total": Decimal("30000"),
+        }
+    )
+    report = layer4_audit.audit(extraction, today=TODAY)
+    assert report.math_ok is False
+    finding = next(f for f in report.findings if f.code == "L4_LINE_TOTAL_MISMATCH")
+    assert finding.severity is Severity.HIGH
+    assert finding.evidence["expected"] == "110000"
+    assert finding.evidence["line_total"] == "100000"
+
+
+def test_police_report_without_money_is_non_financial_info() -> None:
+    extraction = InvoiceExtraction(
+        document_type=DocumentType.POLICE_REPORT,
+        vendor_name="راهور انتظامی",
+        issue_date_raw="1405/09/26",
+    )
+    report = layer4_audit.audit(extraction, today=TODAY)
+    assert report.status is LayerStatus.WARNING
+    assert report.math_ok is True
+    assert report.date_valid is True
+    codes = [f.code for f in report.findings]
+    assert codes == ["L4_NON_FINANCIAL_DOCUMENT"]
+    finding = report.findings[0]
+    assert finding.severity is Severity.INFO
+    assert finding.evidence["document_type"] == "police_report"
+    assert "L4_EXTRACTION_INCOMPLETE" not in codes

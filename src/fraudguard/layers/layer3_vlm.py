@@ -24,6 +24,8 @@ SYSTEM_PROMPT = """تو یک بازرس دقیق فاکتورهای بیمه ه�
 ساختار JSON خروجی:
 {
   "extraction": {
+    "document_type": "یکی از medical_prescription، hospital_bill، medical_certificate،
+                     auto_repair، police_report، general_invoice یا unknown",
     "vendor_name": "نام فروشنده یا null",
     "invoice_number": "شماره فاکتور یا null",
     "issue_date_raw": "تاریخ درج‌شده روی سند همان‌طور که نوشته شده یا null",
@@ -32,9 +34,16 @@ SYSTEM_PROMPT = """تو یک بازرس دقیق فاکتورهای بیمه ه�
         "description": "شرح کالا یا خدمت",
         "quantity": "تعداد به صورت رشته عددی یا null",
         "unit_price": "قیمت واحد به صورت رشته عددی یا null",
-        "line_total": "جمع ردیف به صورت رشته عددی یا null"
+        "line_total": "جمع ردیف به صورت رشته عددی یا null",
+        "insurance_share": "سهم سازمان بیمه‌گر در این ردیف به صورت رشته عددی یا null",
+        "patient_share": "سهم بیمار یا مشتری در این ردیف به صورت رشته عددی یا null"
       }
     ],
+    "subtotal": "جمع اقلام قبل از تخفیف، مالیات و سهم بیمه به صورت رشته عددی یا null",
+    "discount": "تخفیف کل به صورت رشته عددی یا null",
+    "tax_and_fees": "مالیات بر ارزش افزوده، حق سرویس یا تعرفه خدمات به صورت رشته عددی یا null",
+    "insurance_share": "سهم سازمان بیمه‌گر پایه یا تکمیلی به صورت رشته عددی یا null",
+    "payable_total": "مبلغ نهایی قابل پرداخت توسط بیمار یا مشتری به صورت رشته عددی یا null",
     "declared_total": "فقط مبلغ جمع کل چاپ‌شده روی سند به صورت رشته عددی یا null",
     "stamps": ["مهرها یا امضاهای دیده‌شده روی سند"],
     "handwritten": false
@@ -51,13 +60,36 @@ SYSTEM_PROMPT = """تو یک بازرس دقیق فاکتورهای بیمه ه�
 - اعداد ممکن است فارسی، عربی یا انگلیسی باشند؛
   مقدار خوانده‌شده را در فیلدهای عددی با ارقام انگلیسی و بدون جداکننده هزارگان بنویس.
 - زبان سند ممکن است فارسی یا انگلیسی باشد؛ نام فروشنده و شرح اقلام را عیناً از روی سند بخوان.
+- نوع سند را در document_type مشخص کن: نسخه داروخانه یا آزمایشگاه medical_prescription،
+  صورت‌حساب بیمارستان یا کلینیک hospital_bill، گواهی پزشکی medical_certificate،
+  فاکتور تعمیرگاه یا لوازم یدکی خودرو auto_repair، گزارش یا کروکی پلیس police_report،
+  فاکتور عمومی general_invoice و اگر مطمئن نیستی unknown.
+- برای اسناد غیرمالی مثل گزارش پلیس یا گواهی پزشکی، اقلام و مبالغ را خالی یا null بگذار.
+- فیلدهای subtotal، discount، tax_and_fees، insurance_share و payable_total را فقط اگر
+  روی سند چاپ شده‌اند بخوان؛ وگرنه null بگذار و هیچ‌کدام را حساب نکن.
+- در نسخه‌های داروخانه، سهم سازمان بیمه‌گر و سهم بیمار هر ردیف را به ترتیب در
+  insurance_share و patient_share همان ردیف ثبت کن.
 - narrative_fa فقط مشاهدات بصری و سندی (مهر، دست‌نویس، تناقض ظاهری، وضعیت تاریخ) را
   بدون هیچ عدد محاسبه‌شده بنویس.
 - خروجی فقط JSON معتبر با دو کلید extraction و narrative_fa باشد."""
 
 _CODE_FENCE = re.compile(r"^```(?:json)?\s*(.*?)\s*```$", re.DOTALL | re.IGNORECASE)
 _MAX_ERROR_CHARS = 300
-_MONEY_FIELDS = ("quantity", "unit_price", "line_total")
+_ITEM_MONEY_FIELDS = (
+    "quantity",
+    "unit_price",
+    "line_total",
+    "insurance_share",
+    "patient_share",
+)
+_EXTRACTION_MONEY_FIELDS = (
+    "declared_total",
+    "subtotal",
+    "discount",
+    "tax_and_fees",
+    "insurance_share",
+    "payable_total",
+)
 
 
 class _VLMResponse(StrictModel):
@@ -182,15 +214,16 @@ def _normalize_money_payload(payload: object) -> object:
     if not isinstance(extraction, dict):
         return normalized
     extraction = dict(extraction)
-    if "declared_total" in extraction:
-        extraction["declared_total"] = _normalize_money_value(extraction["declared_total"])
+    for field_name in _EXTRACTION_MONEY_FIELDS:
+        if field_name in extraction:
+            extraction[field_name] = _normalize_money_value(extraction[field_name])
     items = extraction.get("items")
     if isinstance(items, list):
         normalized_items: list[object] = []
         for item in items:
             if isinstance(item, dict):
                 item = dict(item)
-                for field_name in _MONEY_FIELDS:
+                for field_name in _ITEM_MONEY_FIELDS:
                     if field_name in item:
                         item[field_name] = _normalize_money_value(item[field_name])
             normalized_items.append(item)

@@ -52,6 +52,16 @@ class Decision(StrEnum):
     REFER_INSPECTION = "refer_inspection"
 
 
+class DocumentType(StrEnum):
+    MEDICAL_PRESCRIPTION = "medical_prescription"
+    HOSPITAL_BILL = "hospital_bill"
+    MEDICAL_CERTIFICATE = "medical_certificate"
+    AUTO_REPAIR = "auto_repair"
+    POLICE_REPORT = "police_report"
+    GENERAL_INVOICE = "general_invoice"
+    UNKNOWN = "unknown"
+
+
 class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -178,15 +188,23 @@ class InvoiceItem(StrictModel):
     quantity: Decimal | None = None
     unit_price: Decimal | None = None
     line_total: Decimal | None = None
+    insurance_share: Decimal | None = None
+    patient_share: Decimal | None = None
 
 
 class InvoiceExtraction(StrictModel):
     """Structured claim extracted by the VLM, not ground truth; layer 4 audits it."""
 
+    document_type: DocumentType = DocumentType.GENERAL_INVOICE
     vendor_name: str | None = None
     invoice_number: str | None = None
     issue_date_raw: str | None = None
     items: list[InvoiceItem] = Field(default_factory=list)
+    subtotal: Decimal | None = None
+    discount: Decimal | None = None
+    tax_and_fees: Decimal | None = None
+    insurance_share: Decimal | None = None
+    payable_total: Decimal | None = None
     declared_total: Decimal | None = None
     stamps: list[str] = Field(default_factory=list)
     handwritten: bool = False

@@ -366,6 +366,36 @@ def test_review_floor_does_not_downgrade_reject_or_critical() -> None:
     assert critical.decision is Decision.REFER_INSPECTION
 
 
+def test_non_financial_document_floors_to_manual_review() -> None:
+    result = scoring.score(
+        _layer0(),
+        _layer1(),
+        _layer2(),
+        _layer3(),
+        _layer4(
+            findings=[_finding(Severity.INFO, layer=4, code="L4_NON_FINANCIAL_DOCUMENT")]
+        ),
+        _settings(),
+    )
+    assert result.risk_score == 0.0
+    assert result.risk_level is RiskLevel.LOW
+    assert result.decision is Decision.MANUAL_REVIEW
+
+
+def test_non_financial_document_with_high_forgery_is_rejected() -> None:
+    result = scoring.score(
+        _layer0(),
+        _layer1(findings=[_finding(Severity.HIGH, layer=1, code="L1_EDITOR_MARKERS")]),
+        _layer2(),
+        _layer3(),
+        _layer4(
+            findings=[_finding(Severity.INFO, layer=4, code="L4_NON_FINANCIAL_DOCUMENT")]
+        ),
+        _settings(),
+    )
+    assert result.decision is Decision.REJECT
+
+
 def test_unavailable_layer1_falls_back_to_base_weights() -> None:
     result = scoring.score(
         _layer0(),

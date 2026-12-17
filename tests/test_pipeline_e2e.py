@@ -347,6 +347,164 @@ def test_tdata_style_comma_amounts_and_deleted_zero_end_in_reject_without_repair
     assert json.loads(report_text)["decision"] == "reject"
 
 
+def test_tampered_pharmacy_prescription_is_rejected(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    payload = json.dumps(
+        {
+            "extraction": {
+                "document_type": "medical_prescription",
+                "vendor_name": "داروخانه نمونه",
+                "invoice_number": "RX-77",
+                "issue_date_raw": CLEAN_DATE,
+                "items": [
+                    {
+                        "description": "قرص A",
+                        "quantity": "2",
+                        "unit_price": "100,000",
+                        "line_total": "200,000",
+                        "insurance_share": "140,000",
+                        "patient_share": "60,000",
+                    },
+                    {
+                        "description": "شربت B",
+                        "quantity": "1",
+                        "unit_price": "150,000",
+                        "line_total": "150,000",
+                        "insurance_share": "105,000",
+                        "patient_share": "45,000",
+                    },
+                ],
+                "subtotal": "350,000",
+                "tax_and_fees": "10,000",
+                "insurance_share": "245,000",
+                "payable_total": "165,000",
+                "declared_total": None,
+                "stamps": ["مهر داروخانه"],
+                "handwritten": False,
+            },
+            "narrative_fa": "نسخه داروخانه با مهر سازمان دیده می‌شود.",
+        },
+        ensure_ascii=False,
+    )
+    request = AnalysisRequest(
+        file_bytes=_invoice_image(), declared_total=Decimal("115000")
+    )
+
+    report = run_analysis(
+        request,
+        settings=settings,
+        client=_ScriptedClient(payload),
+        run_id="run-pharmacy-tampered",
+        today=TODAY,
+    )
+
+    assert report.layer3.status is LayerStatus.OK
+    assert report.layer4.math_ok is False
+    codes = {finding.code for finding in report.layer4.findings}
+    assert "L4_TOTAL_MISMATCH" in codes
+    finding = next(f for f in report.layer4.findings if f.code == "L4_TOTAL_MISMATCH")
+    assert finding.severity.value == "high"
+    assert "نشانه احتمال دست‌کاری مبلغ در سند" in finding.detail_fa
+    assert report.decision is Decision.REJECT
+    assert "- تصمیم پیشنهادی: رد" in report.plain_report_fa
+    assert "- جمع‌های فاکتور: جمع‌های فاکتور ناسازگار است." in report.plain_report_fa
+
+
+def test_healthy_pharmacy_prescription_is_approved(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    payload = json.dumps(
+        {
+            "extraction": {
+                "document_type": "medical_prescription",
+                "vendor_name": "داروخانه نمونه",
+                "issue_date_raw": CLEAN_DATE,
+                "items": [
+                    {
+                        "description": "قرص A",
+                        "quantity": "2",
+                        "unit_price": "100000",
+                        "line_total": "200000",
+                        "insurance_share": "140000",
+                        "patient_share": "60000",
+                    },
+                    {
+                        "description": "شربت B",
+                        "quantity": "1",
+                        "unit_price": "150000",
+                        "line_total": "150000",
+                        "insurance_share": "105000",
+                        "patient_share": "45000",
+                    },
+                ],
+                "subtotal": "350000",
+                "tax_and_fees": "10000",
+                "insurance_share": "245000",
+                "payable_total": "115000",
+                "declared_total": None,
+                "stamps": [],
+                "handwritten": False,
+            },
+            "narrative_fa": "نسخه داروخانه با مهر سازمان دیده می‌شود.",
+        },
+        ensure_ascii=False,
+    )
+    request = AnalysisRequest(
+        file_bytes=_invoice_image(),
+        declared_total=Decimal("115000"),
+        declared_date=CLEAN_DATE,
+    )
+
+    report = run_analysis(
+        request,
+        settings=settings,
+        client=_ScriptedClient(payload),
+        run_id="run-pharmacy-clean",
+        today=TODAY,
+    )
+
+    assert report.layer4.math_ok is True
+    assert report.layer4.findings == []
+    assert report.decision is Decision.APPROVE
+    assert "L4_TOTAL_MISMATCH" not in {finding.code for finding in report.findings}
+
+
+def test_police_report_is_manual_review_not_approve(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    payload = json.dumps(
+        {
+            "extraction": {
+                "document_type": "police_report",
+                "vendor_name": "راهور انتظامی",
+                "issue_date_raw": CLEAN_DATE,
+                "items": [],
+                "declared_total": None,
+                "stamps": ["مهر پلیس"],
+                "handwritten": False,
+            },
+            "narrative_fa": "برگه کروکی پلیس با مهر رسمی دیده می‌شود.",
+        },
+        ensure_ascii=False,
+    )
+
+    report = run_analysis(
+        AnalysisRequest(file_bytes=_invoice_image()),
+        settings=settings,
+        client=_ScriptedClient(payload),
+        run_id="run-police",
+        today=TODAY,
+    )
+
+    assert report.layer3.status is LayerStatus.OK
+    assert report.layer4.status is LayerStatus.WARNING
+    assert report.layer4.math_ok is True
+    finding = next(
+        f for f in report.layer4.findings if f.code == "L4_NON_FINANCIAL_DOCUMENT"
+    )
+    assert finding.severity.value == "info"
+    assert report.decision is Decision.MANUAL_REVIEW
+    assert "- تصمیم پیشنهادی: بررسی دستی" in report.plain_report_fa
+
+
 def test_second_identical_upload_is_flagged_and_requires_review(tmp_path: Path) -> None:
     settings = _settings(tmp_path)
     request = _request()

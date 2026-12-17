@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| نسخه سند | `0.7` — همگام با ADR-029 (Phase 1 از برنامه ۶ فازی؛ قدم ۵ در جریان) |
+| نسخه سند | `0.8` — همگام با ADR-030 (Phase 1 و 2 از برنامه ۶ فازی؛ قدم ۵ در جریان) |
 | آخرین به‌روزرسانی | 2026-12-17 |
 | وضعیت پیاده‌سازی | [`PROGRESS.md`](./PROGRESS.md) |
 | تصمیم‌های معماری | [`DECISIONS.md`](./DECISIONS.md) |
@@ -254,6 +254,7 @@ class BasePixelForensicsDetector(ABC):
 - **تاریخ:** ✅ شمسی یا میلادی (سال‌اول: `YYYY/MM/DD`، `YYYY-MM-DD`، `YYYY.MM.DD`؛ ارقام فارسی/عربی/لاتین)؛ تقویم از بازه سال تشخیص داده می‌شود (جلالی ۱۲۰۰–۱۶۹۹، میلادی ۱۷۰۰–۲۲۰۰، فرمت مبهم → نامعتبر)؛ اعتبارسنجی با `jdatetime`/`datetime` (روز معتبر، سال کبیسه)، مقایسه روی خط زمانی میلادی، رد تاریخ آینده و تاریخ قدیمی‌تر از `max_invoice_age_days` (پیش‌فرض ۷۳۰)؛ `1405/09/26` و `2026-12-17` معادل‌اند و تفاوت تاریخ سند و ادعا (پس تبدیل) یافته MEDIUM است (ADR-020).
 - **ناسازگاری‌ها:** ✅ اقلام با تعداد/مبلغ صفر یا منفی، `line_total ≠ quantity × unit_price`، جمع ردیف‌ها ≠ جمع اظهارشده، ادعای بیمه ≠ جمع سند، تاریخ نامعتبر/آینده/قدیمی/ناهمخوان (`L4_*`، I3). سه یافته تناقض عددی `L4_LINE_TOTAL_MISMATCH`/`L4_TOTAL_MISMATCH`/`L4_CLAIM_TOTAL_MISMATCH` (HIGH) برچسب صریح `TAMPERING_LABEL_FA = "نشانه احتمال دست‌کاری مبلغ در سند"` را در `detail_fa` و `evidence["fraud_label"]` دارند (ADR-028).
 - **امتیاز تطبیقی:** جزئیات در بخش ۷.
+- **اسناد چندسطحی و غیرمالی (ADR-030):** `DocumentType` در `schemas.py`؛ در L4 اگر `subtotal` موجود باشد `sum(items)` با آن و تلورانس `max(100, 0.5%)` سنجیده می‌شود؛ اگر `subtotal` و `payable_total` هر دو موجود باشند `expected_payable = subtotal - discount + tax_and_fees - insurance_share` (یا معادله جایگزین `subtotal + tax_and_fees = payable_total`) و نقض هر معادله → `L4_TOTAL_MISMATCH` (HIGH با برچسب دست‌کاری)؛ در نبود `subtotal` و کسورات صفر، مقایسه قبلی `sum(items)` با `payable_total`/`declared_total`؛ ادعای درخواست با `payable_total` (یا `declared_total`) سنجیده می‌شود. ستون‌های `insurance_share`/`patient_share` ردیف با `line_total` کنترل می‌شوند. اسناد `police_report`/`medical_certificate` بدون مبلغ → یافته `L4_NON_FINANCIAL_DOCUMENT` (INFO) و کف حکم `manual_review` (در صورت یافته HIGH جعل → `reject`).
 - **قطعیت:** این لایه تابع خالص است (بدون I/O) و خروجی‌اش با ورودی یکسان همیشه یکی است.
 
 ### Orchestrator (`pipeline.py`)
@@ -287,8 +288,9 @@ class BasePixelForensicsDetector(ABC):
 | `Layer2Report` | `status`, `heatmap_path`, `overlay_path`, `hotspots`, `pixel_risk`, `findings` | ✅ G1؛ `hotspots: list[Hotspot]` با `bbox=(x,y,w,h)` |
 | `PixelForensicsResult` | `method`, `score`, `heatmap` | ✅ G1؛ قرارداد خروجی detectorها؛ `heatmap` آرایه `float32` دوبعدی در `[0,1]` است و در JSON نمی‌آید (`exclude`) |
 | `Layer3Report` | `status`, `extraction`, `narrative_fa`, `model`, `mock`, `latency_ms`, `findings` | ✅ H1؛ `latency_ms >= 0` |
-| `InvoiceExtraction` | `vendor_name`, `invoice_number`, `issue_date_raw`, `items`, `declared_total`, `stamps`, `handwritten` | ✅ H1؛ ادعا، نه حقیقت |
-| `InvoiceItem` | `description`, `quantity`, `unit_price`, `line_total` | ✅ H1؛ مقادیر عددی `Decimal \| None` |
+| `DocumentType` (enum) | `medical_prescription`, `hospital_bill`, `medical_certificate`, `auto_repair`, `police_report`, `general_invoice`, `unknown` | ✅ ADR-030؛ تشخیص نوع سند توسط L3 |
+| `InvoiceExtraction` | `document_type`, `vendor_name`, `invoice_number`, `issue_date_raw`, `items`, `subtotal`, `discount`, `tax_and_fees`, `insurance_share`, `payable_total`, `declared_total`, `stamps`, `handwritten` | ✅ H1 + ADR-030؛ ادعا، نه حقیقت؛ فیلدهای مالی جدید پیش‌فرض `None` |
+| `InvoiceItem` | `description`, `quantity`, `unit_price`, `line_total`, `insurance_share`, `patient_share` | ✅ H1 + ADR-030؛ مقادیر عددی `Decimal \| None` |
 | `Layer4Report` | `status`, `math_ok`, `total_diff`, `date_valid`, `weights_used`, `risk_score`, `risk_level`, `decision`, `findings` | ✅ I2؛ `RiskLevel` و `Decision` enum؛ `risk_score ∈ [0,100]` |
 | `AnalysisReport` | `run_id`, `created_at`, `claim_id`, `layer0..layer4`, `findings`, `risk_score`, `risk_level`, `decision`, `plain_report_fa`, `durations_ms` | ✅ I2 + I6؛ `created_at` UTC-aware؛ `durations_ms` کلیدهای `layer0..layer4` نامنفی |
 

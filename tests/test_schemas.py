@@ -13,6 +13,7 @@ from fraudguard.schemas import (
     AnalysisRequest,
     ArchiveEntry,
     Decision,
+    DocumentType,
     DuplicateCandidate,
     Finding,
     Hotspot,
@@ -467,6 +468,69 @@ def test_risk_and_decision_enum_values() -> None:
         "reject",
         "refer_inspection",
     ]
+
+
+def test_document_type_enum_values() -> None:
+    assert [doc_type.value for doc_type in DocumentType] == [
+        "medical_prescription",
+        "hospital_bill",
+        "medical_certificate",
+        "auto_repair",
+        "police_report",
+        "general_invoice",
+        "unknown",
+    ]
+
+
+def test_extended_invoice_models_defaults_and_round_trip() -> None:
+    default_extraction = InvoiceExtraction()
+    assert default_extraction.document_type is DocumentType.GENERAL_INVOICE
+    assert default_extraction.subtotal is None
+    assert default_extraction.discount is None
+    assert default_extraction.tax_and_fees is None
+    assert default_extraction.insurance_share is None
+    assert default_extraction.payable_total is None
+    default_item = InvoiceItem(description="x")
+    assert default_item.insurance_share is None
+    assert default_item.patient_share is None
+
+    extraction = InvoiceExtraction(
+        document_type=DocumentType.MEDICAL_PRESCRIPTION,
+        items=[
+            InvoiceItem(
+                description="قرص",
+                quantity=Decimal("2"),
+                unit_price=Decimal("100000"),
+                line_total=Decimal("200000"),
+                insurance_share=Decimal("140000"),
+                patient_share=Decimal("60000"),
+            )
+        ],
+        subtotal=Decimal("200000"),
+        discount=Decimal("0"),
+        tax_and_fees=Decimal("10000"),
+        insurance_share=Decimal("140000"),
+        payable_total=Decimal("70000"),
+        declared_total=Decimal("200000"),
+    )
+    restored = InvoiceExtraction.model_validate_json(extraction.model_dump_json())
+    assert restored == extraction
+    assert restored.document_type is DocumentType.MEDICAL_PRESCRIPTION
+    assert restored.items[0].patient_share == Decimal("60000")
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"document_type": "not-a-doc-type"},
+        {"payable_total": "unknown"},
+        {"items": [{"description": "x", "insurance_share": "bad"}]},
+        {"items": [{"description": "x", "patient_share": "bad"}]},
+    ],
+)
+def test_extended_invoice_models_reject_invalid_values(payload: dict[str, object]) -> None:
+    with pytest.raises(ValidationError):
+        InvoiceExtraction.model_validate(payload)
 
 
 def test_analysis_report_round_trip() -> None:

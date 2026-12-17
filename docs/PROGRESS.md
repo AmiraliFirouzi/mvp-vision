@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | آخرین به‌روزرسانی | 2026-12-17 |
-| قدم فعال | برنامه ۶ فازی `docs/PENDING_FIXES.md` — **Phase 1 (P0، ADR-029) کامل**؛ ۳۹۲ تست سبز |
-| وضعیت کلی | ۳۷۸ تست قبلی + ۱۴ تست جدید Phase 1 (مجموع ۳۹۲ passed + ۱ integration deselected)؛ کف حکم fail-safe برای `layer3=error`، `layer4` خطا/ردشده، `math_ok/date_valid=False` و یافته‌های ناقص؛ حذف رفتار همه‌یا‌هیچ ردیف‌های توضیحی در جمع L4 با `L4_EXTRACTION_INCOMPLETE`؛ متن دقیق گزارش برای `math_ok=False` غیرتناقضی؛ ریپوی عمومی GitHub: `AmiraliFirouzi/mvp-vision` |
+| قدم فعال | برنامه ۶ فازی `docs/PENDING_FIXES.md` — **Phase 1 (ADR-029) و Phase 2 (ADR-030) کامل**؛ ۴۱۱ تست سبز |
+| وضعیت کلی | ۴۱۱ تست سبز (+۱ integration deselected): Phase 1 (کف حکم Fail-Safe + حذف جمع همه‌یا‌هیچ + متن دقیق گزارش، ADR-029) و Phase 2 (اسناد متنوع بیمه: `DocumentType`، فیلدهای مالی چندسطحی `subtotal`/`discount`/`tax_and_fees`/`insurance_share`/`payable_total`، سهم ردیف، معادلات چندسطحی L4 و سند غیرمالی با `L4_NON_FINANCIAL_DOCUMENT`، ADR-030)؛ ریپوی عمومی GitHub: `AmiraliFirouzi/mvp-vision` |
 
 راهنما: ✅ Done · 🟡 In Progress · ⬜ Todo · ⛔ Blocked
 
@@ -121,7 +121,7 @@
 | فاز | عنوان | فایل‌ها | تست | وضعیت |
 |---|---|---|---|---|
 | Phase 1 (P0) | کف حکم Fail-Safe + حذف جمع همه‌یا‌هیچ + متن دقیق گزارش (ADR-029) | `scoring.py`, `layers/layer4_audit.py`, `report.py` | +۱۴ تست در `test_scoring.py`, `test_layer4_audit.py`, `test_report.py`, `test_pipeline_e2e.py` — مجموع ۳۹۲ passed | ✅ Done |
-| Phase 2 (P1) | اسناد متنوع بیمه (داروخانه/بیمارستان/تعمیرگاه/پلیس) + `DocumentType` + معادلات چندسطحی L4 (ADR-030) | `schemas.py`, `layers/layer4_audit.py`, `layers/layer3_vlm.py`, `vlm/mock.py` | طبق `PENDING_FIXES.md` | ⬜ بعدی |
+| Phase 2 (P1) | اسناد متنوع بیمه (داروخانه/بیمارستان/تعمیرگاه/پلیس) + `DocumentType` + معادلات چندسطحی L4 (ADR-030) | `schemas.py`, `layers/layer4_audit.py`, `layers/layer3_vlm.py`, `vlm/mock.py`, `scoring.py` | +۱۹ تست در `test_schemas.py`, `test_layer4_audit.py`, `test_layer3_vlm.py`, `test_vlm.py`, `test_scoring.py`, `test_pipeline_e2e.py` — مجموع ۴۱۱ passed | ✅ Done |
 | Phase 3 (P1) | VLM بازرس بصری: `VisualAnomaly`، context کامل L0+L1+L2، prompt ضدتصحیح، `vlm_max_tokens`/timeout (ADR-031) | `schemas.py`, `pipeline.py`, `layers/layer3_vlm.py`, `config.py`, `.env.example`, `vlm/openai_compatible.py`, `scoring.py` | طبق `PENDING_FIXES.md` | ⬜ |
 | Phase 4 (P2) | `DocumentErasureDetector` + fusion سه‌سیگناله + آستانه ۰٫۴۰ و فیلتر نسبت ابعاد (ADR-032) | `pixel/inpaint.py`, `pixel/fusion.py`, `layers/layer2_pixel.py` | طبق `PENDING_FIXES.md` | ⬜ |
 | Phase 5 (P2) | EXIF Thumbnail Mismatch در L1 + expander اختیاری ادعای کاربر در UI (ADR-033) | `layers/layer1_metadata.py`, `app.py` | طبق `PENDING_FIXES.md` | ⬜ |
@@ -206,5 +206,7 @@
 | 2026-12-17 | مستندسازی + README عمومی + انتشار GitHub | بدون کد جدید؛ ۳۷۸ تست سبز و ruff پاک حفظ شد | افزودن `README.md` با عنوان عمومی «MVP Vision» (فقط راهنمای اجرا روی سیستم دیگر) و `docs/PENDING_FIXES.md`؛ پوش به `https://github.com/AmiraliFirouzi/mvp-vision` (عمومی)؛ `tdata/`/`.env`/`logs/`/`artifacts/` خارج از گیت |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest -o addopts="-m 'not integration'" -q` | **392 passed, 1 deselected** in 11.81s | Phase 1 (P0، ADR-029): کف `manual_review` برای `layer3=error`/`layer4=skipped|error`/`math_ok|date_valid=False`/کدهای ناقص، ردیف توضیحی همه-null در جمع ۱۱ ردیف معتبر → `L4_TOTAL_MISMATCH`، `L4_EXTRACTION_INCOMPLETE` برای ردیف نیمه‌کاره/همه-خالی، متن دقیق گزارش برای مقدار صفر، E2E خطای ۴۲۹ → `manual_review` |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | Phase 1 (ADR-029) |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest -o addopts="-m 'not integration'" -q` | **411 passed, 1 deselected** in 9.78s | Phase 2 (P1، ADR-030): `DocumentType` و فیلدهای مالی چندسطحی، نسخه داروخانه سالم/دست‌کاری‌شده، فاکتور مالیات‌دار سالم، معادله جایگزین، ناسازگاری سهم ردیف، گزارش پلیس → `manual_review`، نرمال‌سازی مبالغ جدید L3، خروجی جدید Mock، کف حکم سند غیرمالی و رد با جعل HIGH |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | Phase 2 (ADR-030) |
 
 > پس از هر قدم، یک ردیف جدید با خروجی خلاصه pytest اضافه شود (تعداد passed/failed و زمان).

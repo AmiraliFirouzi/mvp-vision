@@ -436,3 +436,26 @@
 4. **تست‌ها:** کف `MANUAL_REVIEW` برای `layer3 ERROR`، `layer4 SKIPPED/ERROR`، `math_ok=False`/`date_valid=False` زیر آستانه و کدهای ناقص/غیرقابل‌بررسی، بدون پایین‌آوردن حکم‌های بالاتر؛ سند ۱۱ ردیفی + ردیف توضیحی همه-`null` با جمع ناسازگار → `L4_TOTAL_MISMATCH` (HIGH)؛ ردیف نیمه‌کاره/خالی → `L4_EXTRACTION_INCOMPLETE`؛ تست متن گزارش برای مقدار صفر؛ تست E2E خطای ۴۲۹ VLM → `manual_review` به‌جای `approve`. مجموع ۳۹۲ تست passed (+۱ integration deselected)، `ruff check .` پاک.
 
 **پیامد:** هیچ فاکتور خوانده‌نشده، خطادار، ناقص یا دارای ناهنجاری ریاضی/تاریخی دیگر `approve` نمی‌گیرد؛ سطرهای توضیحی دیگر بررسی جمع را از کار نمی‌اندازند و متن گزارش با علت واقعی `math_ok=False` هم‌خوان است.
+
+---
+
+## ADR-030 — پشتیبانی از اسناد متنوع بیمه: `DocumentType`، فیلدهای مالی چندسطحی و معادلات L4 (Phase 2 / P1)
+
+**وضعیت:** Accepted · 2026-12-17
+
+**زمینه:** تک‌فیلد بودن `declared_total` باعث خطای مثبت کاذب در فاکتورهای دارای مالیات/تخفیف/سهم سازمان بیمه‌گر/سهم بیمار (نسخه داروخانه، صورت‌حساب بیمارستان، فاکتور تعمیرگاه) و در اسناد غیرمالی (گروکی پلیس، گواهی پزشکی) می‌شد.
+
+**تصمیم:**
+
+1. **قرارداد داده (`schemas.py`):** Enum `DocumentType` با مقادیر `medical_prescription`, `hospital_bill`, `medical_certificate`, `auto_repair`, `police_report`, `general_invoice`, `unknown`. `InvoiceExtraction.document_type` پیش‌فرض `general_invoice`؛ فیلدهای اختیاری جدید با پیش‌فرض `None`: `subtotal`, `discount`, `tax_and_fees`, `insurance_share`, `payable_total` (کنار `declared_total` به‌عنوان fallback). `InvoiceItem` نیز `insurance_share` و `patient_share` اختیاری گرفت. همه از `StrictModel` با `extra="forbid"` و سازگار با JSON/Decimal.
+2. **اسناد غیرمالی (`layers/layer4_audit.py`):** اگر `document_type` در `{police_report, medical_certificate}` باشد و هیچ مبلغ/قلم مالی وجود نداشته باشد، به‌جای `L4_EXTRACTION_INCOMPLETE`/خطای ریاضی، یافته `L4_NON_FINANCIAL_DOCUMENT` با شدت `INFO` ثبت و بررسی تاریخ ادامه می‌یابد (`math_ok=True`). در `scoring.py` این کد به کف‌های `MANUAL_REVIEW` اضافه شد؛ اگر همراه آن یافته HIGH/CRITICAL جعل (مثل `L1_EDITOR_MARKERS` یا کدهای بصری L3) باشد تصمیم حداقل `REJECT` می‌شود.
+3. **معادلات چندسطحی (`layers/layer4_audit.py`):**
+   - ردیف با هر دو ستون سهم (`insurance_share`+`patient_share`) یا یکی از آن‌ها باید با `line_total` سازگار باشد؛ ناسازگاری → `L4_LINE_TOTAL_MISMATCH` (HIGH با برچسب دست‌کاری). مقادیر منفی فیلدهای مالی جدید HIGH و صفر مجاز است.
+   - اگر `subtotal` موجود باشد، `sum(items)` با `subtotal` و تلورانس `max(100, 0.5%)` مقایسه می‌شود؛ ناسازگاری → `L4_TOTAL_MISMATCH` (HIGH با برچسب دست‌کاری).
+   - اگر `subtotal` و `payable_total` هر دو موجود باشند: `expected_payable = subtotal - (discount or 0) + (tax_and_fees or 0) - (insurance_share or 0)` با تلورانس `max(100, 0.5%)`؛ معادله جایگزین `subtotal + tax_and_fees = payable_total` (وقتی `subtotal` خودش سهم بیمار است) نیز معتبر پذیرفته می‌شود. نقض قطعی → `L4_TOTAL_MISMATCH` (HIGH با برچسب دست‌کاری) و کف `REJECT` ADR-028.
+   - اگر `subtotal` نبود و `discount`/`tax_and_fees`/`insurance_share` همگی `None`/صفر بودند، رفتار قبلی: `sum(items)` با `payable_total` (در صورت وجود) وگرنه `declared_total` سند (و در نبود آن ادعای درخواست) مقایسه می‌شود.
+   - ادعای `request.declared_total` ابتدا با `payable_total` و در نبود آن با `declared_total` سند مقایسه می‌شود (`L4_CLAIM_TOTAL_MISMATCH`).
+4. **لایه ۳ و Mock (`layers/layer3_vlm.py`, `vlm/mock.py`):** `_normalize_money_payload` همه فیلدهای پولی جدید سطح سند و ردیف را با `parse_money` نرمال می‌کند؛ `SYSTEM_PROMPT` طرح JSON جدید و قواعد تشخیص نوع سند/سند غیرمالی/ستون‌های سهم را دارد؛ `MockVLMClient` خروجی معتبر با `document_type` متناسب با فروشنده و `subtotal=payable_total=declared_total` تولید می‌کند.
+5. **تست‌ها:** قرارداد `DocumentType`/فیلدهای جدید در `test_schemas.py`؛ نسخه داروخانه سالم/دست‌کاری‌شده، فرمول فاکتور مالیات‌دار (`subtotal=123,000,000`, `tax_and_fees=12,300,000`, `payable_total=135,300,000`)، معادله جایگزین، ناسازگاری سهم ردیف و گزارش پلیس در `test_layer4_audit.py`/`test_pipeline_e2e.py`؛ نرمال‌سازی مبالغ جدید در `test_layer3_vlm.py`؛ خروجی جدید mock در `test_vlm.py`؛ کف حکم سند غیرمالی و رد با جعل HIGH در `test_scoring.py`. مجموع ۴۱۱ تست passed (+۱ integration deselected)، `ruff check .` پاک.
+
+**پیامد:** صورت‌حساب‌های دارای مالیات/تخفیف/سهم بیمه بدون خطای کاذب ممیزی می‌شوند و دست‌کاری در مبلغ قابل پرداخت همچنان با `L4_TOTAL_MISMATCH` و کف `REJECT` گرفته می‌شود؛ اسناد غیرمالی بدون کرش و با حداقل `manual_review` به کارشناس می‌رسند.

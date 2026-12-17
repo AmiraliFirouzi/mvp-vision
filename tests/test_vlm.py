@@ -137,6 +137,14 @@ def test_mock_client_totals_are_consistent() -> None:
         assert item.line_total == item.quantity * item.unit_price
         line_totals.append(item.line_total)
     assert Decimal(str(raw["declared_total"])) == sum(line_totals, Decimal("0"))
+    assert raw["document_type"] in {
+        "medical_prescription",
+        "hospital_bill",
+        "auto_repair",
+    }
+    assert Decimal(str(raw["subtotal"])) == Decimal(str(raw["declared_total"]))
+    assert Decimal(str(raw["payable_total"])) == Decimal(str(raw["declared_total"]))
+    assert all(item.insurance_share is None and item.patient_share is None for item in items)
 
 
 class _FakeCompletions:

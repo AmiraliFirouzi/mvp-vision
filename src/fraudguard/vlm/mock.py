@@ -10,7 +10,12 @@ from pathlib import Path
 
 from fraudguard.vlm.base import VLMClient, VLMError
 
-_VENDORS = ("داروخانه نمونه", "بیمارستان مهر", "آزمایشگاه پویا", "تعمیرگاه امید")
+_VENDORS = (
+    ("داروخانه نمونه", "medical_prescription"),
+    ("بیمارستان مهر", "hospital_bill"),
+    ("آزمایشگاه پویا", "medical_prescription"),
+    ("تعمیرگاه امید", "auto_repair"),
+)
 _ITEMS = (
     ("قرص استامینوفن", Decimal("125000.00")),
     ("شربت سرماخوردگی", Decimal("98000.50")),
@@ -68,18 +73,28 @@ class MockVLMClient(VLMClient):
                     "quantity": str(quantity),
                     "unit_price": f"{unit_price:.2f}",
                     "line_total": f"{line_total:.2f}",
+                    "insurance_share": None,
+                    "patient_share": None,
                 }
             )
         year = rng.randint(1403, 1405)
         month = rng.randint(1, 12)
         day = rng.randint(1, 28)
+        vendor_name, document_type = rng.choice(_VENDORS)
+        total_text = f"{total:.2f}"
         return {
             "extraction": {
-                "vendor_name": rng.choice(_VENDORS),
+                "document_type": document_type,
+                "vendor_name": vendor_name,
                 "invoice_number": f"INV-{rng.randint(1000, 9999)}",
                 "issue_date_raw": f"{year:04d}/{month:02d}/{day:02d}",
                 "items": items,
-                "declared_total": f"{total:.2f}",
+                "subtotal": total_text,
+                "discount": None,
+                "tax_and_fees": None,
+                "insurance_share": None,
+                "payable_total": total_text,
+                "declared_total": total_text,
                 "stamps": [rng.choice(_STAMPS)] if rng.random() < 0.7 else [],
                 "handwritten": rng.random() < 0.25,
             },

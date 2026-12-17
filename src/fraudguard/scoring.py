@@ -43,8 +43,27 @@ _UNAVAILABLE = (LayerStatus.ERROR, LayerStatus.SKIPPED)
 _AMOUNT_TAMPERING_CODES = frozenset(
     {"L4_LINE_TOTAL_MISMATCH", "L4_TOTAL_MISMATCH", "L4_CLAIM_TOTAL_MISMATCH"}
 )
-# Incomplete/unverifiable extractions can never be approved automatically (ADR-029).
-_REVIEW_FLOOR_CODES = frozenset({"L4_EXTRACTION_INCOMPLETE", "L4_UNVERIFIABLE_DOCUMENT"})
+# Incomplete/unverifiable/non-financial documents can never be approved automatically
+# (ADR-029/030).
+_REVIEW_FLOOR_CODES = frozenset(
+    {
+        "L4_EXTRACTION_INCOMPLETE",
+        "L4_UNVERIFIABLE_DOCUMENT",
+        "L4_NON_FINANCIAL_DOCUMENT",
+    }
+)
+_NON_FINANCIAL_FORGERY_CODES = frozenset(
+    {
+        "L1_EDITOR_MARKERS",
+        "L1_THUMBNAIL_MISMATCH",
+        "L3_DIGIT_TAMPERING",
+        "L3_WHITE_OUT_ERASE",
+        "L3_FONT_MISMATCH",
+        "L3_ALIGNMENT_ANOMALY",
+        "L3_HANDWRITTEN_ALTERATION",
+        "L3_STAMP_SIGNATURE_SUSPICIOUS",
+    }
+)
 
 
 def _findings_score(findings: list[Finding]) -> float:
@@ -134,7 +153,18 @@ def score(
         finding.code in _AMOUNT_TAMPERING_CODES and finding.severity is Severity.HIGH
         for finding in layer4.findings
     )
-    if amount_tampering and _DECISION_ORDER[decision] < _DECISION_ORDER[Decision.REJECT]:
+    non_financial = any(
+        finding.code == "L4_NON_FINANCIAL_DOCUMENT" for finding in layer4.findings
+    )
+    non_financial_forgery = non_financial and any(
+        finding.code in _NON_FINANCIAL_FORGERY_CODES
+        and finding.severity in (Severity.HIGH, Severity.CRITICAL)
+        for report in (layer1, layer3, layer4)
+        for finding in report.findings
+    )
+    if (
+        amount_tampering or non_financial_forgery
+    ) and _DECISION_ORDER[decision] < _DECISION_ORDER[Decision.REJECT]:
         decision = Decision.REJECT
 
     return Layer4Report(

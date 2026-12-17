@@ -175,6 +175,13 @@ def test_analyze_prompt_contents() -> None:
     assert "شمسی یا میلادی" in system_prompt
     assert "ارقام انگلیسی" in system_prompt
     assert "فارسی یا انگلیسی" in system_prompt
+    assert "document_type" in system_prompt
+    assert "subtotal" in system_prompt
+    assert "tax_and_fees" in system_prompt
+    assert "insurance_share" in system_prompt
+    assert "payable_total" in system_prompt
+    assert "patient_share" in system_prompt
+    assert "police_report" in system_prompt
     user_prompt = call["user_prompt"]
     assert isinstance(user_prompt, str)
     assert "خلاصه شواهد لایه‌های ۰ و ۲" in user_prompt
@@ -235,6 +242,56 @@ def test_analyze_normalizes_formatted_money_strings_without_repair() -> None:
     assert first.line_total == 5250000
     assert second.unit_price == 210000
     assert second.line_total == 210000
+
+
+def test_analyze_normalizes_extended_money_fields_without_repair() -> None:
+    payload = json.dumps(
+        {
+            "extraction": {
+                "document_type": "medical_prescription",
+                "vendor_name": "داروخانه نمونه",
+                "issue_date_raw": "1405/09/26",
+                "items": [
+                    {
+                        "description": "قرص A",
+                        "quantity": "۲",
+                        "unit_price": "100,000",
+                        "line_total": "200,000",
+                        "insurance_share": "140,000",
+                        "patient_share": "60,000",
+                    }
+                ],
+                "subtotal": "۳۵۰٬۰۰۰ ریال",
+                "discount": "",
+                "tax_and_fees": "10,000",
+                "insurance_share": "245,000",
+                "payable_total": "115,000",
+                "declared_total": "",
+                "stamps": [],
+                "handwritten": False,
+            },
+            "narrative_fa": "نسخه با مهر سازمان دیده می‌شود.",
+        },
+        ensure_ascii=False,
+    )
+    client = _ScriptedClient([payload])
+
+    report = analyze(b"img", client=client)
+
+    assert report.status is LayerStatus.OK
+    assert len(client.calls) == 1
+    extraction = report.extraction
+    assert extraction is not None
+    assert extraction.document_type.value == "medical_prescription"
+    assert extraction.subtotal == 350000
+    assert extraction.discount is None
+    assert extraction.tax_and_fees == 10000
+    assert extraction.insurance_share == 245000
+    assert extraction.payable_total == 115000
+    assert extraction.declared_total is None
+    item = extraction.items[0]
+    assert item.insurance_share == 140000
+    assert item.patient_share == 60000
 
 
 def test_analyze_unparseable_money_string_still_requests_repair() -> None:
