@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | آخرین به‌روزرسانی | 2026-12-17 |
-| قدم فعال | قدم ۴ — ویژگی I4 کامل، I5 بعدی |
-| وضعیت کلی | ۲۸۸ تست سبز؛ `persian.py`، قرارداد/تنظیمات لایه ۴، ممیزی ریاضی/تاریخ شمسی-میلادی و امتیازدهی تطبیقی آماده‌اند |
+| قدم فعال | قدم ۴ — ویژگی I5 کامل، I6 بعدی |
+| وضعیت کلی | ۳۱۲ تست سبز؛ `persian.py`، قرارداد/تنظیمات لایه ۴، ممیزی ریاضی/تاریخ شمسی-میلادی، امتیازدهی تطبیقی و گزارش فارسی قطعی آماده‌اند |
 
 راهنما: ✅ Done · 🟡 In Progress · ⬜ Todo · ⛔ Blocked
 
@@ -93,8 +93,8 @@
 | I2 | قرارداد لایه ۴ و گزارش نهایی + تنظیمات وزن/آستانه | `schemas.py`, `config.py` | `test_schemas.py`, `test_config.py` — ۱۵ تست (مجموع ۲۱۵ passed) | ✅ |
 | I3 | ممیزی ریاضی/شمسی-میلادی + یافته‌های `L4_*` | `layers/layer4_audit.py`, `config.py` | `test_layer4_audit.py` — ۲۰ تست (مجموع ۲۵۸ passed) | ✅ |
 | I4 | امتیازدهی تطبیقی + سطح ریسک/تصمیم | `scoring.py` | `test_scoring.py` — ۳۰ تست (مجموع ۲۸۸ passed) | ✅ |
-| I5 | گزارش فارسی قطعی (`ReportComposer`) | `report.py` | `test_report.py` | ⬜ **بعدی** |
-| I6 | Orchestrator + تست E2E + جمع‌بندی اسناد | `pipeline.py` | `test_pipeline_e2e.py` | ⬜ |
+| I5 | گزارش فارسی قطعی (`ReportComposer`) | `report.py` | `test_report.py` — ۲۴ تست (مجموع ۳۱۲ passed) | ✅ |
+| I6 | Orchestrator + تست E2E + جمع‌بندی اسناد | `pipeline.py` | `test_pipeline_e2e.py` | ⬜ **بعدی** |
 
 ## قدم ۵ — داشبورد و دمو
 
@@ -160,5 +160,7 @@
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | ADR-020 |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest` | **288 passed, 1 deselected** in 3.42s | I4: +۳۰ تست `scoring.py` (وزن پایه/ویرایش‌شده/پاک‌شده، حذف و بازنرمال‌سازی لایه error/skipped، L1 ناموجود، پنالتی تکراری، تاری، همه لایه‌ها ناموجود، مرز آستانه‌ها، تنظیمات سفارشی، clamp ۱۰۰، حفظ فیلدهای ممیزی) |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | I4 |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest` | **312 passed, 1 deselected** in 3.17s | I5: +۲۴ تست `ReportComposer` (گزارش سالم، ترتیب یافته‌ها، ناسازگاری/تاریخ، مقادیر انجام‌نشده، یادداشت خطای لایه، روایت VLM، برچسب‌های متادیتا/تصمیم/ریسک، قالب امتیاز، claim_id، قطعیت و عدم جهش ورودی) |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | I5 |
 
 > پس از هر قدم، یک ردیف جدید با خروجی خلاصه pytest اضافه شود (تعداد passed/failed و زمان).

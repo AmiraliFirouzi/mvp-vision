@@ -1,0 +1,338 @@
+"""Tests for ReportComposer: deterministic Persian plain report without arithmetic."""
+
+from decimal import Decimal
+
+import pytest
+
+from fraudguard.report import ReportComposer
+from fraudguard.schemas import (
+    Decision,
+    Finding,
+    InvoiceExtraction,
+    Layer0Report,
+    Layer1Report,
+    Layer2Report,
+    Layer3Report,
+    Layer4Report,
+    LayerStatus,
+    MetadataState,
+    RiskLevel,
+    Severity,
+)
+
+PHASH = "0123456789abcdef"
+
+
+def _finding(
+    severity: Severity,
+    layer: int,
+    *,
+    title: str = "عنوان آزمایشی",
+    detail: str = "جزئیات آزمایشی",
+) -> Finding:
+    return Finding(
+        code=f"T_{layer}",
+        severity=severity,
+        title_fa=title,
+        detail_fa=detail,
+        layer=layer,
+    )
+
+
+def _layer0(
+    *, status: LayerStatus = LayerStatus.OK, findings: list[Finding] | None = None
+) -> Layer0Report:
+    return Layer0Report(
+        status=status,
+        blur_score=200.0,
+        is_blurry=False,
+        phash_hex=PHASH,
+        findings=findings or [],
+    )
+
+
+def _layer1(
+    *,
+    status: LayerStatus = LayerStatus.OK,
+    metadata_state: MetadataState = MetadataState.INTACT,
+    findings: list[Finding] | None = None,
+) -> Layer1Report:
+    return Layer1Report(
+        status=status,
+        metadata_state=metadata_state,
+        findings=findings or [],
+    )
+
+
+def _layer2(
+    *, status: LayerStatus = LayerStatus.OK, findings: list[Finding] | None = None
+) -> Layer2Report:
+    return Layer2Report(status=status, pixel_risk=0.0, findings=findings or [])
+
+
+def _layer3(
+    *,
+    status: LayerStatus = LayerStatus.OK,
+    narrative_fa: str | None = None,
+    findings: list[Finding] | None = None,
+    extraction: InvoiceExtraction | None = None,
+) -> Layer3Report:
+    return Layer3Report(
+        status=status,
+        extraction=extraction,
+        narrative_fa=narrative_fa,
+        model="mock-vlm",
+        mock=True,
+        findings=findings or [],
+    )
+
+
+def _layer4(
+    *,
+    status: LayerStatus = LayerStatus.OK,
+    math_ok: bool | None = True,
+    total_diff: Decimal | None = Decimal("0"),
+    date_valid: bool | None = True,
+    risk_score: float = 0.0,
+    risk_level: RiskLevel = RiskLevel.LOW,
+    decision: Decision = Decision.APPROVE,
+    findings: list[Finding] | None = None,
+) -> Layer4Report:
+    return Layer4Report(
+        status=status,
+        math_ok=math_ok,
+        total_diff=total_diff,
+        date_valid=date_valid,
+        weights_used={"l1": 0.2, "l2": 0.25, "l3": 0.2, "l4": 0.35},
+        risk_score=risk_score,
+        risk_level=risk_level,
+        decision=decision,
+        findings=findings or [],
+    )
+
+
+def _compose(
+    *,
+    layer0: Layer0Report | None = None,
+    layer1: Layer1Report | None = None,
+    layer2: Layer2Report | None = None,
+    layer3: Layer3Report | None = None,
+    layer4: Layer4Report | None = None,
+    claim_id: str | None = None,
+) -> str:
+    return ReportComposer().compose(
+        layer0=layer0 or _layer0(),
+        layer1=layer1 or _layer1(),
+        layer2=layer2 or _layer2(),
+        layer3=layer3 or _layer3(),
+        layer4=layer4 or _layer4(),
+        claim_id=claim_id,
+    )
+
+
+def test_clean_approved_report() -> None:
+    report = _compose(claim_id="CLM-1042")
+
+    assert report.splitlines()[0] == "گزارش ساده تحلیل فاکتور بیمه"
+    assert "شناسه ادعا: CLM-1042" in report
+    assert "- تصمیم پیشنهادی: تأیید" in report
+    assert "- سطح ریسک: کم" in report
+    assert "- امتیاز ریسک: ۰ از ۱۰۰" in report
+    assert "- جمع‌های فاکتور: جمع‌های فاکتور درست است." in report
+    assert "- اختلاف جمع کل: ۰" in report
+    assert "- تاریخ سند: تاریخ سند معتبر است." in report
+    assert "- وضعیت متادیتا: سالم" in report
+    assert "یافته‌ای ثبت نشد." in report
+    assert "روایت مشاهدات سند" not in report
+    assert "با خطا مواجه شدند" not in report
+
+
+def test_findings_sorted_by_severity_then_layer_and_input_order() -> None:
+    findings = [
+        _finding(Severity.MEDIUM, 4, title="متوسط-لایه۴"),
+        _finding(Severity.LOW, 1, title="کم-لایه۱"),
+        _finding(Severity.HIGH, 4, title="بالا-لایه۴"),
+        _finding(Severity.HIGH, 1, title="بالا-لایه۱"),
+        _finding(Severity.CRITICAL, 0, title="بحرانی-لایه۰"),
+        _finding(Severity.MEDIUM, 4, title="متوسط-لایه۴-دوم"),
+    ]
+    report = _compose(
+        layer0=_layer0(findings=[findings[4]]),
+        layer1=_layer1(findings=[findings[1], findings[3]]),
+        layer2=_layer2(),
+        layer3=_layer3(),
+        layer4=_layer4(
+            findings=[findings[0], findings[2], findings[5]],
+            math_ok=False,
+            risk_score=55.0,
+            risk_level=RiskLevel.HIGH,
+            decision=Decision.REJECT,
+        ),
+    )
+
+    finding_lines = [line for line in report.splitlines() if line.startswith("- [")]
+    assert finding_lines == [
+        "- [بحرانی] بحرانی-لایه۰: جزئیات آزمایشی",
+        "- [بالا] بالا-لایه۱: جزئیات آزمایشی",
+        "- [بالا] بالا-لایه۴: جزئیات آزمایشی",
+        "- [متوسط] متوسط-لایه۴: جزئیات آزمایشی",
+        "- [متوسط] متوسط-لایه۴-دوم: جزئیات آزمایشی",
+        "- [کم] کم-لایه۱: جزئیات آزمایشی",
+    ]
+    assert "- تصمیم پیشنهادی: رد" in report
+    assert "- سطح ریسک: بالا" in report
+    assert "- امتیاز ریسک: ۵۵ از ۱۰۰" in report
+
+
+def test_mismatch_dates_and_persian_number_formatting() -> None:
+    report = _compose(
+        layer4=_layer4(
+            math_ok=False,
+            total_diff=Decimal("-50000"),
+            date_valid=False,
+            risk_score=32.81,
+            risk_level=RiskLevel.MEDIUM,
+            decision=Decision.MANUAL_REVIEW,
+        )
+    )
+    assert "- جمع‌های فاکتور: جمع‌های فاکتور ناسازگار است." in report
+    assert "- اختلاف جمع کل: -۵۰٬۰۰۰" in report
+    assert "- تاریخ سند: تاریخ سند نامعتبر یا مشکوک است." in report
+    assert "- امتیاز ریسک: ۳۲٫۸۱ از ۱۰۰" in report
+    assert "32.81" not in report
+    assert "-50,000" not in report
+
+
+def test_missing_audit_values_and_vlm_error_noted() -> None:
+    report = _compose(
+        layer3=_layer3(status=LayerStatus.ERROR, narrative_fa=None),
+        layer4=_layer4(
+            status=LayerStatus.SKIPPED,
+            math_ok=None,
+            total_diff=None,
+            date_valid=None,
+            risk_score=0.0,
+            risk_level=RiskLevel.LOW,
+            decision=Decision.MANUAL_REVIEW,
+        ),
+    )
+    assert "- جمع‌های فاکتور: ممیزی جمع فاکتور انجام نشد." in report
+    assert "- تاریخ سند: بررسی تاریخ انجام نشد." in report
+    assert "اختلاف جمع کل" not in report
+    assert "روایت مشاهدات سند" not in report
+    assert report.endswith("توجه: این بررسی‌ها با خطا مواجه شدند: استخراج VLM")
+
+
+def test_error_layers_are_listed_but_skipped_layers_are_not() -> None:
+    report = _compose(
+        layer0=_layer0(status=LayerStatus.SKIPPED),
+        layer1=_layer1(status=LayerStatus.ERROR),
+        layer2=_layer2(status=LayerStatus.ERROR),
+        layer3=_layer3(status=LayerStatus.SKIPPED),
+        layer4=_layer4(status=LayerStatus.SKIPPED),
+    )
+    error_line = next(line for line in report.splitlines() if line.startswith("توجه:"))
+    assert error_line == "توجه: این بررسی‌ها با خطا مواجه شدند: متادیتا، تحلیل پیکسلی"
+
+
+def test_narrative_section_only_when_present() -> None:
+    narrative = "مهر فروشنده کج چاپ شده و تاریخ دست‌نویس به نظر می‌رسد."
+    report = _compose(layer3=_layer3(narrative_fa=narrative))
+    assert "روایت مشاهدات سند (توصیفی):\n" + narrative in report
+
+    blank = _compose(layer3=_layer3(narrative_fa="  \n  "))
+    assert "روایت مشاهدات سند" not in blank
+
+
+@pytest.mark.parametrize(
+    ("state", "label"),
+    [
+        (MetadataState.INTACT, "سالم"),
+        (MetadataState.EDITED, "دارای نشانه ویرایش"),
+        (MetadataState.STRIPPED_MESSENGER, "حذف‌شده (پیام‌رسان)"),
+        (MetadataState.STRIPPED_UNKNOWN, "حذف‌شده (نامشخص)"),
+    ],
+)
+def test_metadata_state_labels(state: MetadataState, label: str) -> None:
+    report = _compose(layer1=_layer1(metadata_state=state))
+    assert f"- وضعیت متادیتا: {label}" in report
+
+
+@pytest.mark.parametrize(
+    ("risk_level", "decision", "risk_label", "decision_label"),
+    [
+        (RiskLevel.LOW, Decision.APPROVE, "کم", "تأیید"),
+        (RiskLevel.MEDIUM, Decision.MANUAL_REVIEW, "متوسط", "بررسی دستی"),
+        (RiskLevel.HIGH, Decision.REJECT, "بالا", "رد"),
+        (RiskLevel.CRITICAL, Decision.REFER_INSPECTION, "بحرانی", "ارجاع به بازرسی"),
+    ],
+)
+def test_decision_and_risk_labels(
+    risk_level: RiskLevel, decision: Decision, risk_label: str, decision_label: str
+) -> None:
+    report = _compose(layer4=_layer4(risk_level=risk_level, decision=decision))
+    assert f"- سطح ریسک: {risk_label}" in report
+    assert f"- تصمیم پیشنهادی: {decision_label}" in report
+
+
+@pytest.mark.parametrize(
+    ("score", "expected"),
+    [
+        (0.0, "۰"),
+        (25.0, "۲۵"),
+        (32.81, "۳۲٫۸۱"),
+        (63.25, "۶۳٫۲۵"),
+        (100.0, "۱۰۰"),
+    ],
+)
+def test_score_formatting(score: float, expected: str) -> None:
+    report = _compose(layer4=_layer4(risk_score=score))
+    assert f"- امتیاز ریسک: {expected} از ۱۰۰" in report
+
+
+@pytest.mark.parametrize("claim_id", [None, "", "   "])
+def test_claim_id_omitted_when_blank(claim_id: str | None) -> None:
+    report = _compose(claim_id=claim_id)
+    assert "شناسه ادعا" not in report
+
+
+def test_claim_id_is_trimmed() -> None:
+    report = _compose(claim_id="  CLM-7  ")
+    assert "شناسه ادعا: CLM-7" in report
+
+
+def test_compose_is_deterministic_and_does_not_mutate_inputs() -> None:
+    layer0 = _layer0(findings=[_finding(Severity.LOW, 0)])
+    layer1 = _layer1(findings=[_finding(Severity.MEDIUM, 1)])
+    layer2 = _layer2()
+    layer3 = _layer3(narrative_fa="مشاهده آزمایشی")
+    layer4 = _layer4(
+        findings=[_finding(Severity.HIGH, 4)],
+        math_ok=False,
+        risk_score=26.25,
+        risk_level=RiskLevel.MEDIUM,
+        decision=Decision.MANUAL_REVIEW,
+    )
+    layers = (layer0, layer1, layer2, layer3, layer4)
+    before = [layer.model_dump() for layer in layers]
+    composer = ReportComposer()
+
+    first = composer.compose(
+        layer0=layer0,
+        layer1=layer1,
+        layer2=layer2,
+        layer3=layer3,
+        layer4=layer4,
+        claim_id="CLM-1",
+    )
+    second = composer.compose(
+        layer0=layer0,
+        layer1=layer1,
+        layer2=layer2,
+        layer3=layer3,
+        layer4=layer4,
+        claim_id="CLM-1",
+    )
+
+    assert first == second
+    assert [layer.model_dump() for layer in layers] == before
