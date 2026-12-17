@@ -393,6 +393,23 @@ def test_render_mode_notice_for_mock_real_missing_and_no_key_leak() -> None:
     assert "FRAUDGUARD_VLM_API_KEY" in missing_html
     assert "FRAUDGUARD_VLM_MODEL" not in missing_html
 
+    role_scoped = Settings(
+        _env_file=None,
+        vlm_mock_mode=False,
+        vlm_base_url="https://example.invalid/v1",
+        vlm_model="base-model",
+        vlm_api_key="sk-never-print-this",
+        vlm_a_model="strong<&>",
+        vlm_b_model="cheap-model",
+    )
+    role_html = app.render_mode_notice_html(role_scoped)
+    assert "fg-mode-warn" not in role_html
+    assert "مدل VLM-A" in role_html
+    assert "مدل VLM-B" in role_html
+    assert "strong&lt;&amp;&gt;" in role_html
+    assert "cheap-model" in role_html
+    assert "sk-never-print-this" not in role_html
+
 
 def test_decision_card_maps_all_verdicts_and_persian_score() -> None:
     cases = [
@@ -993,7 +1010,7 @@ def test_real_dotenv_scripted_client_reports_reasons_duplicate_and_hides_key(
 
     first_risk = float(data["risk_score"])
     assert "analysis done" in _log_text(tmp_path)
-    assert "model=gemini-test-model" in _log_text(tmp_path)
+    assert "model_a=gemini-test-model" in _log_text(tmp_path)
 
     at.file_uploader(key="invoice_upload").set_value(
         ("copy.jpg", image_bytes, "image/jpeg")

@@ -53,7 +53,7 @@ from fraudguard.schemas import (
     Severity,
 )
 from fraudguard.vlm.base import VLMClient
-from fraudguard.vlm.factory import build_vlm_client
+from fraudguard.vlm.factory import build_vlm_clients
 from fraudguard.vlm.review_input import prepare_vlm_review_input
 from fraudguard.vlm.reviewer import review_evidence
 
@@ -472,7 +472,8 @@ def run_analysis(
     today: date | None = None,
 ) -> AnalysisReport:
     """Run layers 0-4 sequentially, score the claim and compose the Persian report."""
-    register_secret(settings.vlm_api_key)
+    for api_key in settings.vlm_api_keys():
+        register_secret(api_key)
     if run_id is None:
         run_id = uuid.uuid4().hex
     elif not _RUN_ID_PATTERN.fullmatch(run_id):
@@ -489,13 +490,16 @@ def run_analysis(
         raw = path.read_bytes()
         filename = path.name
 
+    connection_a = settings.vlm_connection("a")
+    connection_b = settings.vlm_connection("b")
     logger.info(
-        "analysis start run_id=%s filename=%s bytes=%d mock=%s model=%s",
+        "analysis start run_id=%s filename=%s bytes=%d mock=%s model_a=%s model_b=%s",
         run_id,
         _masked_filename(filename),
         len(raw),
         settings.vlm_mock_mode,
-        settings.vlm_model or "-",
+        connection_a.model or "-",
+        connection_b.model or "-",
     )
     try:
         info, rgb = load_image(raw, settings)
@@ -506,13 +510,18 @@ def run_analysis(
         raise
     mime_type = _MIME_TYPES[info.format]
     try:
-        vlm_client = client if client is not None else build_vlm_client(settings)
+        if client is not None:
+            vlm_a_client = client
+            vlm_b_client = client
+        else:
+            vlm_a_client, vlm_b_client = build_vlm_clients(settings)
     except Exception:
         logger.exception(
-            "VLM client setup failed run_id=%s mock=%s model=%s",
+            "VLM client setup failed run_id=%s mock=%s model_a=%s model_b=%s",
             run_id,
             settings.vlm_mock_mode,
-            settings.vlm_model or "-",
+            connection_a.model or "-",
+            connection_b.model or "-",
         )
         raise
     active_archive = archive if archive is not None else PhashArchive(settings.archive_path)
@@ -554,7 +563,7 @@ def run_analysis(
     try:
         layer3 = layer3_vlm.analyze(
             raw,
-            client=vlm_client,
+            client=vlm_a_client,
             mime_type=mime_type,
             typography_check=settings.vlm_typography_check,
             script_check=settings.vlm_script_check,
@@ -563,7 +572,7 @@ def run_analysis(
         )
     except Exception:
         logger.exception("layer3 failed run_id=%s; using error fallback", run_id)
-        layer3 = _fallback_layer3(vlm_client)
+        layer3 = _fallback_layer3(vlm_a_client)
     duration3 = _elapsed_ms(started)
 
     started = time.perf_counter()
@@ -642,7 +651,7 @@ def run_analysis(
     if settings.vlm_review_enabled and review_input is not None:
         try:
             review_outcome = review_evidence(
-                client=vlm_client,
+                client=vlm_b_client,
                 review_input=review_input,
                 trace=vlm_trace,
                 validator=lambda candidate: validate_vlm_review(

@@ -13,7 +13,7 @@ from PIL import Image
 from fraudguard.config import Settings
 from fraudguard.vlm import factory, openai_compatible
 from fraudguard.vlm.base import VLMClient, VLMError
-from fraudguard.vlm.factory import build_vlm_client
+from fraudguard.vlm.factory import build_vlm_client, build_vlm_clients
 from fraudguard.vlm.mock import MockVLMClient
 from fraudguard.vlm.openai_compatible import OpenAICompatibleVLMClient
 
@@ -172,6 +172,70 @@ def test_factory_real_builds_openai_client_from_settings(
         "max_retries": 2,
         "max_tokens": 3072,
     }
+
+
+def test_factory_role_clients_use_role_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: list[dict[str, object]] = []
+
+    def fake_client(**kwargs: object) -> object:
+        captured.append(kwargs)
+        return kwargs["model"]
+
+    monkeypatch.setattr(factory, "OpenAICompatibleVLMClient", fake_client)
+    settings = Settings(
+        _env_file=None,
+        vlm_mock_mode=False,
+        vlm_base_url="https://base.invalid/v1",
+        vlm_api_key="base-key",
+        vlm_model="base-model",
+        vlm_a_model="strong-a",
+        vlm_b_base_url="https://b.invalid/v1",
+        vlm_b_api_key="key-b",
+        vlm_b_model="cheap-b",
+        vlm_timeout_seconds=9.5,
+        vlm_max_retries=2,
+        vlm_max_tokens=1500,
+    )
+
+    client_a, client_b = build_vlm_clients(settings)
+
+    assert (client_a, client_b) == ("strong-a", "cheap-b")
+    assert captured == [
+        {
+            "base_url": "https://base.invalid/v1",
+            "api_key": "base-key",
+            "model": "strong-a",
+            "timeout": 9.5,
+            "max_retries": 2,
+            "max_tokens": 1500,
+        },
+        {
+            "base_url": "https://b.invalid/v1",
+            "api_key": "key-b",
+            "model": "cheap-b",
+            "timeout": 9.5,
+            "max_retries": 2,
+            "max_tokens": 1500,
+        },
+    ]
+
+
+def test_factory_mock_role_clients_share_sidecar(tmp_path: Path) -> None:
+    settings = Settings(
+        _env_file=None,
+        vlm_mock_mode=True,
+        vlm_mock_sidecar_dir=tmp_path,
+        vlm_a_model="strong-a",
+        vlm_b_model="cheap-b",
+    )
+
+    client_a, client_b = build_vlm_clients(settings)
+
+    assert isinstance(client_a, MockVLMClient)
+    assert isinstance(client_b, MockVLMClient)
+    assert client_a is not client_b
+    assert client_a.model == client_b.model == "mock-vlm"
+    assert client_a.sidecar_dir == client_b.sidecar_dir == tmp_path
 
 
 def test_factory_real_rejects_incomplete_settings() -> None:

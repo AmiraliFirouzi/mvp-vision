@@ -1,9 +1,18 @@
 """Typed runtime settings. Override any field with FRAUDGUARD_<FIELD> env vars or ``.env``."""
 
 from pathlib import Path
+from typing import NamedTuple
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class VLMConnection(NamedTuple):
+    """Resolved VLM endpoint settings for one pipeline role (A=extraction, B=review)."""
+
+    base_url: str
+    api_key: str
+    model: str
 
 
 def missing_vlm_fields(*, base_url: str, api_key: str | None, model: str) -> list[str]:
@@ -32,6 +41,12 @@ class Settings(BaseSettings):
     vlm_base_url: str = ""
     vlm_api_key: str | None = None
     vlm_model: str = ""
+    vlm_a_base_url: str = ""
+    vlm_a_api_key: str | None = None
+    vlm_a_model: str = ""
+    vlm_b_base_url: str = ""
+    vlm_b_api_key: str | None = None
+    vlm_b_model: str = ""
     vlm_timeout_seconds: float = 60.0
     vlm_max_retries: int = 1
     vlm_max_tokens: int = 2048
@@ -52,3 +67,39 @@ class Settings(BaseSettings):
     risk_threshold_critical: float = 75.0
     duplicate_penalty: float = 12.0
     max_invoice_age_days: int = 730
+
+    def vlm_connection(self, role: str = "a") -> VLMConnection:
+        """Resolve (base_url, api_key, model) for role ``a`` or ``b``.
+
+        Each field falls back independently to the base ``vlm_*`` setting, so a
+        role only needs to override the fields it changes (e.g. only the model).
+        """
+        if role == "a":
+            base_url, api_key, model = (
+                self.vlm_a_base_url,
+                self.vlm_a_api_key,
+                self.vlm_a_model,
+            )
+        elif role == "b":
+            base_url, api_key, model = (
+                self.vlm_b_base_url,
+                self.vlm_b_api_key,
+                self.vlm_b_model,
+            )
+        else:
+            raise ValueError("VLM role must be 'a' or 'b'")
+        resolved_api_key = (api_key or "").strip() or (self.vlm_api_key or "").strip()
+        return VLMConnection(
+            base_url=base_url.strip() or self.vlm_base_url.strip(),
+            api_key=resolved_api_key,
+            model=model.strip() or self.vlm_model.strip(),
+        )
+
+    def vlm_api_keys(self) -> tuple[str, ...]:
+        """Return unique non-empty VLM API keys (base plus role overrides)."""
+        keys: list[str] = []
+        for value in (self.vlm_api_key, self.vlm_a_api_key, self.vlm_b_api_key):
+            stripped = (value or "").strip()
+            if stripped and stripped not in keys:
+                keys.append(stripped)
+        return tuple(keys)

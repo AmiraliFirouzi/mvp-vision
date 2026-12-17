@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from fraudguard.config import Settings, missing_vlm_fields
+from fraudguard.config import Settings, VLMConnection, missing_vlm_fields
 
 
 def test_defaults() -> None:
@@ -22,6 +22,15 @@ def test_defaults() -> None:
     assert s.vlm_base_url == ""
     assert s.vlm_api_key is None
     assert s.vlm_model == ""
+    assert s.vlm_a_base_url == ""
+    assert s.vlm_a_api_key is None
+    assert s.vlm_a_model == ""
+    assert s.vlm_b_base_url == ""
+    assert s.vlm_b_api_key is None
+    assert s.vlm_b_model == ""
+    assert s.vlm_connection("a") == VLMConnection("", "", "")
+    assert s.vlm_connection("b") == VLMConnection("", "", "")
+    assert s.vlm_api_keys() == ()
     assert s.vlm_timeout_seconds == 60.0
     assert s.vlm_max_retries == 1
     assert s.vlm_max_tokens == 2048
@@ -42,6 +51,12 @@ def test_env_override(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("FRAUDGUARD_VLM_BASE_URL", "https://example.invalid/v1")
     monkeypatch.setenv("FRAUDGUARD_VLM_API_KEY", "test-key")
     monkeypatch.setenv("FRAUDGUARD_VLM_MODEL", "test-model")
+    monkeypatch.setenv("FRAUDGUARD_VLM_A_BASE_URL", "https://a.invalid/v1")
+    monkeypatch.setenv("FRAUDGUARD_VLM_A_API_KEY", "test-key-a")
+    monkeypatch.setenv("FRAUDGUARD_VLM_A_MODEL", "test-model-a")
+    monkeypatch.setenv("FRAUDGUARD_VLM_B_BASE_URL", "https://b.invalid/v1")
+    monkeypatch.setenv("FRAUDGUARD_VLM_B_API_KEY", "test-key-b")
+    monkeypatch.setenv("FRAUDGUARD_VLM_B_MODEL", "test-model-b")
     monkeypatch.setenv("FRAUDGUARD_VLM_TIMEOUT_SECONDS", "12.5")
     monkeypatch.setenv("FRAUDGUARD_VLM_MAX_RETRIES", "3")
     monkeypatch.setenv("FRAUDGUARD_VLM_MAX_TOKENS", "1024")
@@ -62,12 +77,48 @@ def test_env_override(monkeypatch: pytest.MonkeyPatch) -> None:
     assert s.vlm_base_url == "https://example.invalid/v1"
     assert s.vlm_api_key == "test-key"
     assert s.vlm_model == "test-model"
+    assert s.vlm_a_base_url == "https://a.invalid/v1"
+    assert s.vlm_a_api_key == "test-key-a"
+    assert s.vlm_a_model == "test-model-a"
+    assert s.vlm_b_base_url == "https://b.invalid/v1"
+    assert s.vlm_b_api_key == "test-key-b"
+    assert s.vlm_b_model == "test-model-b"
+    assert s.vlm_connection("a") == VLMConnection(
+        "https://a.invalid/v1", "test-key-a", "test-model-a"
+    )
+    assert s.vlm_connection("b") == VLMConnection(
+        "https://b.invalid/v1", "test-key-b", "test-model-b"
+    )
+    assert s.vlm_api_keys() == ("test-key", "test-key-a", "test-key-b")
     assert s.vlm_timeout_seconds == 12.5
     assert s.vlm_max_retries == 3
     assert s.vlm_max_tokens == 1024
     assert s.vlm_typography_check is False
     assert s.vlm_script_check is False
     assert s.vlm_review_enabled is False
+
+
+def test_vlm_connection_role_overrides_fallback_field_by_field() -> None:
+    settings = Settings(
+        _env_file=None,
+        vlm_base_url="https://base.invalid/v1",
+        vlm_api_key="base-key",
+        vlm_model="base-model",
+        vlm_a_model=" strong-a ",
+        vlm_b_base_url="https://b.invalid/v1",
+        vlm_b_api_key="key-b",
+        vlm_b_model="   ",
+    )
+
+    assert settings.vlm_connection("a") == VLMConnection(
+        "https://base.invalid/v1", "base-key", "strong-a"
+    )
+    assert settings.vlm_connection("b") == VLMConnection(
+        "https://b.invalid/v1", "key-b", "base-model"
+    )
+    assert settings.vlm_api_keys() == ("base-key", "key-b")
+    with pytest.raises(ValueError, match="role"):
+        settings.vlm_connection("c")
 
 
 def test_missing_vlm_fields_lists_empty_env_vars() -> None:

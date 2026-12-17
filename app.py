@@ -884,12 +884,19 @@ def render_mode_notice_html(settings: Settings) -> str:
             "حالت شبیه‌سازی فعال است؛ تحلیل بدون تماس شبکه اجرا می‌شود."
             "</div>"
         )
-    model = html.escape(settings.vlm_model or "تنظیم‌نشده")
-    missing = missing_vlm_fields(
-        base_url=settings.vlm_base_url,
-        api_key=settings.vlm_api_key,
-        model=settings.vlm_model,
-    )
+    connection_a = settings.vlm_connection("a")
+    connection_b = settings.vlm_connection("b")
+    model_a = html.escape(connection_a.model or "تنظیم‌نشده")
+    model_b = html.escape(connection_b.model or "تنظیم‌نشده")
+    missing: list[str] = []
+    for connection in (connection_a, connection_b):
+        for name in missing_vlm_fields(
+            base_url=connection.base_url,
+            api_key=connection.api_key,
+            model=connection.model,
+        ):
+            if name not in missing:
+                missing.append(name)
     if missing:
         missing_text = html.escape("، ".join(missing))
         return (
@@ -901,8 +908,9 @@ def render_mode_notice_html(settings: Settings) -> str:
     return (
         '<div class="fg-mode-note" dir="rtl">'
         '<span class="fg-mode-dot"></span>'
-        f"حالت واقعی فعال است؛ مدل: <b>{model}</b> (کلید API از .env خوانده می‌شود "
-        "و نمایش داده نمی‌شود)."
+        f"حالت واقعی فعال است؛ مدل VLM-A (استخراج/تایپوگرافی): <b>{model_a}</b>، "
+        f"مدل VLM-B (تحلیل نهایی): <b>{model_b}</b> "
+        "(کلید API از .env خوانده می‌شود و نمایش داده نمی‌شود)."
         "</div>"
     )
 
@@ -1376,10 +1384,16 @@ def render_expert_tab(settings: Settings) -> None:
         st.markdown(
             '<div class="fg-panel-title">تحلیل فاکتور جدید</div>', unsafe_allow_html=True
         )
+        connection_a = settings.vlm_connection("a")
+        connection_b = settings.vlm_connection("b")
         mode_caption = (
             "تحلیل با VLM شبیه‌سازی‌شده (بدون شبکه) اجرا می‌شود."
             if settings.vlm_mock_mode
-            else f"تحلیل با VLM واقعی ({settings.vlm_model}) اجرا می‌شود."
+            else (
+                "تحلیل با VLM واقعی اجرا می‌شود "
+                f"(VLM-A: {connection_a.model or 'تنظیم‌نشده'}، "
+                f"VLM-B: {connection_b.model or 'تنظیم‌نشده'})."
+            )
         )
         st.caption(
             "فایل JPEG یا PNG بارگذاری کنید یا یک نمونه دمو انتخاب کنید. " + mode_caption
@@ -1604,13 +1618,17 @@ def main() -> None:
     )
     settings = build_settings()
     log_path = configure_logging(settings.log_dir)
-    register_secret(settings.vlm_api_key)
+    for api_key in settings.vlm_api_keys():
+        register_secret(api_key)
+    connection_a = settings.vlm_connection("a")
+    connection_b = settings.vlm_connection("b")
     logger.info(
-        "dashboard start mock=%s model=%s base_url_set=%s api_key_set=%s log_file=%s",
+        "dashboard start mock=%s model_a=%s model_b=%s base_url_set=%s api_key_set=%s log_file=%s",
         settings.vlm_mock_mode,
-        settings.vlm_model or "-",
-        bool(settings.vlm_base_url.strip()),
-        bool(settings.vlm_api_key),
+        connection_a.model or "-",
+        connection_b.model or "-",
+        bool(connection_a.base_url.strip() or connection_b.base_url.strip()),
+        bool(connection_a.api_key or connection_b.api_key),
         log_path,
     )
     inject_global_styles()

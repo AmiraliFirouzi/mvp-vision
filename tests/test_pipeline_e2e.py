@@ -1722,6 +1722,100 @@ def test_real_client_class_from_settings_is_used_when_mock_disabled(
     assert report.layer3.status is LayerStatus.OK
 
 
+def test_role_specific_clients_route_extraction_to_vlm_a_and_review_to_vlm_b(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from fraudguard.vlm.reviewer import VLM_B_SYSTEM_PROMPT
+
+    instances = []
+
+    class _RoleClient(VLMClient):
+        is_mock = False
+
+        def __init__(
+            self,
+            *,
+            base_url: str,
+            api_key: str,
+            model: str,
+            timeout: float,
+            max_retries: int,
+            max_tokens: int,
+        ) -> None:
+            self.model = model
+            self.base_url = base_url
+            self.api_key = api_key
+            self.calls: list[dict[str, object]] = []
+            instances.append(self)
+
+        def complete(
+            self,
+            *,
+            image_bytes: bytes,
+            mime_type: str,
+            system_prompt: str,
+            user_prompt: str,
+        ) -> str:
+            self.calls.append(
+                {
+                    "image_bytes": image_bytes,
+                    "mime_type": mime_type,
+                    "system_prompt": system_prompt,
+                    "user_prompt": user_prompt,
+                }
+            )
+            if self.model == "strong-vlm-a":
+                return _payload()
+            return _review_json()
+
+    monkeypatch.setattr(vlm_factory, "OpenAICompatibleVLMClient", _RoleClient)
+    settings = _settings(
+        tmp_path,
+        vlm_mock_mode=False,
+        vlm_review_enabled=True,
+        store_raw_vlm=True,
+        vlm_base_url="https://base.invalid/v1",
+        vlm_api_key="base-secret-key",
+        vlm_model="base-model",
+        vlm_a_model="strong-vlm-a",
+        vlm_b_base_url="https://b.invalid/v1",
+        vlm_b_api_key="b-secret-key",
+        vlm_b_model="cheap-vlm-b",
+    )
+
+    report = run_analysis(
+        _request(), settings=settings, run_id="run-role-clients", today=TODAY
+    )
+
+    assert [client.model for client in instances] == ["strong-vlm-a", "cheap-vlm-b"]
+    client_a, client_b = instances
+    assert client_a.base_url == "https://base.invalid/v1"
+    assert client_a.api_key == "base-secret-key"
+    assert client_b.base_url == "https://b.invalid/v1"
+    assert client_b.api_key == "b-secret-key"
+    assert len(client_a.calls) == 1
+    assert len(client_b.calls) == 1
+    assert client_a.calls[0]["mime_type"] == "image/jpeg"
+    assert client_b.calls[0]["mime_type"] == "image/png"
+    assert client_b.calls[0]["system_prompt"] == VLM_B_SYSTEM_PROMPT
+    assert report.layer3.model == "strong-vlm-a"
+    assert report.vlm_review is not None
+    assert report.vlm_review.assessment.value == "NO_SIGNIFICANT_SIGNAL"
+    assert report.public_result is not None
+    assert report.public_result.status.value == "NO_SIGNIFICANT_SIGNAL"
+    raw_artifact = json.loads(
+        (settings.artifacts_dir / "run-role-clients" / "vlm_raw.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    main_call = next(call for call in raw_artifact["calls"] if call["stage"] == "main")
+    review_call = next(
+        call for call in raw_artifact["calls"] if call["stage"] == "review"
+    )
+    assert main_call["model"] == "strong-vlm-a"
+    assert review_call["model"] == "cheap-vlm-b"
+
+
 def test_injected_client_receives_png_and_no_classical_context(tmp_path: Path) -> None:
     settings = _settings(tmp_path)
     png = _invoice_image("PNG")

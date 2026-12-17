@@ -17,22 +17,37 @@ from fraudguard.vlm.openai_compatible import OpenAICompatibleVLMClient
 
 
 def build_vlm_client(
-    settings: Settings, *, sidecar_dir: Path | str | None = None
+    settings: Settings,
+    *,
+    sidecar_dir: Path | str | None = None,
+    role: str = "a",
 ) -> VLMClient:
-    """Create the configured VLM client.
+    """Create the configured VLM client for role ``a`` (extraction) or ``b`` (review).
 
-    ``sidecar_dir`` overrides ``settings.vlm_mock_sidecar_dir`` in mock mode.
+    Role-specific ``vlm_a_*``/``vlm_b_*`` fields override the base ``vlm_*``
+    settings field by field. ``sidecar_dir`` overrides the mock sidecar folder.
     """
     if settings.vlm_mock_mode:
         configured = (
             Path(sidecar_dir) if sidecar_dir is not None else settings.vlm_mock_sidecar_dir
         )
         return MockVLMClient(sidecar_dir=configured)
+    connection = settings.vlm_connection(role)
     return OpenAICompatibleVLMClient(
-        base_url=settings.vlm_base_url,
-        api_key=settings.vlm_api_key or "",
-        model=settings.vlm_model,
+        base_url=connection.base_url,
+        api_key=connection.api_key,
+        model=connection.model,
         timeout=settings.vlm_timeout_seconds,
         max_retries=settings.vlm_max_retries,
         max_tokens=settings.vlm_max_tokens,
+    )
+
+
+def build_vlm_clients(
+    settings: Settings, *, sidecar_dir: Path | str | None = None
+) -> tuple[VLMClient, VLMClient]:
+    """Return ``(vlm_a_client, vlm_b_client)`` for extraction/review roles."""
+    return (
+        build_vlm_client(settings, sidecar_dir=sidecar_dir, role="a"),
+        build_vlm_client(settings, sidecar_dir=sidecar_dir, role="b"),
     )
