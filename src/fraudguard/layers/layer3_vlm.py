@@ -12,6 +12,7 @@ import logging
 import re
 import time
 
+from fraudguard.persian import parse_money
 from fraudguard.schemas import InvoiceExtraction, Layer3Report, LayerStatus, StrictModel
 from fraudguard.vlm.base import VLMClient, VLMError
 
@@ -48,7 +49,7 @@ SYSTEM_PROMPT = """تو یک بازرس دقیق فاکتورهای بیمه ه�
 - تاریخ ممکن است شمسی یا میلادی نوشته شده باشد؛
   issue_date_raw را دقیقاً همان‌طور که روی سند آمده ثبت کن و به تقویم دیگری تبدیل نکن.
 - اعداد ممکن است فارسی، عربی یا انگلیسی باشند؛
-  مقدار خوانده‌شده را در فیلدهای عددی با ارقام انگلیسی بنویس.
+  مقدار خوانده‌شده را در فیلدهای عددی با ارقام انگلیسی و بدون جداکننده هزارگان بنویس.
 - زبان سند ممکن است فارسی یا انگلیسی باشد؛ نام فروشنده و شرح اقلام را عیناً از روی سند بخوان.
 - narrative_fa فقط مشاهدات بصری و سندی (مهر، دست‌نویس، تناقض ظاهری، وضعیت تاریخ) را
   بدون هیچ عدد محاسبه‌شده بنویس.
@@ -56,6 +57,7 @@ SYSTEM_PROMPT = """تو یک بازرس دقیق فاکتورهای بیمه ه�
 
 _CODE_FENCE = re.compile(r"^```(?:json)?\s*(.*?)\s*```$", re.DOTALL | re.IGNORECASE)
 _MAX_ERROR_CHARS = 300
+_MONEY_FIELDS = ("quantity", "unit_price", "line_total")
 
 
 class _VLMResponse(StrictModel):
@@ -160,6 +162,43 @@ def _strip_code_fence(text: str) -> str:
     return stripped
 
 
+def _normalize_money_value(value: object) -> object:
+    """Parse formatted money strings (commas, Persian digits, units) into Decimal."""
+    if isinstance(value, str):
+        stripped = value.strip()
+        if not stripped:
+            return None
+        parsed = parse_money(stripped)
+        return parsed if parsed is not None else value
+    return value
+
+
+def _normalize_money_payload(payload: object) -> object:
+    """Normalize VLM-returned numeric strings before Pydantic validation (ADR-028)."""
+    if not isinstance(payload, dict):
+        return payload
+    normalized = dict(payload)
+    extraction = normalized.get("extraction")
+    if not isinstance(extraction, dict):
+        return normalized
+    extraction = dict(extraction)
+    if "declared_total" in extraction:
+        extraction["declared_total"] = _normalize_money_value(extraction["declared_total"])
+    items = extraction.get("items")
+    if isinstance(items, list):
+        normalized_items: list[object] = []
+        for item in items:
+            if isinstance(item, dict):
+                item = dict(item)
+                for field_name in _MONEY_FIELDS:
+                    if field_name in item:
+                        item[field_name] = _normalize_money_value(item[field_name])
+            normalized_items.append(item)
+        extraction["items"] = normalized_items
+    normalized["extraction"] = extraction
+    return normalized
+
+
 def _parse_response(text: str) -> _VLMResponse:
-    payload = json.loads(_strip_code_fence(text))
+    payload = _normalize_money_payload(json.loads(_strip_code_fence(text)))
     return _VLMResponse.model_validate(payload)

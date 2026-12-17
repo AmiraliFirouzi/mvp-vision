@@ -37,6 +37,12 @@ _DECISION_ORDER: dict[Decision, int] = {
     Decision.REFER_INSPECTION: 3,
 }
 _UNAVAILABLE = (LayerStatus.ERROR, LayerStatus.SKIPPED)
+# A numeric contradiction in a HIGH finding is treated as a hard fraud signal:
+# the weighted score stays as computed, but the suggested decision is floored
+# to REJECT so a low weight (e.g. stripped metadata) can never soften it (ADR-028).
+_AMOUNT_TAMPERING_CODES = frozenset(
+    {"L4_LINE_TOTAL_MISMATCH", "L4_TOTAL_MISMATCH", "L4_CLAIM_TOTAL_MISMATCH"}
+)
 
 
 def _findings_score(findings: list[Finding]) -> float:
@@ -113,6 +119,13 @@ def score(
     if total_weight <= 0 or needs_review:
         if _DECISION_ORDER[decision] < _DECISION_ORDER[Decision.MANUAL_REVIEW]:
             decision = Decision.MANUAL_REVIEW
+
+    amount_tampering = any(
+        finding.code in _AMOUNT_TAMPERING_CODES and finding.severity is Severity.HIGH
+        for finding in layer4.findings
+    )
+    if amount_tampering and _DECISION_ORDER[decision] < _DECISION_ORDER[Decision.REJECT]:
+        decision = Decision.REJECT
 
     return Layer4Report(
         status=layer4.status,

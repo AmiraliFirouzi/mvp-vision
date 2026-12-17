@@ -191,6 +191,63 @@ def test_analyze_without_context_omits_context_section() -> None:
     assert "خلاصه شواهد لایه‌های ۰ و ۲" not in user_prompt
 
 
+def test_analyze_normalizes_formatted_money_strings_without_repair() -> None:
+    payload = json.dumps(
+        {
+            "extraction": {
+                "vendor_name": "رستوران نمونه",
+                "invoice_number": None,
+                "issue_date_raw": "1403/07/12",
+                "items": [
+                    {
+                        "description": "سالاد سزار",
+                        "quantity": "۱",
+                        "unit_price": "۵٬۲۵۰٬۰۰۰ ریال",
+                        "line_total": "5,250,000",
+                    },
+                    {
+                        "description": "نوشابه",
+                        "quantity": "1",
+                        "unit_price": "210,000",
+                        "line_total": "210,000",
+                    },
+                ],
+                "declared_total": "10,200,000",
+                "stamps": [],
+                "handwritten": False,
+            },
+            "narrative_fa": "مهر فروشنده دیده می‌شود.",
+        },
+        ensure_ascii=False,
+    )
+    client = _ScriptedClient([payload])
+
+    report = analyze(b"img", client=client)
+
+    assert report.status is LayerStatus.OK
+    assert len(client.calls) == 1
+    extraction = report.extraction
+    assert extraction is not None
+    assert extraction.declared_total == 10200000
+    first, second = extraction.items
+    assert first.quantity == 1
+    assert first.unit_price == 5250000
+    assert first.line_total == 5250000
+    assert second.unit_price == 210000
+    assert second.line_total == 210000
+
+
+def test_analyze_unparseable_money_string_still_requests_repair() -> None:
+    broken = _valid_payload().replace('"250001.00"', '"نامشخص"', 1)
+    client = _ScriptedClient([broken, _valid_payload("روایت ترمیم‌شده")])
+
+    report = analyze(b"img", client=client)
+
+    assert report.status is LayerStatus.OK
+    assert report.narrative_fa == "روایت ترمیم‌شده"
+    assert len(client.calls) == 2
+
+
 def test_analyze_empty_image_bytes_raises() -> None:
     client = _ScriptedClient([_valid_payload()])
 

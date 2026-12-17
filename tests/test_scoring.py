@@ -414,3 +414,50 @@ def test_score_preserves_audit_fields_without_mutating_input() -> None:
     assert result.date_valid is True
     assert [f.code for f in result.findings] == ["L4_TOTAL_MISMATCH"]
     assert result.risk_score == 26.25
+    assert result.risk_level is RiskLevel.MEDIUM
+    assert result.decision is Decision.REJECT
+
+
+@pytest.mark.parametrize(
+    "code",
+    ["L4_LINE_TOTAL_MISMATCH", "L4_TOTAL_MISMATCH", "L4_CLAIM_TOTAL_MISMATCH"],
+)
+def test_high_amount_tampering_floor_rejects_regardless_of_low_score(code: str) -> None:
+    result = scoring.score(
+        _layer0(),
+        _layer1(metadata_state=MetadataState.STRIPPED_UNKNOWN),
+        _layer2(),
+        _layer3(),
+        _layer4(findings=[_finding(Severity.HIGH, layer=4, code=code)]),
+        _settings(),
+    )
+    # Stripped weights: 0.36 * 75 = 27.0 -> still MEDIUM by threshold, but floored to REJECT.
+    assert result.risk_score == 27.0
+    assert result.risk_level is RiskLevel.MEDIUM
+    assert result.decision is Decision.REJECT
+
+
+def test_medium_amount_code_does_not_trigger_reject_floor() -> None:
+    result = scoring.score(
+        _layer0(),
+        _layer1(metadata_state=MetadataState.STRIPPED_UNKNOWN),
+        _layer2(),
+        _layer3(),
+        _layer4(findings=[_finding(Severity.MEDIUM, layer=4, code="L4_TOTAL_MISMATCH")]),
+        _settings(),
+    )
+    assert result.risk_score == 16.2
+    assert result.decision is Decision.APPROVE
+
+
+def test_amount_tampering_floor_does_not_downgrade_critical_decision() -> None:
+    result = scoring.score(
+        _layer0(),
+        _layer1(findings=[_finding(Severity.HIGH, layer=1)]),
+        _layer2(pixel_risk=100.0),
+        _layer3(findings=[_finding(Severity.CRITICAL, layer=3)]),
+        _layer4(findings=[_finding(Severity.HIGH, layer=4, code="L4_TOTAL_MISMATCH")]),
+        _settings(),
+    )
+    assert result.risk_level is RiskLevel.CRITICAL
+    assert result.decision is Decision.REFER_INSPECTION

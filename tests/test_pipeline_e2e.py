@@ -21,6 +21,9 @@ from fraudguard.schemas import (
     AnalysisReport,
     AnalysisRequest,
     Decision,
+    Hotspot,
+    Layer0Report,
+    Layer2Report,
     LayerStatus,
     MetadataState,
     RiskLevel,
@@ -156,11 +159,18 @@ def test_full_pipeline_with_scripted_vlm_approves_clean_invoice(tmp_path: Path) 
     assert report.layer2.heatmap_path == "artifacts/run-clean-1/heatmap.png"
     assert (settings.artifacts_dir / "run-clean-1" / "overlay.png").exists()
     assert (settings.artifacts_dir / "run-clean-1" / "heatmap.png").exists()
+    report_file = settings.artifacts_dir / "run-clean-1" / "report.json"
+    assert report_file.is_file()
+    assert json.loads(report_file.read_text(encoding="utf-8")) == json.loads(
+        report.model_dump_json()
+    )
     assert report.layer3.status is LayerStatus.OK
     assert report.layer3.model == "scripted-vlm"
     assert report.layer3.mock is False
     assert report.layer3.extraction is not None
     assert len(report.layer3.extraction.items) == 1
+    assert report.layer2.hotspots == []
+    assert report.layer2.pixel_risk == 0.0
     assert report.layer4.status is LayerStatus.OK
     assert report.layer4.math_ok is True
     assert report.layer4.total_diff == Decimal("0")
@@ -183,7 +193,7 @@ def test_full_pipeline_with_scripted_vlm_approves_clean_invoice(tmp_path: Path) 
     assert ranks == sorted(ranks, reverse=True)
     codes = {finding.code for finding in report.findings}
     assert "L1_METADATA_MISSING" in codes
-    assert "L2_SUSPICIOUS_REGION" in codes
+    assert "L2_SUSPICIOUS_REGION" not in codes
 
     assert set(report.durations_ms) == {f"layer{index}" for index in range(5)}
     assert all(isinstance(value, int) and value >= 0 for value in report.durations_ms.values())
@@ -218,11 +228,12 @@ def test_file_path_input_autogenerates_run_id_and_records_filename(tmp_path: Pat
     assert entries[0].filename == "factor.jpg"
     assert (settings.artifacts_dir / report.run_id / "heatmap.png").exists()
     assert (settings.artifacts_dir / report.run_id / "overlay.png").exists()
+    assert (settings.artifacts_dir / report.run_id / "report.json").exists()
     assert report.layer4.date_valid is True
     assert report.decision is Decision.APPROVE
 
 
-def test_mismatched_invoice_goes_to_manual_review(tmp_path: Path) -> None:
+def test_mismatched_invoice_is_rejected_by_strict_floor(tmp_path: Path) -> None:
     settings = _settings(tmp_path)
     payload = _payload(unit_price="100.00", line_total="300.00", declared_total="250.00")
     request = AnalysisRequest(
@@ -245,14 +256,95 @@ def test_mismatched_invoice_goes_to_manual_review(tmp_path: Path) -> None:
     codes = {finding.code for finding in report.layer4.findings}
     assert {"L4_LINE_TOTAL_MISMATCH", "L4_TOTAL_MISMATCH"} <= codes
     assert report.risk_level is RiskLevel.MEDIUM
-    assert report.decision is Decision.MANUAL_REVIEW
+    assert report.decision is Decision.REJECT
     assert 25 <= report.risk_score < 50
-    assert "- تصمیم پیشنهادی: بررسی دستی" in report.plain_report_fa
+    assert "- تصمیم پیشنهادی: رد" in report.plain_report_fa
     assert "- جمع‌های فاکتور: جمع‌های فاکتور ناسازگار است." in report.plain_report_fa
     assert "- اختلاف جمع کل: ۵۰" in report.plain_report_fa
+    for finding in report.layer4.findings:
+        if finding.code in {"L4_LINE_TOTAL_MISMATCH", "L4_TOTAL_MISMATCH"}:
+            assert "نشانه احتمال دست‌کاری مبلغ در سند" in finding.detail_fa
     assert report.layer4.weights_used == pytest.approx(
         {"l1": 0.06, "l2": 0.32, "l3": 0.26, "l4": 0.36}
     )
+
+
+def test_tdata_style_comma_amounts_and_deleted_zero_end_in_reject_without_repair(
+    tmp_path: Path,
+) -> None:
+    """Regression for real receipt runs: Groq returned comma-grouped amounts and
+    a visually deleted zero turned 34,000,000 into the printed 34,000,00."""
+    settings = _settings(tmp_path, vlm_api_key="sk-test-never-leaked-123456")
+    payload = json.dumps(
+        {
+            "extraction": {
+                "vendor_name": "رستوران نمونه",
+                "invoice_number": "21",
+                "issue_date_raw": "1403/07/12",
+                "items": [
+                    {
+                        "description": "سالاد سزار فیله سوخاری",
+                        "quantity": "1",
+                        "unit_price": "5,250,000",
+                        "line_total": "5,250,000",
+                    },
+                    {
+                        "description": "پیتزا سزار",
+                        "quantity": "2",
+                        "unit_price": "17,000,000",
+                        "line_total": "34,000,00",
+                    },
+                    {
+                        "description": "نوشابه اسپرایت",
+                        "quantity": "1",
+                        "unit_price": "210,000",
+                        "line_total": "210,000",
+                    },
+                ],
+                "declared_total": "9,460,000",
+                "stamps": [],
+                "handwritten": False,
+            },
+            "narrative_fa": "مهر فروشنده در پایین سند دیده می‌شود.",
+        },
+        ensure_ascii=False,
+    )
+    client = _ScriptedClient(payload)
+    request = AnalysisRequest(
+        file_bytes=_invoice_image(),
+        declared_date="1403/07/12",
+    )
+
+    report = run_analysis(
+        request,
+        settings=settings,
+        client=client,
+        run_id="run-tdata-style",
+        today=TODAY,
+    )
+
+    assert report.layer3.status is LayerStatus.OK
+    assert len(client.calls) == 1
+    extraction = report.layer3.extraction
+    assert extraction is not None
+    assert extraction.items[1].line_total == Decimal("3400000")
+    assert extraction.items[1].unit_price == Decimal("17000000")
+    assert extraction.declared_total == Decimal("9460000")
+    assert report.layer4.math_ok is False
+    codes = {finding.code for finding in report.layer4.findings}
+    assert {"L4_LINE_TOTAL_MISMATCH", "L4_TOTAL_MISMATCH"} <= codes
+    assert report.risk_level is RiskLevel.MEDIUM
+    assert report.decision is Decision.REJECT
+    assert "- تصمیم پیشنهادی: رد" in report.plain_report_fa
+    finding = next(
+        item for item in report.layer4.findings if item.code == "L4_LINE_TOTAL_MISMATCH"
+    )
+    assert "نشانه احتمال دست‌کاری مبلغ در سند" in finding.detail_fa
+    report_text = (settings.artifacts_dir / "run-tdata-style" / "report.json").read_text(
+        encoding="utf-8"
+    )
+    assert "sk-test-never-leaked-123456" not in report_text
+    assert json.loads(report_text)["decision"] == "reject"
 
 
 def test_second_identical_upload_is_flagged_and_requires_review(tmp_path: Path) -> None:
@@ -630,7 +722,7 @@ def test_invalid_run_id_rejected_before_side_effects(tmp_path: Path, run_id: str
 
 
 def test_scoring_settings_are_passed_through(tmp_path: Path) -> None:
-    settings = _settings(tmp_path, risk_threshold_medium=5.0)
+    settings = _settings(tmp_path, risk_threshold_medium=2.0)
 
     report = run_analysis(
         _request(),
@@ -640,9 +732,20 @@ def test_scoring_settings_are_passed_through(tmp_path: Path) -> None:
         today=TODAY,
     )
 
-    assert report.risk_score >= 5.0
+    assert report.risk_score >= 2.0
     assert report.risk_level is RiskLevel.MEDIUM
     assert report.decision is Decision.MANUAL_REVIEW
+
+
+def test_vlm_context_does_not_leak_suspicious_region_count() -> None:
+    layer0 = Layer0Report(blur_score=200.0, is_blurry=False, phash_hex="0" * 16)
+    layer2 = Layer2Report(hotspots=[Hotspot(bbox=(1, 2, 3, 4), score=70.0, method="fusion")])
+
+    context = pipeline._build_vlm_context(layer0, layer2)
+
+    assert "ناحیه مشکوک" not in context
+    assert "1 " not in context
+    assert "الگوی ناهمگن موضعی" in context
 
 
 def test_injected_archive_instance_is_used(tmp_path: Path) -> None:

@@ -20,6 +20,9 @@ logs/
 .env
 .streamlit/secrets.toml
 
+# Private local test photos (never commit)
+tdata/
+
 # OS
 Thumbs.db
 .DS_Store

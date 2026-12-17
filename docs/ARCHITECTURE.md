@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| نسخه سند | `0.5` — همگام با پایان قدم ۴ |
+| نسخه سند | `0.6` — همگام با ADR-028 (قدم ۵ در جریان) |
 | آخرین به‌روزرسانی | 2026-12-17 |
 | وضعیت پیاده‌سازی | [`PROGRESS.md`](./PROGRESS.md) |
 | تصمیم‌های معماری | [`DECISIONS.md`](./DECISIONS.md) |
@@ -86,12 +86,12 @@ insurance-fraud-mvp/
 ├── pyproject.toml                  # ✅ متادیتا، وابستگی‌ها، تنظیمات pytest/ruff
 ├── requirements.txt                # ✅ وابستگی‌های اجرا (منبع deploy)
 ├── README.md                       # [قدم ۵] راهنمای اجرا + اسکرین‌شات
-├── .gitignore                      # ✅ (+ logs/ از J3-fix)
+├── .gitignore                      # ✅ (+ logs/ از J3-fix، + tdata/ خصوصی از ADR-028)
 ├── .env.example                    # ✅ نمونه متغیرهای VLM (پیش‌فرض mock؛ نمونه Gemini/Groq)
 ├── .streamlit/config.toml          # ✅ J1: تم تیره + غیرفعال‌کردن gatherUsageStats
 ├── docs/                           # ✅ ARCHITECTURE, PROGRESS, DECISIONS, HANDOFF
 ├── data/archive.json               # ✅ آرشیو pHash (runtime، gitignore)
-├── artifacts/                      # ✅ خروجی runtime لایه ۲: {run_id}/heatmap.png و overlay.png (gitignore)
+├── artifacts/                      # ✅ خروجی runtime: {run_id}/heatmap.png و overlay.png (L2) + {run_id}/report.json (pipeline، ADR-028؛ gitignore)
 ├── logs/fraudguard.log             # ✅ J3-fix: لاگ چرخشی runtime با redaction سکرت‌ها (gitignore)
 ├── samples/                        # [قدم ۵] ۳ نمونه دمو تولیدشده با اسکریپت
 ├── src/fraudguard/
@@ -101,23 +101,23 @@ insurance-fraud-mvp/
 │   ├── imaging.py                  # ✅ بارگذاری امن، pHash، همینگ
 │   ├── archive.py                  # ✅ آرشیو JSON با نوشتن اتمیک
 │   ├── persian.py                  # ✅ نرمال‌سازی ارقام/حروف، پارس مبلغ بین‌المللی و تاریخ شمسی/میلادی
-│   ├── scoring.py                  # ✅ I4: score() وزن تطبیقی + پنالتی + سطح ریسک/تصمیم
+│   ├── scoring.py                  # ✅ I4 + ADR-028: score() وزن تطبیقی + پنالتی + سطح ریسک/تصمیم + کف REJECT برای تناقض عددی HIGH
 │   ├── report.py                   # ✅ I5: ReportComposer گزارش فارسی قطعی بدون محاسبه
-│   ├── pipeline.py                 # ✅ I6: run_analysis() اجرای لایه‌های ۰ تا ۴، خطای نرم، آرشیو، AnalysisReport + J3-fix: لاگ‌گیری کامل
+│   ├── pipeline.py                 # ✅ I6 + J3-fix + ADR-028: run_analysis() اجرای لایه‌های ۰ تا ۴، خطای نرم، آرشیو، AnalysisReport، لاگ‌گیری/شواهد، ذخیره report.json
 │   ├── logs.py                     # ✅ J3-fix: configure_logging() چرخشی UTF-8، RedactingFormatter، register_secret، read_log_tail
 │   ├── layers/
 │   │   ├── __init__.py             # ✅
 │   │   ├── layer0_quality.py       # ✅
 │   │   ├── layer1_metadata.py      # ✅
-│   │   ├── layer2_pixel.py         # ✅ analyze(): ELA+SRM+fusion، آرتیفکت‌ها، یافته L2_SUSPICIOUS_REGION
-│   │   ├── layer3_vlm.py           # ✅ analyze(): prompt فارسی، حذف code fence، ترمیم یک‌باره JSON، شکست نرم
-│   │   └── layer4_audit.py         # ✅ I3: audit() ممیزی Decimal + تاریخ شمسی، یافته‌های L4_*
+│   │   ├── layer2_pixel.py         # ✅ analyze(): ELA+SRM+fusion کالیبره‌شده (ADR-028)، آرتیفکت‌ها، یافته L2_SUSPICIOUS_REGION
+│   │   ├── layer3_vlm.py           # ✅ analyze(): prompt فارسی، نرمال‌سازی مبالغ با parse_money (ADR-028)، حذف code fence، ترمیم یک‌باره JSON، شکست نرم
+│   │   └── layer4_audit.py         # ✅ I3 + ADR-028: audit() ممیزی Decimal + تاریخ شمسی/میلادی، یافته‌های L4_* + برچسب صریح دست‌کاری
 │   ├── pixel/
 │   │   ├── __init__.py             # ✅
 │   │   ├── base.py                 # ✅ ABC + helperهای مشترک (validate_rgb, block_mean, tail_score)
 │   │   ├── ela.py                  # ✅ ELADetector (کیفیت ۹۰، تقویت ۲۰×، بلوک ۱۶×۱۶)
 │   │   ├── srm.py                  # ✅ SRMDetector (کرنل‌های بالاگذر ۳×۳/۵×۵، نرمال‌سازی صدک ۹۹)
-│   │   └── fusion.py               # ✅ fuse(): ادغام ۰٫۶/۰٫۴، آستانه p97/0.25، NMS با IoU 0.3، حداکثر ۵ hotspot
+│   │   └── fusion.py               # ✅ ADR-028: fuse(): ادغام ۰٫۶/۰٫۴، آستانه مطلق ۰٫۴۵، حداقل امتیاز ۴۰، NMS با IoU 0.3، حداکثر ۳ hotspot
 │   └── vlm/
 │       ├── __init__.py             # ✅
 │       ├── base.py                 # ✅ VLMClient (ABC) + VLMError
@@ -222,8 +222,8 @@ class BasePixelForensicsDetector(ABC):
 
 - **ELA:** ✅ ذخیره مجدد JPEG با کیفیت ۹۰ در حافظه، اختلاف مطلق میانگین کانال‌ها ×۲۰ (clip به ۲۵۵ و ÷۲۵۵)، میانگین بلوک‌های ۱۶×۱۶ (padding edge) و `cv2.resize` به ابعاد ورودی. امتیاز: `tail_score` = `100 × clip((p99.5 − p50) / 0.5, 0, 1)` روی نقشه بلوکی.
 - **SRM:** ✅ پنج کرنل بالاگذر ۳×۳ و ۵×۵ مرتبه اول (لاپلاسین، SRM 3×3، جهت‌دار افقی/عمودی، ۵×۵) با `cv2.filter2D` روی خاکستری float32، میانگین قدرمطلق پاسخ‌ها → نقشه باقی‌مانده، نرمال‌سازی با صدک ۹۹ به `[0,1]`، امتیاز با همان `tail_score` روی بلوک‌های ۱۶×۱۶.
-- **ادغام:** ✅ `fuse(ela, srm)` — `heat = clip(0.6·ELA + 0.4·SRM, 0, 1)`؛ ماسک `heat >= max(p97, 0.25)`؛ `cv2.connectedComponentsWithStats`؛ حذف مؤلفه‌های کوچک‌تر از `max(64, 0.0005·H·W)`؛ هر hotspot: `bbox=(x,y,w,h)`، `score = 100·min(1, mean(heat[bbox]))`، `method` = `"fusion"` اگر میانگین ELA و SRM در bbox هر دو ≥ ۰٫۵ وگرنه بیشترین (`"ela"`/`"srm"`)؛ NMS با `IoU > 0.3` و حداکثر ۵ hotspot؛ `pixel_risk = 100·clip(0.5·(top score/100) + 0.5·mean(heat), 0, 1)` یا ۰ بدون hotspot.
-- **آرتیفکت‌ها:** ✅ `artifacts_dir/{run_id}/heatmap.png` (رنگ JET) و `overlay.png` (کادر قرمز + برچسب امتیاز). گزارش فقط مسیر نسبی POSIX را نگه می‌دارد (`artifacts/{run_id}/...`؛ اگر `artifacts_dir` مطلق باشد زیر نام همان پوشه) تا JSON سبک بماند.
+- **ادغام:** ✅ `fuse(ela, srm)` — `heat = clip(0.6·ELA + 0.4·SRM, 0, 1)`؛ ماسک آستانه مطلق کالیبره‌شده `heat >= 0.45` (ADR-028؛ بدون صدک نسبی)؛ `cv2.connectedComponentsWithStats`؛ حذف مؤلفه‌های کوچک‌تر از `max(64, 0.0005·H·W)` و hotspotهای با `score < 40`؛ هر hotspot: `bbox=(x,y,w,h)`، `score = 100·min(1, mean(heat[bbox]))`، `method` = `"fusion"` اگر میانگین ELA و SRM در bbox هر دو ≥ ۰٫۵ وگرنه بیشترین (`"ela"`/`"srm"`)؛ NMS با `IoU > 0.3` و حداکثر ۳ hotspot؛ `pixel_risk = 100·clip(0.5·(top score/100) + 0.5·mean(heat), 0, 1)` یا ۰ بدون hotspot. قله صرفاً SRM (سهم حداکثر ۰٫۴) هرگز به‌تنهایی hotspot نمی‌سازد.
+- **آرتیفکت‌ها:** ✅ `artifacts_dir/{run_id}/heatmap.png` (رنگ JET) و `overlay.png` (کادر قرمز + برچسب امتیاز)؛ `report.json` کامل گزارش نیز در همین پوشه توسط `pipeline.run_analysis` نوشته می‌شود (ADR-028). گزارش لایه ۲ فقط مسیر نسبی POSIX را نگه می‌دارد (`artifacts/{run_id}/...`؛ اگر `artifacts_dir` مطلق باشد زیر نام همان پوشه) تا JSON سبک بماند.
 - **یافته‌ها:** ✅ هر hotspot یک `L2_SUSPICIOUS_REGION` با `severity=HIGH` اگر `score >= 60` وگرنه `MEDIUM`، `layer=2`، `evidence={"bbox": list(bbox), "score": score, "method": method}`؛ `status=WARNING` در صورت وجود یافته وگرنه `OK`.
 - **تعویض با CNN:** کلاس آینده `CNNBackedDetector` همان `analyze` و همان `PixelForensicsResult` را برمی‌گرداند؛ انتخاب با `PIXEL_DETECTOR` در `config.py`.
 
@@ -236,9 +236,9 @@ class BasePixelForensicsDetector(ABC):
 | امضا | `layer3_vlm.analyze(image_bytes, *, client, context=None, mime_type="image/jpeg")` |
 | خروجی | `Layer3Report` (`extraction=None` و `narrative_fa=None` در `status=ERROR`) |
 
-- **کلاینت:** قرارداد `VLMClient(ABC)` با `complete()` و `VLMError` ✅؛ `OpenAICompatibleVLMClient` ✅ با `base_url`, `api_key`, `model`, `timeout`, `max_retries` (SDK `openai`، `response_format={"type":"json_object"}`، `temperature=0`) برای OpenAI، Groq (`https://api.groq.com/openai/v1`، مدل بینایی رایگان `qwen/qwen3.8-27b`)، Gemini (endpoint سازگار OpenAI: `https://generativelanguage.googleapis.com/v1beta/openai/`)، OpenRouter و vLLM/Ollama محلی؛ خطای SDK/محتوای خالی → `VLMError`. حالت پیش‌فرض `vlm_mock_mode=True` (کلیدهای `FRAUDGUARD_VLM_*` در `config.py` یا فایل محلی `.env` که gitignore است). پیکربندی محلی فعلی Gemini با مدل `gemini-4-hydrogen` است و تست واقعی لایه ۳ با آن موفق شد؛ Groq به‌عنوان جایگزین سازگار پشتیبانی می‌شود. نمونه متغیرها در `.env.example` است.
-- **خروجی ساختاریافته:** ✅ درخواست با `response_format={"type": "json_object"}` و طرح JSON در prompt؛ حذف code fence اختیاری، `json.loads` و اعتبارسنجی با مدل خصوصی `_VLMResponse(StrictModel)` (`extraction`, `narrative_fa`)؛ در صورت خرابی (`ValueError` شامل JSON/اعتبارسنجی) حداکثر یک تلاش ترمیم با prompt + خلاصه خطا + پاسخ قبلی؛ `VLMError` بدون ترمیم؛ در نهایت شکست نرم (`status=ERROR`، `extraction=None`، `narrative_fa=None`)؛ `latency_ms >= 0` با `time.monotonic()`.
-- **قواعد prompt:** ✅ `SYSTEM_PROMPT` فارسی، VLM را صریحاً از جمع/ضرب/تفریق/تقسیم و هر محاسبه‌ای منع می‌کند و فقط `declared_total` چاپ‌شده روی سند را می‌خواند. هر عدد محاسبه‌شده در گزارش نهایی از لایه ۴ می‌آید. مدل مطلع می‌شود که تاریخ ممکن است شمسی یا میلادی و اعداد/زبان سند فارسی یا انگلیسی باشد؛ `issue_date_raw` عیناً ثبت می‌شود و فیلدهای عددی با ارقام انگلیسی نوشته می‌شوند.
+- **کلاینت:** قرارداد `VLMClient(ABC)` با `complete()` و `VLMError` ✅؛ `OpenAICompatibleVLMClient` ✅ با `base_url`, `api_key`, `model`, `timeout`, `max_retries` (SDK `openai`، `response_format={"type":"json_object"}`، `temperature=0`) برای OpenAI، Groq (`https://api.groq.com/openai/v1`، مدل بینایی رایگان `qwen/qwen3.8-27b`)، Gemini (endpoint سازگار OpenAI: `https://generativelanguage.googleapis.com/v1beta/openai/`)، OpenRouter و vLLM/Ollama محلی؛ خطای SDK/محتوای خالی → `VLMError`. حالت پیش‌فرض `vlm_mock_mode=True` (کلیدهای `FRAUDGUARD_VLM_*` در `config.py` یا فایل محلی `.env` که gitignore است). پیکربندی محلی فعلی Groq با مدل `qwen/qwen3.8-27b` است (کلید Gemini به‌صورت کامنت در `.env`) و تست واقعی لایه ۳ با هر دو provider موفق شد. نمونه متغیرها در `.env.example` است.
+- **خروجی ساختاریافته:** ✅ درخواست با `response_format={"type": "json_object"}` و طرح JSON در prompt؛ حذف code fence اختیاری، `json.loads`؛ نرمال‌سازی مبالغ پیش از اعتبارسنجی (ADR-028): رشته خالی → `None` و رشته‌های قالب‌دار مانند `"17,000,000"` یا ارقام فارسی/واحددار با `parse_money` → `Decimal` در فیلدهای `declared_total` و `quantity`/`unit_price`/`line_total` هر ردیف؛ رشته نامعتبر دست‌نخورده می‌ماند؛ سپس اعتبارسنجی با مدل خصوصی `_VLMResponse(StrictModel)` (`extraction`, `narrative_fa`)؛ در صورت خرابی (`ValueError` شامل JSON/اعتبارسنجی) حداکثر یک تلاش ترمیم با prompt + خلاصه خطا + پاسخ قبلی؛ `VLMError` بدون ترمیم؛ در نهایت شکست نرم (`status=ERROR`، `extraction=None`، `narrative_fa=None`)؛ `latency_ms >= 0` با `time.monotonic()`.
+- **قواعد prompt:** ✅ `SYSTEM_PROMPT` فارسی، VLM را صریحاً از جمع/ضرب/تفریق/تقسیم و هر محاسبه‌ای منع می‌کند و فقط `declared_total` چاپ‌شده روی سند را می‌خواند. هر عدد محاسبه‌شده در گزارش نهایی از لایه ۴ می‌آید. مدل مطلع می‌شود که تاریخ ممکن است شمسی یا میلادی و اعداد/زبان سند فارسی یا انگلیسی باشد؛ `issue_date_raw` عیناً ثبت می‌شود و فیلدهای عددی با ارقام انگلیسی و بدون جداکننده هزارگان نوشته می‌شوند.
 - **روایت فارسی:** VLM فقط دربارهٔ مشاهدات بصری/سندی می‌نویسد (مهر نامرتب، بازنویسی تاریخ، تناقض نام فروشنده). گزارش عددی نهایی با قالب قطعی در `ReportComposer` ساخته می‌شود.
 - **Mock:** ✅ `MockVLMClient` — اگر فایل `{sha256(image_bytes)}.mock.json` در `sidecar_dir` وجود داشته باشد متن همان را برمی‌گرداند (خطای خواندن → `VLMError`)، وگرنه JSON قطعی با seed از هش فایل (`extraction` با `Decimal` سازگار با لایه ۴ + `narrative_fa` فارسی بدون رقم) می‌سازد؛ همیشه `mock=True` در گزارش ثبت می‌شود. تست‌ها فقط از mock استفاده می‌کنند.
 
@@ -252,7 +252,7 @@ class BasePixelForensicsDetector(ABC):
 
 - **پول:** ✅ همه محاسبات با `Decimal` (I3). جمع ردیف‌ها از `line_total` یا `quantity × unit_price`؛ مقایسه با `declared_total` (سند یا ادعا) با تلورانس `max(1 واحد پول, 0.5% × |مرجع|)`؛ اختلاف دقیق در `total_diff` و یافته ثبت می‌شود؛ مقادیر صفر/منفی یافته می‌سازند.
 - **تاریخ:** ✅ شمسی یا میلادی (سال‌اول: `YYYY/MM/DD`، `YYYY-MM-DD`، `YYYY.MM.DD`؛ ارقام فارسی/عربی/لاتین)؛ تقویم از بازه سال تشخیص داده می‌شود (جلالی ۱۲۰۰–۱۶۹۹، میلادی ۱۷۰۰–۲۲۰۰، فرمت مبهم → نامعتبر)؛ اعتبارسنجی با `jdatetime`/`datetime` (روز معتبر، سال کبیسه)، مقایسه روی خط زمانی میلادی، رد تاریخ آینده و تاریخ قدیمی‌تر از `max_invoice_age_days` (پیش‌فرض ۷۳۰)؛ `1405/09/26` و `2026-12-17` معادل‌اند و تفاوت تاریخ سند و ادعا (پس تبدیل) یافته MEDIUM است (ADR-020).
-- **ناسازگاری‌ها:** ✅ اقلام با تعداد/مبلغ صفر یا منفی، `line_total ≠ quantity × unit_price`، جمع ردیف‌ها ≠ جمع اظهارشده، ادعای بیمه ≠ جمع سند، تاریخ نامعتبر/آینده/قدیمی/ناهمخوان (`L4_*`، I3).
+- **ناسازگاری‌ها:** ✅ اقلام با تعداد/مبلغ صفر یا منفی، `line_total ≠ quantity × unit_price`، جمع ردیف‌ها ≠ جمع اظهارشده، ادعای بیمه ≠ جمع سند، تاریخ نامعتبر/آینده/قدیمی/ناهمخوان (`L4_*`، I3). سه یافته تناقض عددی `L4_LINE_TOTAL_MISMATCH`/`L4_TOTAL_MISMATCH`/`L4_CLAIM_TOTAL_MISMATCH` (HIGH) برچسب صریح `TAMPERING_LABEL_FA = "نشانه احتمال دست‌کاری مبلغ در سند"` را در `detail_fa` و `evidence["fraud_label"]` دارند (ADR-028).
 - **امتیاز تطبیقی:** جزئیات در بخش ۷.
 - **قطعیت:** این لایه تابع خالص است (بدون I/O) و خروجی‌اش با ورودی یکسان همیشه یکی است.
 
@@ -264,10 +264,10 @@ class BasePixelForensicsDetector(ABC):
 - **اعتبارسنجی سخت ورودی (پیش از هر اثر جانبی):** فایل ناموجود، `run_id` نامعتبر (الگوی `^[A-Za-z0-9_-]+$`؛ پیش‌فرض `uuid4().hex`)، تصویر غیرقابل خواندن (`load_image` → `UnreadableImageError`) و پیکربندی ناقص VLM در حالت غیر mock (`ValueError`). `run_id` هم پوشه آرتیفکت لایه ۲ و هم `doc_id` آرشیو است؛ `filename` برای مسیر فایل نام فایل و برای بایت‌ها `"upload"`.
 - **کلاینت VLM:** تزریقی در اولویت؛ در غیر این صورت `vlm_mock_mode=True` → `MockVLMClient()` (بدون شبکه) و `False` → `OpenAICompatibleVLMClient` با `vlm_*` تنظیمات. کلاینت قبل از اجرای لایه‌ها ساخته می‌شود.
 - **اجرای ترتیبی با خطای نرم:** لایه‌های ۰ تا ۴ با `time.perf_counter()` زمان‌گیری می‌شوند (`durations_ms` با کلیدهای `layer0..layer4`، اعداد صحیح نامنفی). هر خطای غیرمنتظره یک گزارش جایگزین معتبر با `status=error` می‌سازد (L0: `blur_score=0`، `phash_hex="0"*16`، `is_blurry=False`؛ L1: `metadata_state=stripped_unknown`؛ L2: `pixel_risk=0`؛ L3: بدون extraction/narrative با `model`/`mock` کلاینت؛ L4: خالی) و بقیه لایه‌ها ادامه می‌دهند؛ امتیازدهی طبق ADR-021 وزن لایه خطادار را حذف می‌کند.
-- **زمینه لایه ۳:** خلاصه کیفی لایه‌های ۰ و ۲ (تاری، سند مشابه، وجود ناحیه مشکوک یا خطای لایه) به `context` داده می‌شود.
-- **آرشیو و آرتیفکت‌ها:** آرشیو فقط با `layer0_quality.analyze` (جست‌وجوی تکراری قبل از ثبت) به‌روزرسانی می‌شود؛ آرتیفکت‌ها فقط در `artifacts_dir / run_id /`. در خطای لایه ۰ آرشیو دست‌نخورده می‌ماند.
+- **زمینه لایه ۳:** خلاصه کیفی لایه‌های ۰ و ۲ (تاری، سند مشابه، وجود «الگوی ناهمگن موضعی» یا خطای لایه) به `context` داده می‌شود؛ تعداد یا عبارت «ناحیه مشکوک» افشا نمی‌شود تا VLM سوگیری نگیرد (ADR-028).
+- **آرشیو و آرتیفکت‌ها:** آرشیو فقط با `layer0_quality.analyze` (جست‌وجوی تکراری قبل از ثبت) به‌روزرسانی می‌شود؛ آرتیفکت‌ها فقط در `artifacts_dir / run_id /`: `heatmap.png`/`overlay.png` از L2 و `report.json` (خروجی `report.model_dump_json(indent=2)`، UTF-8، بدون کلید API) از pipeline؛ خطای `OSError` نوشتن گزارش لاگ می‌شود و تحلیل را نمی‌شکند (ADR-028). در خطای لایه ۰ آرشیو دست‌نخورده می‌ماند.
 - **ترکیب خروجی:** `scoring.score` روی خروجی ممیزی L4 اجرا و گزارش امتیازدهی‌شده در `AnalysisReport.layer4` می‌نشیند؛ `AnalysisReport.findings` تجمیع یافته‌های پنج لایه با ترتیب شدت نزولی سپس لایه صعودی (پایدار) است؛ `plain_report_fa` از `ReportComposer` ساخته می‌شود؛ `risk_score`/`risk_level`/`decision` از L4 امتیازدهی‌شده کپی می‌شوند و `created_at` UTC است.
-- **لاگ‌گیری (J3-fix، ADR-027):** کتابخانه handler نمی‌سازد؛ `logs.configure_logging` فقط از داشبورد صدا زده می‌شود. `run_analysis` کلید API را در `register_secret` ثبت می‌کند و شروع تحلیل، خطای `load_image`/ساخت کلاینت VLM، `logger.exception` با traceback در fallback هر لایه، وضعیت/زمان لایه‌ها و تصمیم/ریسک نهایی را لاگ می‌کند؛ `layer3_vlm` خطای VLM/پارس/ترمیم را لاگ می‌کند. `RedactingFormatter` سکرت‌های ثبت‌شده و الگوهای `AIza...`/`sk-...`/`Bearer ...`/`api_key=...` را در پیام و traceback ماسک می‌کند.
+- **لاگ‌گیری (J3-fix، ADR-027 + ADR-028):** کتابخانه handler نمی‌سازد؛ `logs.configure_logging` فقط از داشبورد صدا زده می‌شود. `run_analysis` کلید API را در `register_secret` ثبت می‌کند و شروع تحلیل، خطای `load_image`/ساخت کلاینت VLM، `logger.exception` با traceback در fallback هر لایه، وضعیت/زمان لایه‌ها، لاگ شواهد `analysis evidence` (run_id، `pixel_risk`، hotspots شامل bbox/score/method، اعداد استخراج‌شده شامل `declared_total` و مقادیر هر ردیف، و یافته‌ها شامل layer/code/severity)، مسیر یا خطای نوشتن `report.json` و تصمیم/ریسک نهایی را لاگ می‌کند؛ `layer3_vlm` خطای VLM/پارس/ترمیم را لاگ می‌کند. `RedactingFormatter` سکرت‌های ثبت‌شده و الگوهای `AIza...`/`sk-...`/`Bearer ...`/`api_key=...` را در پیام و traceback ماسک می‌کند.
 
 ### گزارش فارسی (`report.py` — `ReportComposer`)
 
@@ -329,6 +329,7 @@ risk = clamp( Σ wᵢ · sᵢ + penalties , 0 , 100 )      Σ wᵢ = 1 , sᵢ �
 | 50–74 | `high` | `reject` |
 | 75–100 | `critical` | `reject` + ارجاع به بازرسی |
 
+- **کف حکم سخت برای تناقض عددی (ADR-028):** اگر یافته `HIGH` با کد `L4_LINE_TOTAL_MISMATCH`، `L4_TOTAL_MISMATCH` یا `L4_CLAIM_TOTAL_MISMATCH` وجود داشته باشد، `decision` حداقل `reject` می‌شود (حتی اگر امتیاز وزنی `low`/`medium` باشد و `risk_level` را پایین‌تر نشان دهد؛ `refer_inspection` هرگز پایین نمی‌آید). یافته MEDIUM همین کدها کف نمی‌سازد.
 - وزن‌ها و آستانه‌ها در `config.py` متمرکزند؛ تست‌ها نرمال‌بودن وزن‌ها و یکنوایی آستانه‌ها را قفل می‌کنند.
 
 ## ۸. رابط کاربری
@@ -344,7 +345,7 @@ risk = clamp( Σ wᵢ · sᵢ + penalties , 0 , 100 )      Σ wᵢ = 1 , sᵢ �
 
 ## ۹. استراتژی تست
 
-- `pytest` با تصاویر ساختگی تولیدشده در کد (PIL/numpy) یا `tmp_path`؛ ریپو باینری سنگین ندارد.
+- `pytest` با تصاویر ساختگی تولیدشده در کد (PIL/numpy) یا `tmp_path`؛ ریپو باینری سنگین ندارد. عکس‌های واقعی `tdata/` gitignored و خصوصی‌اند و تست رگرسیون ADR-028 با fixture مصنوعی/scripted انجام می‌شود.
 - هر لایه تست واحد دارد + تست قرارداد Pydantic + یک تست End-to-End روی سه نمونه دمو.
 - رابط کاربری با `streamlit.testing.v1.AppTest` در `tests/test_app.py`/`test_smoke.py` تست می‌شود (chdir به `tmp_path` و حذف موقت `FRAUDGUARD_*` تا `.env`/`data/`/`artifacts/`/`logs/` پروژه دست نخورند) و هیچ درخواست شبکه‌ای ندارد؛ سناریوهای J3-fix شامل تصویر با EXIF ویرایش + کلاینت VLM اسکریپت‌شده واقعی (ناسازگاری جمع)، آپلود تکراری و تشخیص آرشیو، `.env` واقعی/ناقص، و بررسی عدم درز کلید در HTML/JSON/لاگ است.
 - لاگ‌گیری در `tests/test_logs.py` تست می‌شود: idempotence، ماسک‌شدن سکرت ثبت‌شده و الگوها در پیام و traceback، خواندن tail، و ثبت traceback خطای لایه در pipeline.

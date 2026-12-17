@@ -141,7 +141,7 @@ def test_layer2_rejects_invalid_run_id(tmp_path: Path, run_id: str) -> None:
 
 def test_layer2_uses_injected_detectors_and_marks_medium(tmp_path: Path) -> None:
     ela = np.zeros((120, 160), dtype=np.float32)
-    ela[20:30, 30:42] = 0.5
+    ela[20:30, 30:42] = 0.8
     srm = np.zeros((120, 160), dtype=np.float32)
     settings = Settings(artifacts_dir=tmp_path / "artifacts")
 
@@ -154,9 +154,22 @@ def test_layer2_uses_injected_detectors_and_marks_medium(tmp_path: Path) -> None
 
     assert report.status == LayerStatus.WARNING
     assert [hotspot.method for hotspot in report.hotspots] == ["ela"]
-    assert report.hotspots[0].score == pytest.approx(30.0, abs=1e-3)
+    assert report.hotspots[0].score == pytest.approx(48.0, abs=1e-3)
     assert report.findings[0].severity == Severity.MEDIUM
     assert report.findings[0].code == "L2_SUSPICIOUS_REGION"
+
+
+def test_layer2_recompressed_patch_keeps_medium_hotspot(tmp_path: Path) -> None:
+    settings = Settings(artifacts_dir=tmp_path / "artifacts")
+
+    report = analyze(_jpeg_roundtrip(_tampered_rgb()), settings, run_id="recompressed")
+
+    assert report.status == LayerStatus.WARNING
+    assert report.hotspots
+    assert any(_overlaps(hotspot.bbox, PATCH) for hotspot in report.hotspots)
+    assert report.hotspots[0].score < 60.0
+    assert report.findings[0].severity == Severity.MEDIUM
+    assert report.pixel_risk > 0.0
 
 
 def test_layer2_requires_ela_and_srm_detectors(tmp_path: Path) -> None:

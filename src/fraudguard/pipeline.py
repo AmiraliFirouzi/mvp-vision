@@ -8,6 +8,7 @@ missing VLM configuration when mock mode is off) raise before side effects.
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import time
@@ -31,6 +32,7 @@ from fraudguard.schemas import (
     AnalysisReport,
     AnalysisRequest,
     Finding,
+    InvoiceExtraction,
     Layer0Report,
     Layer1Report,
     Layer2Report,
@@ -107,10 +109,53 @@ def _build_vlm_context(layer0: Layer0Report, layer2: Layer2Report) -> str:
     if layer2.status is LayerStatus.ERROR:
         pixel = "تحلیل پیکسلی انجام نشد."
     elif layer2.hotspots:
-        pixel = f"تحلیل پیکسلی {len(layer2.hotspots)} ناحیه مشکوک پیدا کرد."
+        # Deliberately no count or "suspicious region" wording (ADR-028):
+        # leading the VLM with the number of flagged regions biases extraction.
+        pixel = "تحلیل پیکسلی الگوی ناهمگن موضعی گزارش کرد."
     else:
         pixel = "تحلیل پیکسلی ناحیه مشکوکی پیدا نکرد."
     return f"- کیفیت تصویر: {quality}\n- تحلیل پیکسلی: {pixel}"
+
+
+def _decimal_text(value: object) -> str | None:
+    return None if value is None else str(value)
+
+
+def _extraction_numbers(extraction: InvoiceExtraction | None) -> dict[str, object] | None:
+    if extraction is None:
+        return None
+    return {
+        "issue_date_raw": extraction.issue_date_raw,
+        "declared_total": _decimal_text(extraction.declared_total),
+        "items": [
+            {
+                "quantity": _decimal_text(item.quantity),
+                "unit_price": _decimal_text(item.unit_price),
+                "line_total": _decimal_text(item.line_total),
+            }
+            for item in extraction.items
+        ],
+    }
+
+
+def _log_evidence(run_id: str, report: AnalysisReport) -> None:
+    hotspots = [
+        {"bbox": list(hotspot.bbox), "score": round(hotspot.score, 2), "method": hotspot.method}
+        for hotspot in report.layer2.hotspots
+    ]
+    findings = [
+        {"layer": finding.layer, "code": finding.code, "severity": finding.severity.value}
+        for finding in report.findings
+    ]
+    logger.info(
+        "analysis evidence run_id=%s pixel_risk=%.2f hotspots=%s extracted_numbers=%s "
+        "findings=%s",
+        run_id,
+        report.layer2.pixel_risk,
+        json.dumps(hotspots, ensure_ascii=False),
+        json.dumps(_extraction_numbers(report.layer3.extraction), ensure_ascii=False),
+        json.dumps(findings, ensure_ascii=False),
+    )
 
 
 def _collect_findings(
@@ -271,6 +316,15 @@ def run_analysis(
         plain_report_fa=plain_report,
         durations_ms=durations,
     )
+    _log_evidence(run_id, report)
+    report_path = settings.artifacts_dir / run_id / "report.json"
+    try:
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        report_path.write_text(report.model_dump_json(indent=2), encoding="utf-8")
+    except OSError:
+        logger.exception("report artifact write failed run_id=%s path=%s", run_id, report_path)
+    else:
+        logger.info("report artifact saved run_id=%s path=%s", run_id, report_path.as_posix())
     logger.info(
         "analysis done run_id=%s decision=%s risk_level=%s risk_score=%.2f findings=%d",
         run_id,

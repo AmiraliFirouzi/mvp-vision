@@ -59,6 +59,8 @@ def test_line_total_mismatch_is_flagged() -> None:
     assert finding.evidence["expected"] == "250000"
     assert finding.evidence["line_total"] == "300000"
     assert report.status is LayerStatus.WARNING
+    assert layer4_audit.TAMPERING_LABEL_FA in finding.detail_fa
+    assert finding.evidence["fraud_label"] == layer4_audit.TAMPERING_LABEL_FA
 
 
 def test_total_mismatch_sets_negative_diff() -> None:
@@ -67,6 +69,7 @@ def test_total_mismatch_sets_negative_diff() -> None:
     assert report.total_diff == Decimal("-50000")
     finding = next(f for f in report.findings if f.code == "L4_TOTAL_MISMATCH")
     assert finding.evidence["diff"] == "-50000"
+    assert layer4_audit.TAMPERING_LABEL_FA in finding.detail_fa
 
 
 def test_total_within_tolerance_is_not_flagged() -> None:
@@ -84,6 +87,9 @@ def test_claim_total_mismatch_is_flagged() -> None:
     assert "L4_CLAIM_TOTAL_MISMATCH" in codes
     assert "L4_TOTAL_MISMATCH" not in codes
     assert report.math_ok is False
+    finding = next(f for f in report.findings if f.code == "L4_CLAIM_TOTAL_MISMATCH")
+    assert layer4_audit.TAMPERING_LABEL_FA in finding.detail_fa
+    assert finding.evidence["fraud_label"] == layer4_audit.TAMPERING_LABEL_FA
 
 
 def test_non_positive_values_are_flagged_with_severity() -> None:

@@ -17,6 +17,11 @@ from fraudguard.schemas import (
 DEFAULT_MAX_AGE_DAYS = 730
 TOLERANCE_RATE = Decimal("0.005")
 TOLERANCE_MIN = Decimal("1")
+TAMPERING_LABEL_FA = "نشانه احتمال دست‌کاری مبلغ در سند"
+
+
+def _tampering_evidence() -> dict[str, str]:
+    return {"fraud_label": TAMPERING_LABEL_FA}
 
 
 def _within_tolerance(diff: Decimal, reference: Decimal) -> bool:
@@ -97,12 +102,14 @@ def audit(
                             "L4_LINE_TOTAL_MISMATCH",
                             Severity.HIGH,
                             "ناسازگاری جمع ردیف",
-                            f"جمع ردیف {index + 1} با حاصل‌ضرب تعداد در قیمت واحد برابر نیست.",
+                            f"جمع ردیف {index + 1} با حاصل‌ضرب تعداد در قیمت واحد برابر نیست؛ "
+                            f"{TAMPERING_LABEL_FA} است.",
                             {
                                 "item_index": index,
                                 "description": item.description,
                                 "expected": str(expected),
                                 "line_total": str(item.line_total),
+                                **_tampering_evidence(),
                             },
                         )
                     )
@@ -141,12 +148,14 @@ def audit(
                         "L4_TOTAL_MISMATCH",
                         Severity.HIGH,
                         "ناسازگاری جمع کل فاکتور",
-                        "جمع ردیف‌ها با جمع کل اعلام‌شده در سند برابر نیست.",
+                        "جمع ردیف‌ها با جمع کل اعلام‌شده در سند برابر نیست؛ "
+                        f"{TAMPERING_LABEL_FA} است.",
                         {
                             "computed": str(computed_total),
                             "declared": str(reference_total),
                             "diff": str(total_diff),
                             "source": reference_source,
+                            **_tampering_evidence(),
                         },
                     )
                 )
@@ -162,10 +171,12 @@ def audit(
                     "L4_CLAIM_TOTAL_MISMATCH",
                     Severity.HIGH,
                     "تفاوت جمع کل سند با ادعای بیمه",
-                    "جمع کل چاپ‌شده روی سند با مبلغ اعلام‌شده در درخواست بیمه برابر نیست.",
+                    "جمع کل چاپ‌شده روی سند با مبلغ اعلام‌شده در درخواست بیمه برابر نیست؛ "
+                    f"{TAMPERING_LABEL_FA} است.",
                     {
                         "extraction_total": str(extraction.declared_total),
                         "claimed_total": str(declared_total),
+                        **_tampering_evidence(),
                     },
                 )
             )

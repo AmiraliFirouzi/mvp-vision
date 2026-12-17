@@ -36,7 +36,9 @@ def analyze(
     strings (relative to the working directory when ``artifacts_dir`` is
     relative, otherwise under the directory's own name). Each hotspot becomes
     an ``L2_SUSPICIOUS_REGION`` finding: HIGH when its score is >= 60,
-    MEDIUM otherwise.
+    MEDIUM otherwise. Fusion already drops regions below the calibrated
+    absolute threshold and score gate (ADR-028), so only defensible regions
+    are reported.
     """
     validate_rgb(rgb)
     if not _RUN_ID_PATTERN.fullmatch(run_id):

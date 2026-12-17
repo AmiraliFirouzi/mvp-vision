@@ -223,7 +223,7 @@ def test_fuse_two_peaks_returns_sorted_hotspots() -> None:
     ela = _blank_map()
     srm = _blank_map()
     ela[10:20, 12:24] = 0.9
-    srm[60:72, 90:104] = 0.9
+    ela[60:72, 90:104] = 0.8
 
     heat, hotspots, pixel_risk = fuse(_result("ela", ela), _result("srm", srm))
 
@@ -233,13 +233,28 @@ def test_fuse_two_peaks_returns_sorted_hotspots() -> None:
     assert float(heat.max()) <= 1.0
     assert [(h.bbox, h.method) for h in hotspots] == [
         ((12, 10, 12, 10), "ela"),
-        ((90, 60, 14, 12), "srm"),
+        ((90, 60, 14, 12), "ela"),
     ]
     assert all(isinstance(h, Hotspot) for h in hotspots)
     assert hotspots[0].score == pytest.approx(54.0, abs=1e-3)
-    assert hotspots[1].score == pytest.approx(36.0, abs=1e-3)
+    assert hotspots[1].score == pytest.approx(48.0, abs=1e-3)
     expected_risk = 100.0 * min(1.0, 0.5 * (hotspots[0].score / 100.0) + 0.5 * float(heat.mean()))
     assert pixel_risk == pytest.approx(expected_risk, rel=1e-6)
+
+
+def test_fuse_drops_below_absolute_threshold_and_srm_only_peak() -> None:
+    ela = _blank_map()
+    srm = _blank_map()
+    # SRM alone contributes at most 0.4 to fused heat; below the 0.45 absolute gate.
+    srm[20:40, 30:50] = 1.0
+    # ELA peak below the gate: 0.6 * 0.7 = 0.42.
+    ela[70:80, 80:92] = 0.7
+
+    heat, hotspots, pixel_risk = fuse(_result("ela", ela), _result("srm", srm))
+
+    assert float(heat.max()) == pytest.approx(0.42, abs=1e-5)
+    assert hotspots == []
+    assert pixel_risk == 0.0
 
 
 def test_fuse_marks_fusion_when_detectors_agree() -> None:
@@ -258,36 +273,53 @@ def test_fuse_marks_fusion_when_detectors_agree() -> None:
     assert hotspot.score == pytest.approx(90.0, abs=1e-3)
 
 
-def test_fuse_caps_hotspots_at_five() -> None:
+def test_fuse_caps_hotspots_at_three() -> None:
     ela = _blank_map()
     srm = _blank_map()
-    for index, value in enumerate([0.5, 0.6, 0.7, 0.8, 0.9, 1.0]):
+    for index, value in enumerate([0.8, 0.84, 0.88, 0.92, 0.96, 1.0]):
         x = 16 + index * 16
         ela[20:28, x : x + 8] = value
 
     _, hotspots, _ = fuse(_result("ela", ela), _result("srm", srm))
 
-    assert len(hotspots) == 5
-    assert [h.score for h in hotspots] == pytest.approx([60, 54, 48, 42, 36], abs=1e-2)
+    assert len(hotspots) == 3
+    assert [h.score for h in hotspots] == pytest.approx([60, 57.6, 55.2], abs=1e-2)
     assert [h.bbox for h in hotspots] == [
-        (16 + index * 16, 20, 8, 8) for index in [5, 4, 3, 2, 1]
+        (16 + index * 16, 20, 8, 8) for index in [5, 4, 3]
     ]
 
 
 def test_fuse_nms_suppresses_overlapping_lower_score() -> None:
     ela = _blank_map(120, 160)
     srm = _blank_map(120, 160)
-    # Thin frame (heat 0.3) around a denser inner block (heat 0.54): two
+    # Thin frame (heat 0.48) around a denser inner block (heat 0.6): two
     # disjoint components whose bounding boxes overlap with IoU = 240/660 > 0.3.
-    ela[20:42, 20:50] = 0.5
+    ela[20:42, 20:50] = 0.8
     ela[22:40, 22:48] = 0.0
-    ela[25:37, 25:45] = 0.9
+    ela[25:37, 25:45] = 1.0
 
     _, hotspots, _ = fuse(_result("ela", ela), _result("srm", srm))
 
     assert [h.bbox for h in hotspots] == [(25, 25, 20, 12)]
     assert hotspots[0].method == "ela"
-    assert hotspots[0].score == pytest.approx(54.0, abs=1e-3)
+    assert hotspots[0].score == pytest.approx(60.0, abs=1e-3)
+
+
+def test_fuse_recompressed_tampered_patch_still_produces_hotspot() -> None:
+    tampered = _jpeg_roundtrip(_tampered_rgb(), quality=90)
+    ela = ELADetector().analyze(tampered)
+    srm = SRMDetector().analyze(tampered)
+
+    _, hotspots, pixel_risk = fuse(ela, srm)
+
+    assert hotspots
+    hotspot = hotspots[0]
+    hx, hy, hw, hh = hotspot.bbox
+    assert min(hx + hw, PATCH_X + PATCH_W) > max(hx, PATCH_X)
+    assert min(hy + hh, PATCH_Y + PATCH_H) > max(hy, PATCH_Y)
+    assert hotspot.score >= 40.0
+    assert hotspot.method == "srm"
+    assert pixel_risk > 0.0
 
 
 def test_fuse_ignores_tiny_components() -> None:

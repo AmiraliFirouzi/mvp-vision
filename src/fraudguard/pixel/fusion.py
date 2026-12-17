@@ -10,9 +10,9 @@ from fraudguard.schemas import Hotspot, PixelForensicsResult
 ELA_WEIGHT = 0.6
 SRM_WEIGHT = 0.4
 NMS_IOU_THRESHOLD = 0.3
-MAX_HOTSPOTS = 5
-_MASK_PERCENTILE = 97.0
-_MASK_FLOOR = 0.25
+MAX_HOTSPOTS = 3
+_ABSOLUTE_THRESHOLD = 0.45
+_MIN_HOTSPOT_SCORE = 40.0
 _MIN_AREA_FLOOR = 64
 _MIN_AREA_FRACTION = 0.0005
 _AGREE_THRESHOLD = 0.5
@@ -23,14 +23,17 @@ def fuse(
 ) -> tuple[np.ndarray, list[Hotspot], float]:
     """Merge ELA and SRM heatmaps into a fused heatmap, hotspots and a risk score.
 
-    ``heat = clip(0.6 * ELA + 0.4 * SRM, 0, 1)``. Regions above
-    ``max(p97(heat), 0.25)`` form connected components; components smaller than
-    ``max(64, 0.0005 * H * W)`` pixels are ignored. Each component becomes a
-    hotspot with ``score = 100 * min(1, mean(heat[bbox]))`` and method
-    ``"fusion"`` when both detector means in the bbox are >= 0.5, otherwise
-    ``"ela"`` or ``"srm"`` (whichever mean is larger; ties go to ``"ela"``).
-    Overlapping candidates (IoU > 0.3) are suppressed by score, keeping at most
-    five. ``pixel_risk = 100 * clip(0.5 * (top score / 100) + 0.5 * mean(heat), 0, 1)``,
+    ``heat = clip(0.6 * ELA + 0.4 * SRM, 0, 1)``. A fixed calibrated threshold
+    ``heat >= 0.45`` forms connected components (no image-relative percentile,
+    so a re-saved edit cannot fragment its own region and ordinary text edges
+    in SRM do not become hotspots). Components smaller than
+    ``max(64, 0.0005 * H * W)`` pixels or with
+    ``score = 100 * min(1, mean(heat[bbox])) < 40`` are ignored. Each remaining
+    component becomes a hotspot with method ``"fusion"`` when both detector
+    means in the bbox are >= 0.5, otherwise ``"ela"`` or ``"srm"`` (whichever
+    mean is larger; ties go to ``"ela"``). Overlapping candidates (IoU > 0.3)
+    are suppressed by score, keeping at most three.
+    ``pixel_risk = 100 * clip(0.5 * (top score / 100) + 0.5 * mean(heat), 0, 1)``,
     or 0.0 when there is no hotspot.
     """
     if ela.heatmap.shape != srm.heatmap.shape:
@@ -40,8 +43,7 @@ def fuse(
         ELA_WEIGHT * ela.heatmap + SRM_WEIGHT * srm.heatmap, 0.0, 1.0
     ).astype(np.float32)
     height, width = heat.shape
-    threshold = max(float(np.percentile(heat, _MASK_PERCENTILE)), _MASK_FLOOR)
-    mask = (heat >= threshold).astype(np.uint8)
+    mask = (heat >= _ABSOLUTE_THRESHOLD).astype(np.uint8)
     count, _, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
     min_area = max(float(_MIN_AREA_FLOOR), _MIN_AREA_FRACTION * height * width)
 
@@ -51,12 +53,15 @@ def fuse(
         if area < min_area:
             continue
         region = (slice(y, y + h), slice(x, x + w))
+        score = 100.0 * min(1.0, float(heat[region].mean()))
+        if score < _MIN_HOTSPOT_SCORE:
+            continue
         ela_mean = float(ela.heatmap[region].mean())
         srm_mean = float(srm.heatmap[region].mean())
         candidates.append(
             Hotspot(
                 bbox=(x, y, w, h),
-                score=100.0 * min(1.0, float(heat[region].mean())),
+                score=score,
                 method=_method(ela_mean, srm_mean),
             )
         )

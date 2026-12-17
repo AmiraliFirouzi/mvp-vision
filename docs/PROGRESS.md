@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | آخرین به‌روزرسانی | 2026-12-17 |
-| قدم فعال | قدم ۵ — J1، J2 و J3 کامل، J4 بعدی |
-| وضعیت کلی | ۳۶۶ تست سبز (+۱ integration deselected)؛ خط لوله سرتاسری `pipeline.run_analysis` کامل و داشبورد Streamlit ساده‌شده (تم تیره، RTL، فونت وزیرمتن؛ بدون سایدبار/تنظیمات؛ خواندن `.env`؛ نوار حالت فقط‌خواندنی؛ تب کارشناس با آپلود/نمونه، حکم صریح + تصمیم/امتیاز، خلاصه فارسی، همه دلایل و overlay؛ تب آزمایشگاه با JSON خام، EXIF/XMP، heatmap، hotspot، وزن‌ها، زمان لایه‌ها، آرشیو و لاگ سیستم) آماده است؛ لاگ‌گیری چرخشی امن در `logs/fraudguard.log` و تست‌های AppTest واقعی‌تر |
+| قدم فعال | قدم ۵ — J1، J2، J3، J3-fix و J3-fix-2 (ADR-028) کامل، J4 بعدی |
+| وضعیت کلی | ۳۷۸ تست سبز (+۱ integration deselected)؛ خط لوله سرتاسری `pipeline.run_analysis` کامل و داشبورد Streamlit ساده‌شده (تم تیره، RTL، فونت وزیرمتن؛ بدون سایدبار/تنظیمات؛ خواندن `.env`؛ نوار حالت فقط‌خواندنی؛ تب کارشناس با آپلود/نمونه، حکم صریح + تصمیم/امتیاز، خلاصه فارسی، همه دلایل و overlay؛ تب آزمایشگاه با JSON خام، EXIF/XMP، heatmap، hotspot، وزن‌ها، زمان لایه‌ها، آرشیو و لاگ سیستم) آماده است؛ لاگ‌گیری چرخشی امن در `logs/fraudguard.log`؛ ADR-028: کف حکم REJECT برای تناقض‌های عددی HIGH + برچسب صریح دست‌کاری، کالیبراسیون L2 با آستانه مطلق ۰٫۴۵ و سقف ۳ هات‌اسپات، نرمال‌سازی مبالغ VLM با `parse_money`، ذخیره `artifacts/<run_id>/report.json` و لاگ شواهد، context بدون شمارش ناحیه مشکوک |
 
 راهنما: ✅ Done · 🟡 In Progress · ⬜ Todo · ⛔ Blocked
 
@@ -17,7 +17,7 @@
 | ۲ | لایه ۲: ELA + SRM + heatmap + hotspot | ✅ | `pixel/`, `layer2_pixel.py`, overlay قرمز؛ ۱۳۰ تست سبز (مجموع) |
 | ۳ | لایه ۳: کلاینت VLM + mock + گزارش فارسی | ✅ | `vlm/`, `layer3_vlm.py`, `.env.example` |
 | ۴ | لایه ۴: ممیزی ریاضی/شمسی + امتیاز تطبیقی + Orchestrator | ✅ | `persian.py`, `scoring.py`, `report.py`, `pipeline.py`, تست E2E؛ ۳۳۷ تست سبز |
-| ۵ | داشبورد Streamlit + ۳ نمونه دمو | 🟡 در جریان | `app.py` (J1 + J2 + J3 + ساده‌سازی/لاگ ADR-027)، `.streamlit/config.toml`، `logs.py`؛ بعدی: نمونه‌های دمو، README |
+| ۵ | داشبورد Streamlit + ۳ نمونه دمو | 🟡 در جریان | `app.py` (J1 + J2 + J3 + ساده‌سازی/لاگ ADR-027 + سخت‌گیری/کالیبراسیون ADR-028)، `.streamlit/config.toml`، `logs.py`؛ بعدی: نمونه‌های دمو، README |
 
 ## قدم ۰ — اسکلت و مستندات
 
@@ -108,6 +108,7 @@
 | J2 | تب کارشناس: آپلود/نمونه، اجرای `run_analysis`، کارت تصمیم/امتیاز، خلاصه فارسی، ۳ یافته اصلی، overlay | `app.py` (helperهای خالص) | `test_app.py` — ۱۴ تست (۹ helper خالص + ۵ سناریوی AppTest با mock در `tmp_path`)؛ مجموع ۳۵۴ passed | ✅ |
 | J3 | تب آزمایشگاه + سایدبار session-only + حذف اطلاعات ادعای اختیاری از UI + بازطراحی ظاهر (ADR-026): JSON خام، EXIF/XMP، heatmap، hotspot، وزن‌ها، مدل/زمان لایه‌ها، سوابق تکراری و آرشیو، تنظیم `mock_mode`/provider/مدل/کلید/آستانه‌ها | `app.py` | `test_app.py` — ۲۲ تست (۱۳ helper + ۹ سناریوی AppTest)؛ مجموع ۳۶۲ passed + ۱ deselected | ✅ |
 | J3-fix | بازخورد کاربر (ADR-027): لاگ‌گیری چرخشی با redaction (`logs.py` + `Settings.log_dir`)، خواندن `.env` در داشبورد (`build_settings = Settings()`)، پیام دقیق متغیرهای غایب VLM، حذف کامل سایدبار/تنظیمات، نوار حالت فقط‌خواندنی، حکم صریح + همه دلایل، expander «لاگ سیستم»، تست‌های AppTest واقعی‌تر (EXIF ویرایش + VLM اسکریپت‌شده، آپلود تکراری، `.env` واقعی/ناقص، عدم درز کلید) | `src/fraudguard/logs.py`, `config.py`, `pipeline.py`, `layers/layer3_vlm.py`, `vlm/openai_compatible.py`, `app.py`, `.gitignore` | `test_logs.py` — ۴ تست؛ `test_app.py` — ۲۰ تست؛ مجموع ۳۶۶ passed + ۱ deselected | ✅ |
+| J3-fix-2 | سخت‌گیری صنعت بیمه (ADR-028): کف حکم `REJECT` برای یافته‌های HIGH تناقض عددی (`L4_LINE_TOTAL_MISMATCH`/`L4_TOTAL_MISMATCH`/`L4_CLAIM_TOTAL_MISMATCH`) با حفظ امتیاز/سطح وزنی، برچسب «نشانه احتمال دست‌کاری مبلغ در سند» در detail و evidence، کالیبراسیون L2 (آستانه مطلق ۰٫۴۵، حداقل امتیاز ۴۰، سقف ۳ هات‌اسپات، حذف `p97`)، نرمال‌سازی مبالغ VLM با `parse_money` پیش از اعتبارسنجی، حذف جمله شمارشی «n ناحیه مشکوک» از context، ذخیره `artifacts/<run_id>/report.json` و لاگ شواهد (`pixel_risk`/hotspots/اعداد/یافته‌ها)، gitignore کردن `tdata/` | `scoring.py`, `layers/layer4_audit.py`, `layers/layer3_vlm.py`, `layers/layer2_pixel.py`, `pixel/fusion.py`, `pipeline.py`, `.gitignore` | `test_scoring.py`، `test_layer4_audit.py`، `test_layer3_vlm.py`، `test_pixel.py`، `test_layer2_pixel.py`، `test_pipeline_e2e.py` — مجموع ۳۷۸ passed + ۱ deselected | ✅ |
 | J4 | ۳ نمونه دمو ساختگی + اسکریپت بازتولیدپذیر | `scripts/make_demo_samples.py`, `samples/` | `test_demo_samples.py` | ⬜ **بعدی** |
 | J5 | `README.md` + اسکرین‌شات + دستور اجرا | `README.md` | — | ⬜ |
 | J6 | جمع‌بندی اسناد قدم ۵ + کالیبراسیون آستانه‌ها + بازبینی نهایی | `docs/` | — | ⬜ |
@@ -183,5 +184,9 @@
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest tests/test_app.py -o addopts="-m 'not integration'" -q` | **18 passed, 2 failed** | J3-fix: اجرای اول تست‌های بازنویسی‌شده؛ دو assert فهرست کارت‌های یافته به‌جای `item.value` روی خود آبجکت `Markdown` بررسی می‌شد (اصلاح شد) |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest -o addopts="-m 'not integration'" -q` | **366 passed, 1 deselected** in 9.64s | J3-fix (ADR-027): +۴ تست `test_logs.py`، بازنویسی `test_app.py` (۲۰ تست شامل سناریوی واقعی EXIF Photoshop + VLM اسکریپت‌شده، آپلود تکراری/آرشیو، `.env` واقعی و ناقص، عدم درز کلید، لاگ traceback)؛ +۱ تست config (`missing_vlm_fields` و `log_dir`)؛ +۱ تست vlm (پیام دقیق متغیرهای غایب)؛ به‌روزرسانی `test_pipeline_e2e.py`/`test_smoke.py` |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | J3-fix |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest -o addopts="-m 'not integration'" -q` | **378 passed, 1 deselected** in 25.68s | J3-fix-2 (ADR-028): +۱۲ تست جدید/به‌روزشده — کف REJECT برای سه کد تناقض عددی، برچسب دست‌کاری در detail/evidence، کالیبراسیون fusion (آستانه مطلق ۰٫۴۵، حذف قله SRM-only، سقف ۳، NMS، حفظ پچ بازذخیره‌شده q90)، L2 تزریقی MEDIUM ۴۸، نرمال‌سازی مبالغ قالب‌دار L3 بدون ترمیم + ترمیم برای رشته نامعتبر، `report.json` منطبق و بدون کلید، context بدون شمارش ناحیه مشکوک، رگرسیون scripted شبیه `tdata` (مبالغ کامادار و صفر حذف‌شده → REJECT) |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | J3-fix-2 (ADR-028) |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest -m integration -v` | **1 passed, 378 deselected** in 3.77s | J3-fix-2: تست واقعی provider سازگار OpenAI با Groq (`qwen/qwen3.8-27b`) از `.env` (کلید افشا نشد) |
+| 2026-12-17 | probe دستی `run_analysis` روی `tdata/images (1).jpg` و `tdata/images (2).jpg` با Groq | تصویر ۱: `approve`/low/18.9؛ تصویر ۲: `reject`/medium/29.7؛ L2 هر دو `pixel_risk=0` بدون هات‌اسپات | J3-fix-2: اجرای واقعی (بخشی از pytest نیست؛ `tdata/` خصوصی و gitignored است)؛ مبالغ کامادار بدون ترمیم پارس شدند، تصویر ۲ با `L4_TOTAL_MISMATCH` و کف حکم رد شد؛ تصویر ۱ به‌خاطر خواندن VLM و ردیف بدون مقدار در جمع کل تأیید شد (محدودیت در ADR-028 ثبت شد) |
 
 > پس از هر قدم، یک ردیف جدید با خروجی خلاصه pytest اضافه شود (تعداد passed/failed و زمان).
