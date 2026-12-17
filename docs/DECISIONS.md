@@ -322,3 +322,22 @@
 6. **ترکیب خروجی:** `scoring.score(layer0..layer4, settings)` روی خروجی ممیزی لایه ۴ اجرا و `Layer4Report` امتیازدهی‌شده در `AnalysisReport.layer4` قرار می‌گیرد. `AnalysisReport.findings` همه یافته‌های پنج لایه (با L4 امتیازدهی‌شده) است، مرتب بر اساس شدت نزولی و سپس شماره لایه صعودی با حفظ ترتیب ورودی؛ `plain_report_fa` از `ReportComposer` با همان گزارش‌ها و `claim_id` ساخته می‌شود. `risk_score`/`risk_level`/`decision` از `Layer4Report` امتیازدهی‌شده کپی می‌شوند، `created_at` UTC و `durations_ms` شامل کلیدهای `layer0..layer4` با میلی‌ثانیه صحیح نامنفی اندازه‌گیری‌شده با `time.perf_counter()` است. `today` فقط برای قطعیت تست/دمو به `layer4_audit.audit` پاس می‌شود.
 
 **پیامد:** یک فراخوانی ساده `run_analysis` کل مسیر را با mock به‌صورت آفلاین اجرا می‌کند و UI قدم ۵ فقط باید `AnalysisRequest` و `Settings` بسازد؛ رفتار خطای نرم و ترتیب یافته‌ها در `test_pipeline_e2e.py` قفل شده است. افزودن لایه جدید یا تغییر ترتیب اجرا نیازمند ADR جدید است.
+
+---
+
+## ADR-024 — اسکلت داشبورد Streamlit: تم تیره، RTL و فونت وزیرمتن
+
+**وضعیت:** Accepted · 2026-12-17
+
+**زمینه:** قدم ۵ باید رابط کاربری فارسی و راست‌به‌چپ با ظاهر تیره و تأکید بر «ابزار کمک‌تصمیم» داشته باشد؛ Streamlit تنظیم رسمی RTL یا تم سفارشی سراسری خارج از config ندارد و فونت پیش‌فرض آن فارسی نیست.
+
+**تصمیم:**
+
+1. **وابستگی:** `streamlit>=1.40` (نسخه نصب‌شده `1.68.0`) هم‌زمان به `pyproject.toml` و `requirements.txt` اضافه می‌شود.
+2. **تم تیره:** `.streamlit/config.toml` شامل `[theme]` با `base = "dark"`، `primaryColor = "#38bdf8"`، `backgroundColor = "#0f172a"`، `secondaryBackgroundColor = "#1e293b"`، `textColor = "#e2e8f0"` و `[browser] gatherUsageStats = false` (بدون تله‌متری).
+3. **اسکلت `app.py`:** فقط `main()` با `st.set_page_config` (عنوان فارسی، آیکون 🧾، `layout="wide"`، سایدبار باز)، تزریق CSS سراسری با `st.markdown(..., unsafe_allow_html=True)`، هدر HTML با برچسب «ابزار کمک‌تصمیم»، عنوان سامانه و یک‌خط توضیح مسئولیت («خروجی فقط پیشنهاد است و تصمیم نهایی با بازبین انسانی است») و یک پیام placeholder. منطق آپلود/تحلیل در J2/J3 اضافه می‌شود؛ `main()` زیر `if __name__ == "__main__"` است تا import ماژول بی‌اثر باشد.
+4. **CSS:** `direction: rtl` و `text-align: right` روی `html, body, .stApp, [data-testid="stAppViewContainer"], [data-testid="stSidebar"]`؛ فونت `"Vazirmatn", Tahoma, sans-serif` روی `.stApp` و فرزندانش به‌جز آیکون‌های Material (`stIconMaterial` / `material-symbols-rounded`)؛ `code, pre` با `!important` مونواسپیس و LTR می‌مانند. فونت وزیرمتن v33.003 از jsdelivr CDN با `@import` بارگذاری می‌شود و در نبود شبکه، fallback محلی `Vazirmatn` سپس `Tahoma` است.
+5. **سایدبار:** در سمت چپ بومی Streamlit می‌ماند و با CSS جابه‌جا نمی‌شود؛ چون موقعیت/عرض و کنترل جمع‌شدن آن با JS و استایل inline مدیریت می‌شود و override شکننده است. محتوای سایدبار RTL خواهد بود.
+6. **تست:** `test_smoke.py` با `streamlit.testing.v1.AppTest` اسکلت را بدون مرورگر و بدون شبکه اجرا می‌کند و نبود exception، وجود CSS (RTL، فونت، CDN) و متن هدر را می‌سنجد؛ `test_config.py` صحت TOML تم و اعلام وابستگی `streamlit` در هر دو فایل را قفل می‌کند.
+
+**پیامد:** J2/J3 روی همین `app.py` و کلاس‌های CSS ساخته می‌شوند و تغییر رنگ/فونت/جهت فقط در `app.py`/`.streamlit/config.toml` با به‌روزرسانی تست‌ها انجام می‌شود. اگر در آینده اجرای کاملاً آفلاین بدون CDN لازم شد، فایل‌های woff2 وزیرمتن محلی اضافه و `@import` حذف می‌شود. تست‌های AppTest حدود ۱۵ ثانیه به زمان pytest اضافه می‌کنند.

@@ -82,13 +82,13 @@
 
 ```
 insurance-fraud-mvp/
-├── app.py                          # [قدم ۵] نقطه ورود Streamlit
+├── app.py                          # ✅ J1: اسکلت Streamlit، CSS سراسری RTL/فونت وزیرمتن، هدر «ابزار کمک‌تصمیم»
 ├── pyproject.toml                  # ✅ متادیتا، وابستگی‌ها، تنظیمات pytest/ruff
 ├── requirements.txt                # ✅ وابستگی‌های اجرا (منبع deploy)
 ├── README.md                       # [قدم ۵] راهنمای اجرا + اسکرین‌شات
 ├── .gitignore                      # ✅
 ├── .env.example                    # ✅ نمونه متغیرهای VLM (پیش‌فرض mock؛ نمونه Gemini/Groq)
-├── .streamlit/config.toml          # [قدم ۵] تم تیره
+├── .streamlit/config.toml          # ✅ J1: تم تیره + غیرفعال‌کردن gatherUsageStats
 ├── docs/                           # ✅ ARCHITECTURE, PROGRESS, DECISIONS, HANDOFF
 ├── data/archive.json               # ✅ آرشیو pHash (runtime، gitignore)
 ├── artifacts/                      # ✅ خروجی runtime لایه ۲: {run_id}/heatmap.png و overlay.png (gitignore)
@@ -124,8 +124,8 @@ insurance-fraud-mvp/
 ├── scripts/
 │   └── make_demo_samples.py        # [قدم ۵] تولید ۳ نمونه دمو
 └── tests/
-    ├── test_smoke.py               # ✅
-    ├── test_config.py              # ✅
+    ├── test_smoke.py               # ✅ J1: نسخه + AppTest اسکلت RTL/هدر بدون شبکه
+    ├── test_config.py              # ✅ J1: + تم TOML و وابستگی streamlit
     ├── test_schemas.py             # ✅
     ├── test_imaging.py             # ✅
     ├── test_archive.py             # ✅
@@ -328,8 +328,9 @@ risk = clamp( Σ wᵢ · sᵢ + penalties , 0 , 100 )      Σ wᵢ = 1 , sᵢ �
 
 ## ۸. رابط کاربری
 
-یک اپ Streamlit (`app.py`) با تم تیره، چیدمان راست‌به‌چپ و فونت وزیرمتن (با fallback محلی):
+یک اپ Streamlit (`app.py`) با تم تیره، چیدمان راست‌به‌چپ و فونت وزیرمتن (ADR-024):
 
+- **اسکلت (J1):** `.streamlit/config.toml` تم تیره (`base="dark"`، پس‌زمینه `#0f172a`، رنگ تأکید `#38bdf8`) و `gatherUsageStats=false`؛ `app.py` CSS سراسری RTL (`direction: rtl`، `text-align: right`)، فونت `"Vazirmatn", Tahoma, sans-serif` از CDN جی‌اس‌دلیور با fallback محلی (به‌جز آیکون‌های Material؛ `code/pre` مونواسپیس و LTR)، هدر HTML شامل برچسب «ابزار کمک‌تصمیم»، عنوان سامانه و یادآوری «خروجی فقط پیشنهاد است». سایدبار در سمت چپ بومی Streamlit می‌ماند و محتوایش RTL است.
 - **تب کارشناس:** آپلود، کارت تصمیم و امتیاز، خلاصه فارسی، ۳ یافته اصلی، تصویر overlay.
 - **تب آزمایشگاه:** JSON خام، جدول EXIF، heatmap تلفیقی، جدول hotspotها، وزن‌های استفاده‌شده، مدل و زمان هر لایه، سوابق تکراری آرشیو.
 - **سایدبار:** `mock_mode`، انتخاب provider/مدل، کلید API (فقط در حافظه سشن)، آستانه‌ها.
@@ -354,6 +355,5 @@ risk = clamp( Σ wᵢ · sᵢ + penalties , 0 , 100 )      Σ wᵢ = 1 , sᵢ �
 ## ۱۱. محیط و وابستگی‌ها
 
 - Python `>= 3.11`، ساختار `src layout`، پکیج `fraudguard`.
-- نصب‌شده تا پایان قدم ۴: `opencv-python-headless 5.1.0.95`, `numpy 2.4.6`, `Pillow 13.0.0`, `pydantic 2.14.4`, `pydantic-settings 2.16.4`, `openai 3.72.0`, `jdatetime 6.1.1` + ابزار توسعه `pytest`, `pytest-cov`, `ruff`.
-- در قدم‌های بعد: `streamlit` (قدم ۵).
+- نصب‌شده تا J1 قدم ۵: `opencv-python-headless 5.1.0.95`, `numpy 2.4.6`, `Pillow 13.0.0`, `pydantic 2.14.4`, `pydantic-settings 2.16.4`, `openai 3.72.0`, `jdatetime 6.1.1`, `streamlit 1.68.0` + ابزار توسعه `pytest`, `pytest-cov`, `ruff`.
 - شبکه pypi روی این سیستم ناپایدار است؛ دستور نصب کارساز در `HANDOFF.md` §۳ ثبت شده است.

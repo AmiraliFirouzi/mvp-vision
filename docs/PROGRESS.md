@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | آخرین به‌روزرسانی | 2026-12-17 |
-| قدم فعال | قدم ۴ کامل شد — قدم ۵ (J1) بعدی |
-| وضعیت کلی | ۳۳۷ تست سبز؛ `persian.py`، قرارداد/تنظیمات لایه ۴، ممیزی ریاضی/تاریخ شمسی-میلادی، امتیازدهی تطبیقی، گزارش فارسی قطعی و خط لوله سرتاسری `pipeline.run_analysis` آماده‌اند |
+| قدم فعال | قدم ۵ — J1 کامل، J2 بعدی |
+| وضعیت کلی | ۳۴۰ تست سبز؛ خط لوله سرتاسری `pipeline.run_analysis` کامل و اسکلت داشبورد Streamlit (تم تیره، RTL، فونت وزیرمتن، هدر «ابزار کمک‌تصمیم») آماده است |
 
 راهنما: ✅ Done · 🟡 In Progress · ⬜ Todo · ⛔ Blocked
 
@@ -17,7 +17,7 @@
 | ۲ | لایه ۲: ELA + SRM + heatmap + hotspot | ✅ | `pixel/`, `layer2_pixel.py`, overlay قرمز؛ ۱۳۰ تست سبز (مجموع) |
 | ۳ | لایه ۳: کلاینت VLM + mock + گزارش فارسی | ✅ | `vlm/`, `layer3_vlm.py`, `.env.example` |
 | ۴ | لایه ۴: ممیزی ریاضی/شمسی + امتیاز تطبیقی + Orchestrator | ✅ | `persian.py`, `scoring.py`, `report.py`, `pipeline.py`, تست E2E؛ ۳۳۷ تست سبز |
-| ۵ | داشبورد Streamlit + ۳ نمونه دمو | ⬜ **بعدی** | `app.py`, `scripts/make_demo_samples.py`, `README.md` |
+| ۵ | داشبورد Streamlit + ۳ نمونه دمو | 🟡 در جریان | `app.py` (اسکلت J1)، `.streamlit/config.toml`؛ بعدی: تب کارشناس، آزمایشگاه، نمونه‌ها، README |
 
 ## قدم ۰ — اسکلت و مستندات
 
@@ -104,8 +104,8 @@
 
 | # | ویژگی | فایل‌ها | تست | وضعیت |
 |---|---|---|---|---|
-| J1 | اسکلت Streamlit + تم تیره/RTL/فونت + وابستگی `streamlit` | `app.py`, `.streamlit/config.toml`, `pyproject.toml`, `requirements.txt` | `test_config.py`/`test_smoke.py` به‌روز | ⬜ **بعدی** |
-| J2 | تب کارشناس: آپلود/نمونه، اجرای `run_analysis`، کارت تصمیم/امتیاز، خلاصه فارسی، ۳ یافته اصلی، overlay | `app.py` (helperهای خالص) | `test_app.py` | ⬜ |
+| J1 | اسکلت Streamlit + تم تیره/RTL/فونت + وابستگی `streamlit` | `app.py`, `.streamlit/config.toml`, `pyproject.toml`, `requirements.txt` | ۲ تست جدید در `test_config.py` (TOML تم، وابستگی) + `test_smoke.py` با AppTest (رندر RTL/فونت/هدر) — مجموع ۳۴۰ passed | ✅ |
+| J2 | تب کارشناس: آپلود/نمونه، اجرای `run_analysis`، کارت تصمیم/امتیاز، خلاصه فارسی، ۳ یافته اصلی، overlay | `app.py` (helperهای خالص) | `test_app.py` | ⬜ **بعدی** |
 | J3 | تب آزمایشگاه + سایدبار: JSON خام، EXIF، heatmap، hotspot، وزن‌ها، مدل/زمان لایه‌ها، سوابق تکراری، تنظیمات session | `app.py` | `test_app.py` | ⬜ |
 | J4 | ۳ نمونه دمو ساختگی + اسکریپت بازتولیدپذیر | `scripts/make_demo_samples.py`, `samples/` | `test_demo_samples.py` | ⬜ |
 | J5 | `README.md` + اسکرین‌شات + دستور اجرا | `README.md` | — | ⬜ |
@@ -171,5 +171,7 @@
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | I5 |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest` | **337 passed, 1 deselected** in 4.62s | I6: +۲۴ تست `pipeline.run_analysis` (E2E سالم/تأیید، ورودی مسیر/بایت، ناسازگاری→بررسی دستی، تکراری→پنالتی+کف تصمیم، تاری→کف تصمیم، خطای VLM→بازنرمال‌سازی وزن، خطای ایزوله هر ۵ لایه، mock پیش‌فرض بدون شبکه، ساخت کلاینت واقعی از تنظیمات، خطای پیکربندی، context/mime، ورودی/run_id نامعتبر بدون اثر جانبی، تنظیمات امتیازدهی، آرشیو تزریقی) + ۱ تست گزارش برای خطای متادیتا |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | I6 |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest` | **340 passed, 1 deselected** in 19.60s | J1: +۲ تست config (تم تیره TOML، اعلام `streamlit>=1.40` در requirements/pyproject) + ۱ تست smoke با `AppTest` (اجرای `app.py` بدون exception، CSS RTL، فونت وزیرمتن/Tahoma و CDN، هدر «ابزار کمک‌تصمیم») |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | J1 |
 
 > پس از هر قدم، یک ردیف جدید با خروجی خلاصه pytest اضافه شود (تعداد passed/failed و زمان).

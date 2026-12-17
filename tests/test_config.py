@@ -1,3 +1,5 @@
+import re
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -95,3 +97,26 @@ def test_scoring_env_override(monkeypatch: pytest.MonkeyPatch) -> None:
     assert s.duplicate_penalty == 15.5
     assert s.max_invoice_age_days == 365
     assert s.weights_base == {"l1": 0.1, "l2": 0.2, "l3": 0.3, "l4": 0.4}
+
+
+def test_streamlit_theme_config() -> None:
+    root = Path(__file__).resolve().parents[1]
+    config = tomllib.loads((root / ".streamlit" / "config.toml").read_text(encoding="utf-8"))
+
+    assert config["theme"]["base"] == "dark"
+    for key in ("primaryColor", "backgroundColor", "secondaryBackgroundColor", "textColor"):
+        assert re.fullmatch(r"#[0-9a-fA-F]{6}", config["theme"][key])
+    assert config["browser"]["gatherUsageStats"] is False
+
+
+def test_streamlit_dependency_is_declared() -> None:
+    root = Path(__file__).resolve().parents[1]
+    pyproject_text = (root / "pyproject.toml").read_text(encoding="utf-8")
+    requirements = [
+        line.strip()
+        for line in (root / "requirements.txt").read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    ]
+
+    assert "streamlit>=1.40" in requirements
+    assert '"streamlit>=1.40"' in pyproject_text

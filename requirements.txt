@@ -6,3 +6,4 @@ opencv-python-headless>=4.9
 Pillow>=10.2
 pydantic>=2.6
 pydantic-settings>=2.2
+streamlit>=1.40
