@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import io
 import json
@@ -13,7 +14,6 @@ import pytest
 from PIL import Image, ImageDraw
 from streamlit.testing.v1 import AppTest
 
-from fraudguard import pipeline as pipeline_module
 from fraudguard.archive import ARCHIVE_VERSION, PhashArchive
 from fraudguard.config import Settings
 from fraudguard.logs import LOG_FILE_NAME
@@ -35,6 +35,7 @@ from fraudguard.schemas import (
     Severity,
     TimestampAnomaly,
 )
+from fraudguard.vlm import factory as vlm_factory_module
 from fraudguard.vlm.base import VLMClient
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -226,9 +227,19 @@ def _run_app(
                 return real_client_response
 
         monkeypatch.setattr(
-            pipeline_module, "OpenAICompatibleVLMClient", _ScriptedRealClient
+            vlm_factory_module, "OpenAICompatibleVLMClient", _ScriptedRealClient
         )
     return AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+
+
+def _write_mock_sidecar(
+    directory: Path, image_bytes: bytes, payload: str | None = None
+) -> None:
+    directory.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha256(image_bytes).hexdigest()
+    (directory / f"{digest}.mock.json").write_text(
+        payload or _fake_payload(), encoding="utf-8"
+    )
 
 
 def _markdown(at: AppTest) -> str:
@@ -667,13 +678,15 @@ def test_upload_mock_analyzes_and_renders_verdict_all_reasons_and_lab(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     at = _run_app(monkeypatch, tmp_path)
+    image_bytes = _invoice_image()
+    _write_mock_sidecar(tmp_path / "samples", image_bytes)
 
     button = at.button(key="analyze_button")
     assert button.label == "تحلیل فاکتور"
     assert button.disabled is True
 
     at.file_uploader(key="invoice_upload").set_value(
-        ("factor.jpg", _invoice_image(), "image/jpeg")
+        ("factor.jpg", image_bytes, "image/jpeg")
     ).run()
 
     assert not at.exception
@@ -806,7 +819,9 @@ def test_sample_selection_persists_result_and_clears_on_input_change(
 ) -> None:
     samples = tmp_path / "samples"
     samples.mkdir()
-    (samples / "demo_invoice.png").write_bytes(_invoice_image("PNG"))
+    sample_bytes = _invoice_image("PNG")
+    (samples / "demo_invoice.png").write_bytes(sample_bytes)
+    _write_mock_sidecar(samples, sample_bytes)
 
     at = _run_app(monkeypatch, tmp_path)
     at.radio(key="source_mode").set_value(app.SOURCE_SAMPLE).run()

@@ -46,8 +46,7 @@ from fraudguard.schemas import (
     Severity,
 )
 from fraudguard.vlm.base import VLMClient
-from fraudguard.vlm.mock import MockVLMClient
-from fraudguard.vlm.openai_compatible import OpenAICompatibleVLMClient
+from fraudguard.vlm.factory import build_vlm_client
 
 logger = logging.getLogger(__name__)
 
@@ -65,19 +64,6 @@ _SEVERITY_RANK: dict[Severity, int] = {
 
 def _elapsed_ms(started: float) -> int:
     return max(0, int(round((time.perf_counter() - started) * 1000.0)))
-
-
-def _build_vlm_client(settings: Settings) -> VLMClient:
-    if settings.vlm_mock_mode:
-        return MockVLMClient()
-    return OpenAICompatibleVLMClient(
-        base_url=settings.vlm_base_url,
-        api_key=settings.vlm_api_key or "",
-        model=settings.vlm_model,
-        timeout=settings.vlm_timeout_seconds,
-        max_retries=settings.vlm_max_retries,
-        max_tokens=settings.vlm_max_tokens,
-    )
 
 
 def _fallback_layer0() -> Layer0Report:
@@ -350,7 +336,7 @@ def run_analysis(
         raise
     mime_type = _MIME_TYPES[info.format]
     try:
-        vlm_client = client if client is not None else _build_vlm_client(settings)
+        vlm_client = client if client is not None else build_vlm_client(settings)
     except Exception:
         logger.exception(
             "VLM client setup failed run_id=%s mock=%s model=%s",

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import re
@@ -30,6 +31,7 @@ from fraudguard.schemas import (
     RiskLevel,
     TimestampAnomaly,
 )
+from fraudguard.vlm import factory as vlm_factory
 from fraudguard.vlm.base import VLMClient, VLMError
 from fraudguard.vlm.openai_compatible import OpenAICompatibleVLMClient
 
@@ -947,11 +949,16 @@ def test_mock_mode_default_uses_mock_vlm_without_network(
     def _forbidden(*args: object, **kwargs: object) -> None:
         raise AssertionError("OpenAI-compatible client must not be built in mock mode")
 
-    monkeypatch.setattr(pipeline, "OpenAICompatibleVLMClient", _forbidden)
-    settings = _settings(tmp_path)
+    monkeypatch.setattr(vlm_factory, "OpenAICompatibleVLMClient", _forbidden)
+    image = _invoice_image()
+    sidecar_dir = tmp_path / "sidecars"
+    sidecar_dir.mkdir()
+    digest = hashlib.sha256(image).hexdigest()
+    (sidecar_dir / f"{digest}.mock.json").write_text(_payload(), encoding="utf-8")
+    settings = _settings(tmp_path, vlm_mock_sidecar_dir=sidecar_dir)
 
     report = run_analysis(
-        AnalysisRequest(file_bytes=_invoice_image(), claim_id="CLM-MOCK"),
+        AnalysisRequest(file_bytes=image, claim_id="CLM-MOCK"),
         settings=settings,
         run_id="run-mock",
         today=TODAY,
@@ -965,6 +972,38 @@ def test_mock_mode_default_uses_mock_vlm_without_network(
     assert "روایت مشاهدات سند (توصیفی):" in report.plain_report_fa
     assert report.plain_report_fa.splitlines()[1] == "شناسه ادعا: CLM-MOCK"
     assert AnalysisReport.model_validate_json(report.model_dump_json()) == report
+
+
+def test_mock_mode_missing_sidecar_fails_softly_without_fabricated_data(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def _forbidden(*args: object, **kwargs: object) -> None:
+        raise AssertionError("OpenAI-compatible client must not be built in mock mode")
+
+    monkeypatch.setattr(vlm_factory, "OpenAICompatibleVLMClient", _forbidden)
+    settings = _settings(tmp_path, vlm_mock_sidecar_dir=tmp_path / "empty-sidecars")
+
+    report = run_analysis(
+        AnalysisRequest(file_bytes=_invoice_image(), claim_id="CLM-NO-SIDECAR"),
+        settings=settings,
+        run_id="run-mock-missing-sidecar",
+        today=TODAY,
+    )
+
+    assert report.layer3.status is LayerStatus.ERROR
+    assert report.layer3.extraction is None
+    assert report.layer3.narrative_fa is None
+    assert report.layer3.mock is True
+    assert report.layer3.model == "mock-vlm"
+    assert report.layer4.status is LayerStatus.SKIPPED
+    assert report.layer4.math_ok is None
+    assert report.layer4.findings == []
+    assert report.decision is Decision.MANUAL_REVIEW
+    assert report.risk_score < 25.0
+    assert not any(
+        finding.layer in (3, 4) for finding in report.findings
+    )
+    assert not settings.archive_path.exists()
 
 
 def test_mock_disabled_without_credentials_raises_before_layers(tmp_path: Path) -> None:
@@ -1025,7 +1064,7 @@ def test_real_client_is_built_from_settings(
         ) -> str:
             return _payload()
 
-    monkeypatch.setattr(pipeline, "OpenAICompatibleVLMClient", _FakeRealClient)
+    monkeypatch.setattr(vlm_factory, "OpenAICompatibleVLMClient", _FakeRealClient)
     settings = _settings(
         tmp_path,
         vlm_mock_mode=False,

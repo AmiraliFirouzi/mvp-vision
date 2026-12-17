@@ -2,11 +2,43 @@
 
 | | |
 |---|---|
-| آخرین به‌روزرسانی | 2026-12-17 |
-| قدم فعال | Phase 1 تا Phase 6 (ADR-029..034) + **گام ۱ تا گام ۱۴ (ADR-035..049)** کامل؛ ۵۵۶ تست سبز (+۱ integration deselected)، `ruff check .` پاک |
+| آخرین به‌روزرسانی | 2026-12-18 |
+| قدم فعال | **طرح جدید بدون آموزش (`insurance-fraud-zero-training-mvp-plan.md`، ADR-050)**: مرحلهٔ ۱.۲ (یکسان‌سازی Mock با Client Factory و Mock فقط‌سایدکار، ADR-051) ✅ — ۵۶۱ تست سبز (+۱ integration deselected)، `ruff check .` پاک؛ قدم بعدی: ۱.۳ جداسازی اختلاف‌های مالی |
 | وضعیت کلی | ۵۵۶ تست سبز: Phase 1..6 (ADR-029..034) + گام ۱ (هویت خام/خط ارقام، ADR-035) + گام ۲ (کدهای بصری، ADR-036) + گام ۳ (تایپوگرافی نام، ADR-037) + گام ۴ (قرارداد ستون‌ها/ترمیم کیفیت، ADR-038) + گام ۵ (ممیزی پرداخت چندجزئی عمومی، ADR-039/040) + گام ۶ (آرشیو/تکرار claim-aware، ADR-041) + گام ۷ (پاسخ خام VLM + ابزار مقایسه مدل‌ها؛ ADR-042) + گام ۸ (جابه‌جایی نقش‌های پرداخت؛ ADR-043) + گام ۹ (Golden Set + ارزیاب آفلاین؛ ADR-044) + گام ۱۰ (Golden Set ۸ نمونه‌ای + Paint؛ ADR-045) + گام ۱۱ (`--real`؛ ADR-046) + گام ۱۲ (پاس خط ارقام + payable؛ ADR-047) + گام ۱۳ (کالیبراسیون مهر/غیرمالی + انتظار real؛ ADR-048) + گام ۱۴ (سنجش پایداری `--repeat` و متریک‌های stability؛ ADR-049)؛ `.env` محلی روی Gemini (`gemini-3.1-flash-lite`)؛ ارزیاب واقعی تک‌اجرا: ۸/۸؛ repeat=2: ۷/۸ strict با decision_stability=1.0 و precision/recall=1.0؛ رجیستر کامل پیشنهادها و وضعیت‌ها در همین سند |
 
 راهنما: ✅ Done · 🟡 In Progress · ⬜ Todo · ⛔ Blocked
+
+## طرح جدید تشخیص تقلب بدون آموزش (سند مرجع اصلی، ADR-050)
+
+> **از 2026-12-18 این بخش مرجع وضعیت است.** سند اصلی `insurance-fraud-zero-training-mvp-plan.md` است (در محیط محلی: `C:\Users\ASUS\.opencode\plan\insurance-fraud-zero-training-mvp-plan.md`) و جایگزین نقشهٔ قبلی می‌شود. معماری هدف: الگوریتم‌های کلاسیک ← **VLM-A** (استخراج خنثی، بدون هشدار کلاسیک در prompt، با bbox و `read_status` و بازخوانی مشروط) ← ممیزی قطعی پایتون (`AuditCheck` و اختلاف‌های تفکیک‌شده) ← `EvidencePackage` ← **VLM-B** (مغز تحلیل‌گر بعد از ممیزی) ← موتور سیاست خالص (`policy.py`) ← `PublicResult` + `InternalResult`. بدون آموزش/Fine-tune/Stacking/کالیبراسیون؛ Streamlit فقط ابزار تست داخلی؛ خروجی عمومی و داخلی جدا و قابل تست؛ خطای VLM-B هرگز شواهد مشکوک را پاک نمی‌کند. بخش‌های قدیمی پایین‌تر تاریخچهٔ تا گام ۱۴ هستند.
+
+### مرحلهٔ ۱: اصلاح پایه (بخش ۱۲ سند)
+
+| # | ویژگی | فایل‌ها | تست | وضعیت |
+|---|---|---|---|---|
+| 1.1 | رفع خطای ادعایی ابزار مقایسهٔ مدل‌ها (`settings.vlm_model.strip = [...]`) | `scripts/compare_vlm_models.py` | بررسی شد: این خطا در کد فعلی وجود ندارد (فقط `settings.vlm_model.strip()` صحیح در خطوط ۱۴۰–۱۴۱)؛ طبق تأیید کاربر به لیست بررسی بعدی منتقل شد | ⬜ در لیست بررسی بعدی |
+| 1.2 | یکسان‌سازی Mock: Client Factory مشترک + عدم تولید دادهٔ مالی ساختگی در نبود Sidecar (ADR-051) | `vlm/factory.py` (جدید)، `config.py` (`vlm_mock_sidecar_dir=samples`)، `vlm/mock.py` (حذف payload تصادفی؛ `VLMError` در نبود سایدکار)، `pipeline.py`، `scripts/evaluate_golden_set.py`، `.env.example` | +۵ تست جدید/به‌روزرسانی (`test_vlm.py`, `test_config.py`, `test_layer3_vlm.py`, `test_pipeline_e2e.py`, `test_golden_set.py`, `test_app.py`) — مجموع **۵۶۱ passed + ۱ deselected**، `ruff` پاک | ✅ انجام‌شده |
+| 1.3 | جداسازی اختلاف‌های مالی: `items_subtotal_diff`، `subtotal_payable_diff`، `claim_document_diff` + Regression نمونهٔ بیمارستان با `-850000` (عدم نمایش صفر کنار اختلاف واقعی) | `schemas.py`, `layers/layer4_audit.py`, `report.py`, `tests/` | — | ⬜ **بعدی** |
+| 1.4 | حفظ شواهد بصری در ترمیم VLM-A (پاسخ ترمیم نباید یافته‌های بصری قبلی را حذف کند) | `layers/layer3_vlm.py` | — | ⬜ |
+| 1.5 | ثبت وضعیت مستقل زیربررسی‌ها (تایپوگرافی/خط ارقام: خطا با «یافته‌ای نیست» اشتباه نشود) | `layers/layer3_vlm.py`, `layers/typography.py`, `schemas.py` | — | ⬜ |
+| 1.6 | کاهش ذخیرهٔ اطلاعات حساس: `store_raw_vlm=false` پیش‌فرض، عدم نمایش عمومی پاسخ خام، ماسک کد ملی/نام/اطلاعات پزشکی، عدم ثبت API Key، سیاست نگهداری آرتیفکت‌ها | `config.py`, `pipeline.py`, `logs.py`, `scripts/compare_vlm_models.py`, `app.py` | — | ⬜ |
+
+### مرحله‌های بعدی (بخش ۱۶ سند)
+
+| مرحله | عنوان | وضعیت |
+|---|---|---|
+| ۲ | استانداردسازی شواهد: `CheckStatus`، `EvidenceItem`، `ExtractedField`، `AuditCheck`، `EvidencePackage`، خروجی عمومی/داخلی | ⬜ |
+| ۳ | اجرای VLM دو مرحله‌ای: تفکیک VLM-A از تحلیل نهایی، حذف هشدار کلاسیک از prompt استخراج، اتصال ممیزی، VLM-B بعد از ممیزی، اعتبارسنجی خروجی و Fallback، تست ترتیب | ⬜ |
+| ۴ | تقویت روش‌های کلاسیک: ELA چندکیفیتی/آمار کانال، SRM/نویز محلی، Kurtosis (`pixel/statistics.py`)، رنگ RGB/YCbCr (`pixel/color.py`)، Copy-Move (`pixel/copy_move.py`)، Resampling (`pixel/resampling.py`)، EvidenceItem برای inpaint/متادیتا/آرشیو | ⬜ |
+| ۵ | وب‌سایت و تیم بررسی: API عمومی/داخلی امن (FastAPI)، تفکیک پیام عمومی از نتیجهٔ داخلی، ثبت بازخورد تیم، داشبورد فقط ابزار تست | ⬜ |
+| ۶ | قابلیت‌های اختیاری: افزونهٔ DocTamper (DTD) جدا و غیراجباری + ارزیابی/ثبت Domain Shift | ⬜ |
+
+### لیست بررسی بعدی (طبق تأیید کاربر)
+
+- [ ] 1.1 ادعای خطای `settings.vlm_model.strip = [...]` در `scripts/compare_vlm_models.py` (در کد فعلی دیده نشد؛ بعداً دوباره بررسی شود).
+- [ ] افزودن چند API Key/مدل (احتمالاً OpenRouter) و سوییچ خودکار provider/مدل در صورت خطا در Client Factory — کاربر در حال برنامه‌ریزی برای افزودن چند کلید است.
+- [ ] بازبینی کارهای بلاک‌شده/باز قدیمی (ردیف‌های ۱۴–۱۸ و ۲۰–۲۱ رجیستر قدیمی، از جمله ۴۲۹/backoff و تشخیص فونت ظریف) در معماری جدید و ثبت تست متناظر.
+- [ ] به‌روزرسانی مستندات تفصیلی لایه‌ها در `ARCHITECTURE.md` هم‌زمان با مهاجرت هر مرحله.
 
 ## نمای کلی قدم‌ها
 

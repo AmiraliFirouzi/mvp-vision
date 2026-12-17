@@ -1,6 +1,8 @@
 """Tests for layer 3 VLM analysis (no network; mock or scripted clients)."""
 
+import hashlib
 import json
+from pathlib import Path
 
 import pytest
 
@@ -65,8 +67,14 @@ def _valid_payload(narrative: str = "مهر فروشنده در پایین سن�
     )
 
 
-def test_analyze_with_mock_client_succeeds() -> None:
-    report = analyze(b"mock-image", client=MockVLMClient())
+def test_analyze_with_mock_client_succeeds(tmp_path: Path) -> None:
+    image_bytes = b"mock-image"
+    digest = hashlib.sha256(image_bytes).hexdigest()
+    (tmp_path / f"{digest}.mock.json").write_text(
+        _valid_payload(), encoding="utf-8"
+    )
+
+    report = analyze(image_bytes, client=MockVLMClient(sidecar_dir=tmp_path))
 
     assert report.status is LayerStatus.OK
     assert isinstance(report.extraction, InvoiceExtraction)
@@ -78,6 +86,17 @@ def test_analyze_with_mock_client_succeeds() -> None:
     assert report.latency_ms >= 0
     assert report.findings == []
     assert Layer3Report.model_validate_json(report.model_dump_json()) == report
+
+
+def test_analyze_with_mock_client_without_sidecar_fails_softly() -> None:
+    report = analyze(b"mock-image", client=MockVLMClient())
+
+    assert report.status is LayerStatus.ERROR
+    assert report.extraction is None
+    assert report.narrative_fa is None
+    assert report.mock is True
+    assert report.model == "mock-vlm"
+    assert report.findings == []
 
 
 def test_analyze_parses_code_fenced_response() -> None:

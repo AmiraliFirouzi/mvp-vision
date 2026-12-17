@@ -910,3 +910,35 @@
    - نتیجه: رقم ۸/۸ تک‌اجرایی گام ۱۳ از نظر **تصمیم** در دو اجرا پایدار بود؛ نوسان واقعی باقی‌مانده عمدتاً «یافته‌های بصری/۴۲۹» است نه تغییر حکم.
 
 **پیامد:** ارزیاب Golden Set اکنون هم به‌صورت mock و هم real قابلیت اجرای چندباره و گزارش پایداری تصمیم/یافته‌ها، نرخ پاس اجرا و میانگین امتیاز ریسک را دارد و پیش‌فرض (`repeats=1`) و تست‌های قبلی دست‌نخورده مانده‌اند. گام بعد باید تأخیر/backoff برای ۴۲۹ بین تکرارها و سیاست اطمینان/کالیبراسیون یافته‌های بصری (ردیف ۲۰) را تکمیل کند؛ ریسک فعلی: volume بالای `--repeat` می‌تواند rate limit 429 را تشدید کند و نبود delay در اجرای چندتکراری مشاهده شد.
+
+## ADR-050 — پذیرش طرح جدید «سامانهٔ بلادرنگ تشخیص تقلب بیمه بدون آموزش» به‌عنوان مرجع اصلی (2026-12-18)
+
+**وضعیت:** Accepted · 2026-12-18
+
+**زمینه:** اسناد قبلی تا گام ۱۴ (ADR-049) جلو رفته بودند و گام ۱۵ (backoff ۴۲۹ + سیاست اطمینان) را بعدی می‌دانستند؛ اما سند جدید `insurance-fraud-zero-training-mvp-plan.md` (محیط محلی: `C:\Users\ASUS\.opencode\plan\`) با تأیید کاربر مرجع اصلی شد و تصریح می‌کند جایگزین نسخهٔ قبلی است.
+
+**تصمیم:**
+
+1. معماری هدف از «کمک‌تصمیم تک‌VLM با `Decision`» به «سامانهٔ آنلاین بلادرنگ بدون آموزش» تغییر می‌کند: الگوریتم‌های کلاسیک ← VLM-A (استخراج خنثی، بدون هشدار کلاسیک در prompt، با bbox و `read_status` و بازخوانی مشروط) ← ممیزی قطعی پایتون (`AuditCheck` و اختلاف‌های تفکیک‌شده) ← `EvidencePackage` ← VLM-B (مغز تحلیل‌گر، فقط بعد از ممیزی) ← موتور سیاست خالص (`policy.py`) ← `PublicResult` + `InternalResult`.
+2. خروجی عمومی (`RESUBMIT_REQUIRED | UNDER_REVIEW | NO_SIGNIFICANT_SIGNAL | TEMPORARILY_UNAVAILABLE`) و داخلی (`NO_SIGNIFICANT_SIGNAL | SUSPICIOUS | HIGH_SUSPICION | INCONCLUSIVE | ANALYSIS_FAILED` + اولویت `LOW|MEDIUM|HIGH|CRITICAL` + `analysis_status`) از هم جدا می‌مانند و نباید با یک فیلد `decision` جایگزین شوند. خطای VLM-B نباید شواهد مشکوک را پاک کند یا سند را سالم اعلام کند؛ یافتهٔ HIGH نباید به `NO_SIGNIFICANT_SIGNAL` تبدیل شود؛ VLM نباید مقادیر قطعی را تغییر دهد، شاهد جدید بسازد یا یافته‌ای را بی‌دلیل حذف کند.
+3. هیچ آموزش/Fine-tune/Stacking/کالیبراسیون در این مرحله انجام نمی‌شود. API جدید (FastAPI) و کتابخانه‌های به‌روز در مرحلهٔ وب‌سایت اضافه می‌شوند؛ Streamlit فقط ابزار تست داخلی می‌ماند و منطق محصول در آن/Endpoint تکرار نمی‌شود.
+4. ترتیب اجرا: مرحله‌های ۱ تا ۶ بخش ۱۶ سند با WIP=1؛ هر ویژگی: پیاده‌سازی ← تست سبز ← `ruff` ← مستند/ADR ← کامیت جدا. هر Detector جدید باید محدودیت/قابلیت اجرا/آمار خام داشته باشد و بدون محدودیت مستقیماً شدت بحرانی نسازد.
+5. تأییدهای کاربر: کتابخانه‌های جدید و به‌روز استفاده شوند؛ معماری جدید جایگزین سازگاری عقب‌گرد سخت‌گیرانه با خروجی‌های قبلی می‌شود؛ چند API Key/مدل (احتمالاً OpenRouter) با سوییچ خودکار در خطا در Client Factory در لیست بعدی است؛ خطای ادعایی `settings.vlm_model.strip = [...]` در `scripts/compare_vlm_models.py` فعلاً در کد دیده نشد و در لیست بررسی بعدی ثبت شد؛ کارهای حل‌نشدهٔ قدیمی (از جمله ۴۲۹/backoff و تشخیص فونت ظریف) در معماری جدید بازبینی و تست می‌شوند.
+
+**پیامد:** اسناد قدیمی (`ARCHITECTURE.md`, `HANDOFF.md`, `PENDING_FIXES.md`) دیگر نقشهٔ راه نیستند و وضعیت جاری در `PROGRESS.md` بخش «طرح جدید تشخیص تقلب بدون آموزش» ثبت می‌شود. تست‌های موجود تا این لحظه حفظ شده‌اند (۵۵۶ تست قبلی + ۵ تست جدید = ۵۶۱ passed).
+
+## ADR-051 — Client Factory مشترک VLM و Mock فقط‌سایدکار (مرحلهٔ ۱.۲ سند، WIP=1)
+
+**وضعیت:** Accepted · 2026-12-18
+
+**زمینه:** طبق بخش ۱۲.۱ سند جدید، Pipeline و ارزیاب باید از یک Client Factory استفاده کنند و در نبود Sidecar، Mock نباید دادهٔ مالی ساختگی برای صدور هشدار یا سلامت تولید کند. در کد قبلی `pipeline._build_vlm_client` در حالت Mock `MockVLMClient()` بدون `sidecar_dir` می‌ساخت، `scripts/evaluate_golden_set.py` جداگانه `MockVLMClient(sidecar_dir=samples_dir)` می‌ساخت، `app.py` از pipeline استفاده می‌کرد، و `MockVLMClient` در نبود سایدکار با seed از هش تصویر یک فاکتور مالی تصادفی می‌ساخت.
+
+**تصمیم:**
+
+1. ماژول جدید `src/fraudguard/vlm/factory.py` با تابع `build_vlm_client(settings, *, sidecar_dir=None) -> VLMClient`: در `settings.vlm_mock_mode` یک `MockVLMClient` با `sidecar_dir` صریح یا `settings.vlm_mock_sidecar_dir` می‌سازد؛ در غیر این صورت `OpenAICompatibleVLMClient` با `vlm_*` می‌سازد. این تابع تنها نقطهٔ ساخت کلاینت VLM است و `pipeline._build_vlm_client` حذف شد.
+2. `Settings.vlm_mock_sidecar_dir: Path | None = Path("samples")` (env: `FRAUDGUARD_VLM_MOCK_SIDECAR_DIR`) اضافه شد؛ `.env.example` هم به‌روز شد. `pipeline.run_analysis` در صورت نبود کلاینت تزریقی از `build_vlm_client(settings)` استفاده می‌کند؛ `scripts/evaluate_golden_set.py` در حالت Mock `vlm_mock_sidecar_dir=samples_dir` را ست می‌کند و کلاینت را از همان factory می‌گیرد (در حالت Real همچنان `client=None` تا pipeline کلاینت واقعی بسازد).
+3. `MockVLMClient.complete` دیگر هیچ دادهٔ ساختگی نمی‌سازد: فقط فایل `{sha256(image_bytes)}.mock.json` را از `sidecar_dir` برمی‌گرداند؛ نبود پوشه/سایدکار یا خطای خواندن → `VLMError`. در نتیجه لایه ۳ به‌صورت نرم `ERROR` می‌شود، استخراج `None` می‌ماند، لایه ۴ `SKIPPED` و امتیازدهی به کف `MANUAL_REVIEW` می‌رود (نه `approve`).
+4. **تست‌ها:** `tests/test_vlm.py` (Mock بدون پوشه/بدون سایدکار → `VLMError`؛ factory در حالت Mock با `vlm_mock_sidecar_dir` و override؛ ساخت واقعی با تنظیمات؛ خطای تنظیمات ناقص)، `tests/test_config.py` (پیش‌فرض/override `vlm_mock_sidecar_dir`)، `tests/test_layer3_vlm.py` (موفق با سایدکار، شکست نرم بدون سایدکار)، `tests/test_pipeline_e2e.py` (تست Mock پیش‌فرض با سایدکار + تست جدید نبود سایدکار: `layer3=ERROR`، `layer4=SKIPPED`، `decision=MANUAL_REVIEW`، بدون یافتهٔ L3/L4 و آرشیو به‌روزرسانی‌نشده)، `tests/test_golden_set.py` (استفادهٔ حالت Mock از factory و `vlm_mock_sidecar_dir=samples_dir`)، `tests/test_app.py` (سایدکار برای سناریوهای Mock در UI؛ monkeypatchها به `fraudguard.vlm.factory.OpenAICompatibleVLMClient` منتقل شد). مجموع **۵۶۱ passed + ۱ deselected** (در ۱۹.۵۶s)، `ruff check .` پاک.
+5. **خارج از این گام:** خطای ادعایی `settings.vlm_model.strip = [...]` در `scripts/compare_vlm_models.py` در کد فعلی وجود نداشت (فقط `.strip()` صحیح) و طبق تأیید کاربر در لیست بررسی بعدی ثبت شد. پشتیبانی چند API Key/OpenRouter و سوییچ خودکار در خطا نیز برای گام‌های بعدی Client Factory در لیست است.
+
+**پیامد:** UI، ارزیاب و Pipeline اکنون یک رفتار Mock واحد دارند و هیچ تست/سناریویی نمی‌تواند از دادهٔ مالی ساختگی Mock حکم بسازد. ریسک: نبود سایدکار برای تصویر جدید در حالت Mock یعنی `layer3=ERROR` و `manual_review` (رفتار مطلوب و امن)؛ در تست‌ها/دموی Mock باید سایدکار موجود باشد.

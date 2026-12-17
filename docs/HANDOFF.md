@@ -2,11 +2,13 @@
 
 | | |
 |---|---|
-| آخرین به‌روزرسانی | 2026-12-17 |
-| وضعیت | J1..J3-fix-2 + Phase 1 تا Phase 6 (ADR-029..034) + **گام ۱ تا گام ۱۴ (ADR-035..049) ارتقا** کامل — ۵۵۶ تست سبز (+۱ integration deselected)، `ruff check .` پاک؛ `.env` محلی روی Gemini با مدل `gemini-3.1-flash-lite`؛ ریپوی عمومی `mvp-vision`؛ آرشیو محلی `data/archive.json` پیش از probe گام ۸ پشتیبان‌گیری (`data/archive.backup-20261217.json`) و خالی شد؛ آرتیفکت‌های ارزیابی واقعی در `artifacts/golden_set_artifacts/` (gitignored)؛ ارزیاب واقعی تک‌اجرا ۸/۸؛ `--repeat 2`: ۱۴/۱۶ اجرا، `decision_stability=1.0`، `findings_stability=0.875`، precision=recall=1.0 |
-| قدم بعدی | **گام ۱۵ ارتقا (WIP=1)**: مدیریت ۴۲۹/backoff و تأخیر بین تکرارها در ارزیاب واقعی + سیاست اطمینان/کالیبراسیون یافته‌های بصری (ردیف ۲۰ رجیستر)؛ رجیستر کامل در `PROGRESS.md` بخش «رجیستر وضعیت پیشنهادها» |
+| آخرین به‌روزرسانی | 2026-12-18 |
+| وضعیت | **مرجع اصلی از 2026-12-18: سند `insurance-fraud-zero-training-mvp-plan.md` (محیط محلی `C:\Users\ASUS\.opencode\plan\`، ADR-050)**. وضعیت جدید: مرحلهٔ ۱.۲ سند («یکسان‌سازی Mock» با Client Factory مشترک و Mock فقط‌سایدکار، ADR-051) ✅ — **۵۶۱ تست سبز (+۱ integration deselected)**، `ruff check .` پاک؛ `.env` محلی روی Gemini با مدل `gemini-3.1-flash-lite`؛ تاریخچهٔ تکمیل‌شدهٔ گام‌های قبلی تا گام ۱۴ (ADR-035..049) در همین سند و `PROGRESS.md` حفظ شده است |
+| قدم بعدی | **مرحلهٔ ۱.۳ سند (WIP=1)**: جداسازی اختلاف‌های مالی (`items_subtotal_diff`/`subtotal_payable_diff`/`claim_document_diff`) + Regression نمونهٔ بیمارستان با `-850000`؛ سپس ۱.۴ حفظ شواهد در ترمیم، ۱.۵ وضعیت مستقل زیربررسی‌ها، ۱.۶ کاهش ذخیرهٔ اطلاعات حساس؛ ثبت وضعیت و لیست بررسی بعدی در `PROGRESS.md` بخش «طرح جدید تشخیص تقلب بدون آموزش» |
 
-این سند طوری نوشته شده که یک سشن جدید بدون خواندن تاریخچه گفتگو بتواند ادامه دهد. قبل از هر کاری، `ARCHITECTURE.md` و `PROGRESS.md` را بخوانید.
+این سند طوری نوشته شده که یک سشن جدید بدون خواندن تاریخچه گفتگو بتواند ادامه دهد. قبل از هر کاری، سند اصلی `insurance-fraud-zero-training-mvp-plan.md`، بخش «طرح جدید تشخیص تقلب بدون آموزش» در `PROGRESS.md` و ADR-050/051 در `DECISIONS.md` را بخوانید. بخش‌های ۱ تا ۷ این فایل تاریخچهٔ وضعیت تا گام ۱۴ (پیش از تغییر معماری) هستند؛ وضعیت جاری طرح جدید در `PROGRESS.md` ثبت می‌شود.
+
+**نکتهٔ جدید (۱.۲، ADR-051):** `vlm/factory.py` تنها نقطهٔ ساخت کلاینت VLM است (`build_vlm_client(settings)`). در حالت Mock، `MockVLMClient` فقط سایدکار `{sha256}.mock.json` را از `sidecar_dir` (پیش‌فرض `samples` با تنظیم `FRAUDGUARD_VLM_MOCK_SIDECAR_DIR`) برمی‌گرداند و در نبود سایدکار `VLMError` می‌دهد (لایه ۳ `ERROR`، لایه ۴ `SKIPPED`، حکم حداقل `manual_review`، بدون دادهٔ مالی ساختگی). تست‌ها/سناریوهای Mock باید سایدکار داشته باشند.
 
 ## ۱. وضعیت دقیق فعلی
 

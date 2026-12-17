@@ -4,7 +4,6 @@ import base64
 import hashlib
 import io
 import json
-from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -12,9 +11,9 @@ import pytest
 from PIL import Image
 
 from fraudguard.config import Settings
-from fraudguard.schemas import InvoiceExtraction, InvoiceItem
-from fraudguard.vlm import openai_compatible
+from fraudguard.vlm import factory, openai_compatible
 from fraudguard.vlm.base import VLMClient, VLMError
+from fraudguard.vlm.factory import build_vlm_client
 from fraudguard.vlm.mock import MockVLMClient
 from fraudguard.vlm.openai_compatible import OpenAICompatibleVLMClient
 
@@ -72,29 +71,16 @@ def _complete_mock(client: MockVLMClient, image_bytes: bytes = b"invoice-bytes")
     )
 
 
-def test_mock_client_returns_valid_extraction_json() -> None:
-    text = _complete_mock(MockVLMClient())
-    payload = json.loads(text)
-    extraction = InvoiceExtraction.model_validate(payload["extraction"])
-
-    assert extraction.vendor_name
-    assert extraction.holder_name is None
-    assert extraction.national_id_raw is None
-    assert extraction.items
-    assert extraction.declared_total is not None
-    narrative = payload["narrative_fa"]
-    assert isinstance(narrative, str) and narrative
-    assert not any(ch.isdigit() for ch in narrative)
+def test_mock_client_without_sidecar_dir_raises_vlm_error() -> None:
+    with pytest.raises(VLMError, match="sidecar directory"):
+        _complete_mock(MockVLMClient())
 
 
-def test_mock_client_is_deterministic() -> None:
-    client = MockVLMClient()
-    assert _complete_mock(client, b"same-bytes") == _complete_mock(client, b"same-bytes")
+def test_mock_client_missing_sidecar_raises_vlm_error(tmp_path: Path) -> None:
+    client = MockVLMClient(sidecar_dir=tmp_path)
 
-
-def test_mock_client_varies_with_bytes() -> None:
-    client = MockVLMClient()
-    assert _complete_mock(client, b"bytes-a") != _complete_mock(client, b"bytes-b")
+    with pytest.raises(VLMError, match="not found"):
+        _complete_mock(client, b"no-sidecar-for-this-image")
 
 
 def test_mock_client_metadata() -> None:
@@ -127,29 +113,72 @@ def test_mock_client_sidecar_read_error_raises_vlm_error(tmp_path: Path) -> None
         _complete_mock(client, image_bytes)
 
 
-def test_mock_client_totals_are_consistent() -> None:
-    payload = json.loads(_complete_mock(MockVLMClient(), b"totals"))
-    raw = payload["extraction"]
-    items = [InvoiceItem.model_validate(item) for item in raw["items"]]
-    line_totals = []
-    for item in items:
-        assert item.quantity is not None
-        assert item.unit_price is not None
-        assert item.line_total is not None
-        assert item.line_total == item.quantity * item.unit_price
-        line_totals.append(item.line_total)
-    assert Decimal(str(raw["declared_total"])) == sum(line_totals, Decimal("0"))
-    assert raw["document_type"] in {
-        "medical_prescription",
-        "hospital_bill",
-        "auto_repair",
+def test_factory_mock_uses_configured_sidecar_dir(tmp_path: Path) -> None:
+    settings = Settings(
+        _env_file=None, vlm_mock_mode=True, vlm_mock_sidecar_dir=tmp_path
+    )
+
+    client = build_vlm_client(settings)
+
+    assert isinstance(client, MockVLMClient)
+    assert client.sidecar_dir == tmp_path
+    assert client.model == "mock-vlm"
+    assert client.is_mock is True
+
+
+def test_factory_mock_explicit_sidecar_dir_override(tmp_path: Path) -> None:
+    configured = tmp_path / "configured"
+    override = tmp_path / "override"
+    settings = Settings(
+        _env_file=None, vlm_mock_mode=True, vlm_mock_sidecar_dir=configured
+    )
+
+    client = build_vlm_client(settings, sidecar_dir=override)
+
+    assert isinstance(client, MockVLMClient)
+    assert client.sidecar_dir == override
+
+
+def test_factory_real_builds_openai_client_from_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict[str, object] = {}
+    sentinel = object()
+
+    def fake_client(**kwargs: object) -> object:
+        captured.update(kwargs)
+        return sentinel
+
+    monkeypatch.setattr(factory, "OpenAICompatibleVLMClient", fake_client)
+    settings = Settings(
+        _env_file=None,
+        vlm_mock_mode=False,
+        vlm_base_url="https://example.invalid/v1",
+        vlm_api_key="test-key",
+        vlm_model="test-model",
+        vlm_timeout_seconds=12.5,
+        vlm_max_retries=2,
+        vlm_max_tokens=3072,
+    )
+
+    client = build_vlm_client(settings)
+
+    assert client is sentinel
+    assert captured == {
+        "base_url": "https://example.invalid/v1",
+        "api_key": "test-key",
+        "model": "test-model",
+        "timeout": 12.5,
+        "max_retries": 2,
+        "max_tokens": 3072,
     }
-    assert Decimal(str(raw["subtotal"])) == Decimal(str(raw["declared_total"]))
-    assert Decimal(str(raw["payable_total"])) == Decimal(str(raw["declared_total"]))
-    assert raw["patient_copay"] is None
-    assert raw["non_covered_total"] is None
-    assert all(item.insurance_share is None and item.patient_share is None for item in items)
-    assert payload["visual_anomalies"] == []
+
+
+def test_factory_real_rejects_incomplete_settings() -> None:
+    settings = Settings(_env_file=None, vlm_mock_mode=False)
+
+    with pytest.raises(ValueError, match="FRAUDGUARD_VLM_"):
+        build_vlm_client(settings)
 
 
 class _FakeCompletions:

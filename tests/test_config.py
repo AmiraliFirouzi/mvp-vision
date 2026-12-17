@@ -16,6 +16,7 @@ def test_defaults() -> None:
     assert s.log_dir == Path("logs")
     assert s.max_image_pixels == 50_000_000
     assert s.vlm_mock_mode is True
+    assert s.vlm_mock_sidecar_dir == Path("samples")
     assert s.vlm_base_url == ""
     assert s.vlm_api_key is None
     assert s.vlm_model == ""
@@ -32,6 +33,7 @@ def test_env_override(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("FRAUDGUARD_ARTIFACTS_DIR", "tmp/custom-artifacts")
     monkeypatch.setenv("FRAUDGUARD_LOG_DIR", "tmp/custom-logs")
     monkeypatch.setenv("FRAUDGUARD_VLM_MOCK_MODE", "false")
+    monkeypatch.setenv("FRAUDGUARD_VLM_MOCK_SIDECAR_DIR", "tmp/custom-sidecars")
     monkeypatch.setenv("FRAUDGUARD_VLM_BASE_URL", "https://example.invalid/v1")
     monkeypatch.setenv("FRAUDGUARD_VLM_API_KEY", "test-key")
     monkeypatch.setenv("FRAUDGUARD_VLM_MODEL", "test-model")
@@ -48,6 +50,7 @@ def test_env_override(monkeypatch: pytest.MonkeyPatch) -> None:
     assert s.artifacts_dir == Path("tmp/custom-artifacts")
     assert s.log_dir == Path("tmp/custom-logs")
     assert s.vlm_mock_mode is False
+    assert s.vlm_mock_sidecar_dir == Path("tmp/custom-sidecars")
     assert s.vlm_base_url == "https://example.invalid/v1"
     assert s.vlm_api_key == "test-key"
     assert s.vlm_model == "test-model"

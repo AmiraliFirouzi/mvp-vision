@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     log_dir: Path = Path("logs")
     max_image_pixels: int = 50_000_000
     vlm_mock_mode: bool = True
+    vlm_mock_sidecar_dir: Path | None = Path("samples")
     vlm_base_url: str = ""
     vlm_api_key: str | None = None
     vlm_model: str = ""

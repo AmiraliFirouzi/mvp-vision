@@ -11,6 +11,7 @@ import pytest
 
 from fraudguard.config import Settings
 from fraudguard.schemas import Decision, DocumentType, RiskLevel
+from fraudguard.vlm.mock import MockVLMClient
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -114,6 +115,47 @@ def test_golden_set_reports_failures_and_metrics_for_wrong_expectation() -> None
     assert any(
         failure.startswith("missing_findings:") for failure in case["failures"]
     )
+
+
+def test_golden_set_mock_mode_uses_shared_client_factory() -> None:
+    script = _load_script()
+    captured: list[tuple[Settings, object]] = []
+
+    def fake_runner(
+        request: object,
+        *,
+        settings: Settings,
+        client: object,
+        run_id: str,
+        today: object,
+    ) -> SimpleNamespace:
+        captured.append((settings, client))
+        return SimpleNamespace(
+            decision=Decision.APPROVE,
+            risk_level=RiskLevel.LOW,
+            risk_score=0.0,
+            layer4=SimpleNamespace(math_ok=True),
+            layer3=SimpleNamespace(
+                extraction=SimpleNamespace(
+                    document_type=DocumentType.MEDICAL_PRESCRIPTION
+                )
+            ),
+            findings=[],
+        )
+
+    summary = script.evaluate_golden_set(
+        script.DEFAULT_SAMPLES_DIR,
+        cases=[script.GOLDEN_CASES[0]],
+        mode="mock",
+        runner=fake_runner,
+    )
+
+    assert summary["passed"] == 1
+    settings, client = captured[0]
+    assert settings.vlm_mock_mode is True
+    assert settings.vlm_mock_sidecar_dir == Path(script.DEFAULT_SAMPLES_DIR)
+    assert isinstance(client, MockVLMClient)
+    assert client.sidecar_dir == Path(script.DEFAULT_SAMPLES_DIR)
 
 
 def test_golden_set_real_mode_uses_real_settings_and_persistent_artifacts(

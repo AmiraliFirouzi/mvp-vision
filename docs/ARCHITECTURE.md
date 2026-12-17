@@ -2,13 +2,15 @@
 
 | | |
 |---|---|
-| نسخه سند | `0.27` — همگام با ADR-049 (برنامه ۶ فازی + گام ۱ تا ۱۴؛ سنجش پایداری چنداجرایی Golden Set و متریک‌های stability) |
-| آخرین به‌روزرسانی | 2026-12-17 |
+| نسخه سند | `0.28` — شروع مهاجرت به طرح جدید بدون آموزش (ADR-050/051)؛ تاریخچهٔ معماری پیاده‌شده تا گام ۱۴ (ADR-049) |
+| آخرین به‌روزرسانی | 2026-12-18 |
 | وضعیت پیاده‌سازی | [`PROGRESS.md`](./PROGRESS.md) |
 | تصمیم‌های معماری | [`DECISIONS.md`](./DECISIONS.md) |
 | سند تحویل سشن | [`HANDOFF.md`](./HANDOFF.md) |
 
 > این سند **نقشه** است، نه گزارش پیشرفت. اگر این سند با `PROGRESS.md` تناقض داشت، `PROGRESS.md` وضعیت واقعی را نشان می‌دهد و این سند باید اصلاح شود.
+>
+> **به‌روزرسانی 2026-12-18 (ADR-050):** سند `insurance-fraud-zero-training-mvp-plan.md` (محیط محلی: `C:\Users\ASUS\.opencode\plan\`) مرجع اصلی طرح جدید است: سامانهٔ آنلاین بلادرنگ بدون آموزش با ترتیب کلاسیک‌ها ← VLM-A (استخراج خنثی) ← ممیزی پایتون ← `EvidencePackage` ← VLM-B (تحلیل جامع) ← موتور سیاست (`policy.py`) ← `PublicResult` + `InternalResult`. بخش‌های زیر معماری پیاده‌سازی‌شدهٔ فعلی را توصیف می‌کنند که مرحله‌به‌مرحله به معماری هدف مهاجرت می‌کند؛ وضعیت مرحله‌ها در `PROGRESS.md` بخش «طرح جدید تشخیص تقلب بدون آموزش» ثبت می‌شود.
 
 ## ۱. هدف
 
@@ -257,7 +259,7 @@ class BasePixelForensicsDetector(ABC):
 - **بازرس بصری و یافته‌های L3 (ADR-031/036):** `VisualAnomaly` در `schemas.py` (۹ کد `DIGIT_TAMPERING`, `WHITE_OUT_ERASE`, `FONT_MISMATCH`, `NAME_FONT_MISMATCH`, `NUMERAL_SCRIPT_INCONSISTENCY`, `ALIGNMENT_ANOMALY`, `HANDWRITTEN_ALTERATION`, `STAMP_SIGNATURE_SUSPICIOUS`, `PRICE_UNREALISTIC`؛ شدت فقط `low|medium|high`)؛ پاسخ VLM شامل `visual_anomalies` است و هر مورد به `Finding` با کد `L3_<CODE>`، `layer=3` و `evidence` شامل `anomaly_code`/`location_hint` تبدیل می‌شود. یافته HIGH با هر یک از کدهای `L3_DIGIT_TAMPERING`، `L3_WHITE_OUT_ERASE`، `L3_FONT_MISMATCH`، `L3_NAME_FONT_MISMATCH` یا `L3_NUMERAL_SCRIPT_INCONSISTENCY` در `scoring.py` کف حکم `manual_review` می‌سازد. چک‌لیست بصری (ADR-036) شامل بررسی ناهمگونی فونت/وزن/اندازه/تراز نام صاحب سند/بیمه‌شده/کد ملی (`NAME_FONT_MISMATCH`) و یکدستی خط ارقام در کل سند شامل مبالغ/تعدادها (`NUMERAL_SCRIPT_INCONSISTENCY` با `location_hint` دقیق) است.
 - **قواعد prompt:** ✅ `SYSTEM_PROMPT` فارسی، VLM را صریحاً از جمع/ضرب/تفریق/تقسیم و هر محاسبه‌ای منع می‌کند، خروجی فقط `declared_total` چاپ‌شده روی سند را می‌خواند، قاعده ضدِ تصحیح خودکار ارقام دست‌کاری‌شده را الزامی می‌کند و فهرست بازرسی بصری اجباری (لکه سفید Paint، اختلاف فونت/تراز، دست‌نویس، قیمت نامعقول، مهر/امضای مشکوک) را برای `visual_anomalies` تعریف می‌کند. هر عدد محاسبه‌شده در گزارش نهایی از لایه ۴ می‌آید. مدل مطلع می‌شود که تاریخ ممکن است شمسی یا میلادی و اعداد/زبان سند فارسی یا انگلیسی باشد؛ `issue_date_raw` عیناً ثبت می‌شود و فیلدهای عددی با ارقام انگلیسی و بدون جداکننده هزارگان نوشته می‌شوند.
 - **روایت فارسی:** VLM فقط دربارهٔ مشاهدات بصری/سندی می‌نویسد (مهر نامرتب، بازنویسی تاریخ، تناقض نام فروشنده). گزارش عددی نهایی با قالب قطعی در `ReportComposer` ساخته می‌شود.
-- **Mock:** ✅ `MockVLMClient` — اگر فایل `{sha256(image_bytes)}.mock.json` در `sidecar_dir` وجود داشته باشد متن همان را برمی‌گرداند (خطای خواندن → `VLMError`)، وگرنه JSON قطعی با seed از هش فایل (`extraction` با `Decimal` سازگار با لایه ۴ + `narrative_fa` فارسی بدون رقم) می‌سازد؛ همیشه `mock=True` در گزارش ثبت می‌شود. تست‌ها فقط از mock استفاده می‌کنند.
+- **Mock (ADR-051):** ✅ `MockVLMClient` فقط سایدکار `{sha256(image_bytes)}.mock.json` را از `sidecar_dir` برمی‌گرداند؛ نبود پوشه/سایدکار یا خطای خواندن → `VLMError` (هیچ دادهٔ مالی ساختگی ساخته نمی‌شود) و لایه ۳ نرم `ERROR` می‌شود. ساخت کلاینت فقط از `vlm/factory.py::build_vlm_client(settings)` انجام می‌شود و `Settings.vlm_mock_sidecar_dir` (env: `FRAUDGUARD_VLM_MOCK_SIDECAR_DIR`، پیش‌فرض `samples`) مسیر سایدکارها را تعیین می‌کند؛ ارزیاب Golden Set هم در حالت Mock از همین factory استفاده می‌کند. در نبود سایدکار، لایه ۴ `SKIPPED` و امتیازدهی حداقل `MANUAL_REVIEW` می‌دهد (نه `approve`). همیشه `mock=True` در گزارش ثبت می‌شود. تست‌ها فقط از mock/sidecar یا کلاینت اسکریپت‌شده استفاده می‌کنند.
 
 ### لایه ۴ — ممیزی ریاضی قطعی و امتیازدهی تطبیقی
 

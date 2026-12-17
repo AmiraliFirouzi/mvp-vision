@@ -9,8 +9,8 @@ Run against the real VLM configured in .env (diagnostic, needs network):
 The evaluator runs every case with an isolated archive and checks the expected
 decision, document type, required findings and forbidden findings. It writes a
 JSON summary with overall/per-document-type precision and recall for the
-"flagged" (anything except approve) decision. In mock mode it uses the
-deterministic ``MockVLMClient(sidecar_dir=samples)`` (no network) and temporary
+"flagged" (anything except approve) decision. In mock mode it uses the shared
+client factory with ``vlm_mock_sidecar_dir=samples`` (no network) and temporary
 artifacts; in real mode it uses ``Settings()`` (or ``--model`` override) and
 keeps ``report.json``/``vlm_raw.json`` under ``--artifacts`` for inspection.
 Exit code is 0 only when all cases pass.
@@ -31,7 +31,7 @@ from fraudguard.config import Settings, missing_vlm_fields
 from fraudguard.logs import redact_secrets, register_secret
 from fraudguard.pipeline import run_analysis
 from fraudguard.schemas import AnalysisReport, AnalysisRequest
-from fraudguard.vlm.mock import MockVLMClient
+from fraudguard.vlm.factory import build_vlm_client
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_SAMPLES_DIR = ROOT / "samples"
@@ -176,10 +176,11 @@ def _evaluate_case(
         settings = Settings(
             _env_file=None,
             vlm_mock_mode=True,
+            vlm_mock_sidecar_dir=samples_dir,
             artifacts_dir=artifacts_dir / case_id,
             archive_path=archive_path,
         )
-        client = MockVLMClient(sidecar_dir=samples_dir)
+        client = build_vlm_client(settings)
     if mode == "real" and "real_required_findings" in case:
         required = set(case["real_required_findings"])
     else:
