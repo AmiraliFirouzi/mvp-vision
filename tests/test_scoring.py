@@ -396,6 +396,52 @@ def test_non_financial_document_with_high_forgery_is_rejected() -> None:
     assert result.decision is Decision.REJECT
 
 
+def test_layer3_visual_finding_directly_affects_weighted_score() -> None:
+    result = scoring.score(
+        _layer0(),
+        _layer1(),
+        _layer2(),
+        _layer3(
+            findings=[
+                _finding(Severity.HIGH, layer=3, code="L3_WHITE_OUT_ERASE"),
+            ]
+        ),
+        _layer4(),
+        _settings(),
+    )
+    # 0.20 * 75 = 15.0, floored to MANUAL_REVIEW by the L3 tampering rule.
+    assert result.risk_score == 15.0
+    assert result.risk_level is RiskLevel.LOW
+    assert result.decision is Decision.MANUAL_REVIEW
+
+
+@pytest.mark.parametrize("code", ["L3_DIGIT_TAMPERING", "L3_WHITE_OUT_ERASE"])
+def test_high_l3_tampering_floors_decision_to_manual_review(code: str) -> None:
+    result = scoring.score(
+        _layer0(),
+        _layer1(),
+        _layer2(),
+        _layer3(findings=[_finding(Severity.HIGH, layer=3, code=code)]),
+        _layer4(),
+        _settings(),
+    )
+    assert result.decision is Decision.MANUAL_REVIEW
+
+
+def test_medium_l3_tampering_does_not_floor_decision() -> None:
+    result = scoring.score(
+        _layer0(),
+        _layer1(metadata_state=MetadataState.STRIPPED_UNKNOWN),
+        _layer2(),
+        _layer3(findings=[_finding(Severity.MEDIUM, layer=3, code="L3_FONT_MISMATCH")]),
+        _layer4(),
+        _settings(),
+    )
+    # 0.26 * 45 = 11.7 < 25 and no hard floor for MEDIUM L3 anomaly.
+    assert result.risk_score == 11.7
+    assert result.decision is Decision.APPROVE
+
+
 def test_unavailable_layer1_falls_back_to_base_weights() -> None:
     result = scoring.score(
         _layer0(),

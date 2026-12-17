@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, Self
+from typing import Any, Literal, Self
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -208,6 +208,24 @@ class InvoiceExtraction(StrictModel):
     declared_total: Decimal | None = None
     stamps: list[str] = Field(default_factory=list)
     handwritten: bool = False
+
+
+class VisualAnomaly(StrictModel):
+    """One structured visual-forensics observation claimed by the VLM (layer 3)."""
+
+    code: Literal[
+        "DIGIT_TAMPERING",
+        "WHITE_OUT_ERASE",
+        "FONT_MISMATCH",
+        "ALIGNMENT_ANOMALY",
+        "HANDWRITTEN_ALTERATION",
+        "STAMP_SIGNATURE_SUSPICIOUS",
+        "PRICE_UNREALISTIC",
+    ]
+    severity: Literal["low", "medium", "high"]
+    title_fa: str
+    detail_fa: str
+    location_hint: str | None = None
 
 
 class Layer3Report(StrictModel):

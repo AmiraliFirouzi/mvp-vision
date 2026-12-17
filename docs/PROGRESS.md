@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | آخرین به‌روزرسانی | 2026-12-17 |
-| قدم فعال | برنامه ۶ فازی `docs/PENDING_FIXES.md` — **Phase 1 (ADR-029) و Phase 2 (ADR-030) کامل**؛ ۴۱۱ تست سبز |
-| وضعیت کلی | ۴۱۱ تست سبز (+۱ integration deselected): Phase 1 (کف حکم Fail-Safe + حذف جمع همه‌یا‌هیچ + متن دقیق گزارش، ADR-029) و Phase 2 (اسناد متنوع بیمه: `DocumentType`، فیلدهای مالی چندسطحی `subtotal`/`discount`/`tax_and_fees`/`insurance_share`/`payable_total`، سهم ردیف، معادلات چندسطحی L4 و سند غیرمالی با `L4_NON_FINANCIAL_DOCUMENT`، ADR-030)؛ ریپوی عمومی GitHub: `AmiraliFirouzi/mvp-vision` |
+| قدم فعال | برنامه ۶ فازی `docs/PENDING_FIXES.md` — **Phase 1 (ADR-029)، Phase 2 (ADR-030) و Phase 3 (ADR-031) کامل**؛ ۴۲۵ تست سبز |
+| وضعیت کلی | ۴۲۵ تست سبز (+۱ integration deselected): Phase 1 (کف حکم Fail-Safe + حذف جمع همه‌یا‌هیچ + متن دقیق گزارش، ADR-029)، Phase 2 (اسناد متنوع بیمه: `DocumentType`، فیلدهای مالی چندسطحی، سهم ردیف، معادلات L4 و سند غیرمالی، ADR-030) و Phase 3 (VLM بازرس بصری: `VisualAnomaly` → یافته‌های `L3_*`، context کامل L0+L1+L2، prompt ضدتصحیح، `vlm_max_tokens=2048`/timeout 60، `.env.example` با Gemini، ADR-031)؛ ریپوی عمومی GitHub: `AmiraliFirouzi/mvp-vision` |
 
 راهنما: ✅ Done · 🟡 In Progress · ⬜ Todo · ⛔ Blocked
 
@@ -122,7 +122,7 @@
 |---|---|---|---|---|
 | Phase 1 (P0) | کف حکم Fail-Safe + حذف جمع همه‌یا‌هیچ + متن دقیق گزارش (ADR-029) | `scoring.py`, `layers/layer4_audit.py`, `report.py` | +۱۴ تست در `test_scoring.py`, `test_layer4_audit.py`, `test_report.py`, `test_pipeline_e2e.py` — مجموع ۳۹۲ passed | ✅ Done |
 | Phase 2 (P1) | اسناد متنوع بیمه (داروخانه/بیمارستان/تعمیرگاه/پلیس) + `DocumentType` + معادلات چندسطحی L4 (ADR-030) | `schemas.py`, `layers/layer4_audit.py`, `layers/layer3_vlm.py`, `vlm/mock.py`, `scoring.py` | +۱۹ تست در `test_schemas.py`, `test_layer4_audit.py`, `test_layer3_vlm.py`, `test_vlm.py`, `test_scoring.py`, `test_pipeline_e2e.py` — مجموع ۴۱۱ passed | ✅ Done |
-| Phase 3 (P1) | VLM بازرس بصری: `VisualAnomaly`، context کامل L0+L1+L2، prompt ضدتصحیح، `vlm_max_tokens`/timeout (ADR-031) | `schemas.py`, `pipeline.py`, `layers/layer3_vlm.py`, `config.py`, `.env.example`, `vlm/openai_compatible.py`, `scoring.py` | طبق `PENDING_FIXES.md` | ⬜ |
+| Phase 3 (P1) | VLM بازرس بصری: `VisualAnomaly`، context کامل L0+L1+L2، prompt ضدتصحیح، `vlm_max_tokens`/timeout (ADR-031) | `schemas.py`, `pipeline.py`, `layers/layer3_vlm.py`, `config.py`, `.env.example`, `vlm/openai_compatible.py`, `vlm/mock.py`, `scoring.py` | +۱۴ تست در `test_schemas.py`, `test_config.py`, `test_vlm.py`, `test_layer3_vlm.py`, `test_scoring.py`, `test_pipeline_e2e.py` و به‌روزرسانی `test_app.py` — مجموع ۴۲۵ passed | ✅ Done |
 | Phase 4 (P2) | `DocumentErasureDetector` + fusion سه‌سیگناله + آستانه ۰٫۴۰ و فیلتر نسبت ابعاد (ADR-032) | `pixel/inpaint.py`, `pixel/fusion.py`, `layers/layer2_pixel.py` | طبق `PENDING_FIXES.md` | ⬜ |
 | Phase 5 (P2) | EXIF Thumbnail Mismatch در L1 + expander اختیاری ادعای کاربر در UI (ADR-033) | `layers/layer1_metadata.py`, `app.py` | طبق `PENDING_FIXES.md` | ⬜ |
 | Phase 6 (J4+J6) | ۴ نمونه دمو واقع‌گرایانه + `scripts/make_demo_samples.py` + `test_demo_samples.py` + به‌روزرسانی اسناد | `scripts/`, `samples/`, `tests/`, `docs/` | طبق `PENDING_FIXES.md` | ⬜ |
@@ -208,5 +208,7 @@
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | Phase 1 (ADR-029) |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest -o addopts="-m 'not integration'" -q` | **411 passed, 1 deselected** in 9.78s | Phase 2 (P1، ADR-030): `DocumentType` و فیلدهای مالی چندسطحی، نسخه داروخانه سالم/دست‌کاری‌شده، فاکتور مالیات‌دار سالم، معادله جایگزین، ناسازگاری سهم ردیف، گزارش پلیس → `manual_review`، نرمال‌سازی مبالغ جدید L3، خروجی جدید Mock، کف حکم سند غیرمالی و رد با جعل HIGH |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | Phase 2 (ADR-030) |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest -o addopts="-m 'not integration'" -q` | **425 passed, 1 deselected** in 10.08s | Phase 3 (P1، ADR-031): `VisualAnomaly` و تبدیل به `L3_*`، prompt ضدتصحیح و چک‌لیست بصری، context کامل L0+L1+L2 (EXIF/editor markers/پیام‌رسان/ناهنجاری زمانی + pixel_risk و موقعیت hotspot)، `vlm_max_tokens=2048`/timeout 60، اثر مستقیم L3 در امتیاز و کف `manual_review`، رگرسیون scripted لکه سفید Paint |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | Phase 3 (ADR-031) |
 
 > پس از هر قدم، یک ردیف جدید با خروجی خلاصه pytest اضافه شود (تعداد passed/failed و زمان).

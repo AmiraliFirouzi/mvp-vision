@@ -23,10 +23,12 @@ from fraudguard.schemas import (
     Decision,
     Hotspot,
     Layer0Report,
+    Layer1Report,
     Layer2Report,
     LayerStatus,
     MetadataState,
     RiskLevel,
+    TimestampAnomaly,
 )
 from fraudguard.vlm.base import VLMClient, VLMError
 from fraudguard.vlm.openai_compatible import OpenAICompatibleVLMClient
@@ -743,6 +745,7 @@ def test_real_client_is_built_from_settings(
             model: str,
             timeout: float,
             max_retries: int,
+            max_tokens: int,
         ) -> None:
             captured.update(
                 base_url=base_url,
@@ -750,6 +753,7 @@ def test_real_client_is_built_from_settings(
                 model=model,
                 timeout=timeout,
                 max_retries=max_retries,
+                max_tokens=max_tokens,
             )
             self.model = model
 
@@ -772,6 +776,7 @@ def test_real_client_is_built_from_settings(
         vlm_model="test-model",
         vlm_timeout_seconds=12.5,
         vlm_max_retries=0,
+        vlm_max_tokens=3072,
     )
 
     report = run_analysis(_request(), settings=settings, run_id="run-real", today=TODAY)
@@ -782,6 +787,7 @@ def test_real_client_is_built_from_settings(
         "model": "test-model",
         "timeout": 12.5,
         "max_retries": 0,
+        "max_tokens": 3072,
     }
     assert report.layer3.status is LayerStatus.OK
     assert report.layer3.model == "test-model"
@@ -846,10 +852,12 @@ def test_injected_client_receives_context_and_png_mime(tmp_path: Path) -> None:
     assert call["image_bytes"] == png
     assert call["mime_type"] == "image/png"
     user_prompt = call["user_prompt"]
-    assert "خلاصه شواهد لایه‌های ۰ و ۲" in user_prompt
+    assert "خلاصه شواهد لایه‌های ۰، ۱ و ۲" in user_prompt
     quality_line = "- کیفیت تصویر: وضوح تصویر قابل قبول است. سند مشابهی در آرشیو پیدا نشد."
     assert quality_line in user_prompt
     assert "- تحلیل پیکسلی:" in user_prompt
+    assert "- متادیتا:" in user_prompt
+    assert "وضعیت متادیتا=stripped_unknown" in user_prompt
 
 
 def test_invalid_image_raises_without_side_effects(tmp_path: Path) -> None:
@@ -915,15 +923,108 @@ def test_scoring_settings_are_passed_through(tmp_path: Path) -> None:
     assert report.decision is Decision.MANUAL_REVIEW
 
 
-def test_vlm_context_does_not_leak_suspicious_region_count() -> None:
+def test_vlm_context_includes_metadata_and_hotspot_locations() -> None:
     layer0 = Layer0Report(blur_score=200.0, is_blurry=False, phash_hex="0" * 16)
-    layer2 = Layer2Report(hotspots=[Hotspot(bbox=(1, 2, 3, 4), score=70.0, method="fusion")])
+    layer1 = Layer1Report(
+        metadata_state=MetadataState.EDITED,
+        exif={"Make": "Canon", "Model": "EOS R6", "Software": "Adobe Photoshop 25.0"},
+        editor_markers=["Adobe Photoshop"],
+        messenger_markers=["WhatsApp"],
+        timestamp_anomalies=[
+            TimestampAnomaly(
+                field="DateTimeOriginal",
+                value="2030:01:01 00:00:00",
+                reason_fa="زمان در آینده است",
+            )
+        ],
+    )
+    layer2 = Layer2Report(
+        hotspots=[Hotspot(bbox=(10, 10, 40, 30), score=70.0, method="fusion")],
+        pixel_risk=64.5,
+    )
 
-    context = pipeline._build_vlm_context(layer0, layer2)
+    context = pipeline._build_layer3_context(
+        layer0, layer1, layer2, image_size=(200, 200)
+    )
 
     assert "ناحیه مشکوک" not in context
-    assert "1 " not in context
     assert "الگوی ناهمگن موضعی" in context
+    assert "pixel_risk=64.50" in context
+    assert "بالا-چپ" in context
+    assert "خودت این نواحی" in context
+    assert "وضعیت متادیتا=edited" in context
+    assert "دوربین=Canon EOS R6" in context
+    assert "نرم‌افزار=Adobe Photoshop 25.0" in context
+    assert "نشانه‌های ویرایش=Adobe Photoshop" in context
+    assert "نشانه‌های پیام‌رسان=WhatsApp" in context
+    assert "DateTimeOriginal: زمان در آینده است" in context
+
+
+def test_pipeline_sends_layer1_exif_and_editor_markers_to_vlm(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    img = Image.new("RGB", (360, 260), "white")
+    draw = ImageDraw.Draw(img)
+    draw.rectangle([10, 10, 349, 249], outline="black", width=3)
+    for index in range(6):
+        y = 50 + index * 30
+        draw.line([(30, y), (330, y)], fill="black", width=2)
+        draw.rectangle([30, y - 14, 120, y - 4], fill="black")
+    exif = Image.Exif()
+    exif[271] = "Canon"
+    exif[272] = "EOS R6"
+    exif[305] = "Adobe Photoshop 25.0"
+    buffer = io.BytesIO()
+    img.save(buffer, format="JPEG", quality=95, exif=exif)
+    client = _ScriptedClient(_payload())
+
+    report = run_analysis(
+        AnalysisRequest(file_bytes=buffer.getvalue(), claim_id="CLM-EXIF"),
+        settings=settings,
+        client=client,
+        run_id="run-exif-context",
+        today=TODAY,
+    )
+
+    assert report.layer1.metadata_state is MetadataState.EDITED
+    assert "Adobe Photoshop" in report.layer1.editor_markers
+    user_prompt = client.calls[0]["user_prompt"]
+    assert "Adobe Photoshop" in user_prompt
+    assert "Canon EOS R6" in user_prompt
+    assert "وضعیت متادیتا=edited" in user_prompt
+
+
+def test_scripted_white_out_erase_anomaly_never_approves(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    payload = json.loads(_payload())
+    payload["visual_anomalies"] = [
+        {
+            "code": "WHITE_OUT_ERASE",
+            "severity": "high",
+            "title_fa": "لکه سفید پاک‌کن روی رقم",
+            "detail_fa": "لکه سفید روی رقم دوم جدول دیده می‌شود.",
+            "location_hint": "ردیف دوم، ستون قیمت کل",
+        }
+    ]
+    client = _ScriptedClient(json.dumps(payload, ensure_ascii=False))
+
+    report = run_analysis(
+        _request(),
+        settings=settings,
+        client=client,
+        run_id="run-white-out",
+        today=TODAY,
+    )
+
+    assert report.layer4.math_ok is True
+    assert report.layer4.findings == []
+    finding = next(f for f in report.findings if f.code == "L3_WHITE_OUT_ERASE")
+    assert finding.layer == 3
+    assert finding.severity.value == "high"
+    assert report.decision is Decision.MANUAL_REVIEW
+    assert report.decision is not Decision.APPROVE
+    assert report.risk_score > 0.0
+    assert "بررسی دستی" in report.plain_report_fa
+    assert "لکه سفید پاک‌کن روی رقم" in report.plain_report_fa
 
 
 def test_injected_archive_instance_is_used(tmp_path: Path) -> None:

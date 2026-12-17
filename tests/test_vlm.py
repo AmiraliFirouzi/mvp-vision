@@ -145,6 +145,7 @@ def test_mock_client_totals_are_consistent() -> None:
     assert Decimal(str(raw["subtotal"])) == Decimal(str(raw["declared_total"]))
     assert Decimal(str(raw["payable_total"])) == Decimal(str(raw["declared_total"]))
     assert all(item.insurance_share is None and item.patient_share is None for item in items)
+    assert payload["visual_anomalies"] == []
 
 
 class _FakeCompletions:
@@ -199,6 +200,8 @@ def test_openai_client_passes_expected_request() -> None:
     assert call["model"] == "test-model"
     assert call["response_format"] == {"type": "json_object"}
     assert call["temperature"] == 0
+    assert call["max_tokens"] == 2048
+    assert client.max_tokens == 2048
     messages = call["messages"]
     assert isinstance(messages, list)
     assert messages[0] == {"role": "system", "content": "sys"}
@@ -211,6 +214,19 @@ def test_openai_client_passes_expected_request() -> None:
         "type": "image_url",
         "image_url": {"url": f"data:image/png;base64,{encoded}"},
     }
+
+
+def test_openai_client_passes_custom_max_tokens() -> None:
+    fake, completions = _fake_sdk(content="{}")
+    client = OpenAICompatibleVLMClient(
+        base_url="https://example.invalid/v1",
+        api_key="k",
+        model="m",
+        max_tokens=4096,
+        client=fake,
+    )
+    _complete_openai(client)
+    assert completions.calls[0]["max_tokens"] == 4096
 
 
 def test_openai_client_none_content_raises_vlm_error() -> None:

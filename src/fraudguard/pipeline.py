@@ -32,6 +32,7 @@ from fraudguard.schemas import (
     AnalysisReport,
     AnalysisRequest,
     Finding,
+    Hotspot,
     InvoiceExtraction,
     Layer0Report,
     Layer1Report,
@@ -73,6 +74,7 @@ def _build_vlm_client(settings: Settings) -> VLMClient:
         model=settings.vlm_model,
         timeout=settings.vlm_timeout_seconds,
         max_retries=settings.vlm_max_retries,
+        max_tokens=settings.vlm_max_tokens,
     )
 
 
@@ -97,7 +99,28 @@ def _fallback_layer3(client: VLMClient) -> Layer3Report:
     return Layer3Report(status=LayerStatus.ERROR, model=client.model, mock=client.is_mock)
 
 
-def _build_vlm_context(layer0: Layer0Report, layer2: Layer2Report) -> str:
+def _hotspot_location(
+    hotspot: Hotspot, image_size: tuple[int, int] | None
+) -> str:
+    x, y, w, h = hotspot.bbox
+    if image_size is None or image_size[0] <= 0 or image_size[1] <= 0:
+        return f"کادر ({x}, {y}, {w}, {h})"
+    width, height = image_size
+    cx = x + w / 2
+    cy = y + h / 2
+    vertical = "بالا" if cy < height / 3 else ("پایین" if cy > 2 * height / 3 else "میانه")
+    horizontal = "چپ" if cx < width / 3 else ("راست" if cx > 2 * width / 3 else "میانه")
+    label = f"{vertical}-{horizontal}" if not (vertical == horizontal == "میانه") else "میانه"
+    return f"{label} (کادر {x}, {y}, {w}, {h})"
+
+
+def _build_layer3_context(
+    layer0: Layer0Report,
+    layer1: Layer1Report,
+    layer2: Layer2Report,
+    *,
+    image_size: tuple[int, int] | None = None,
+) -> str:
     if layer0.status is LayerStatus.ERROR:
         quality = "بررسی کیفیت تصویر انجام نشد."
     else:
@@ -106,15 +129,62 @@ def _build_vlm_context(layer0: Layer0Report, layer2: Layer2Report) -> str:
             quality += " سند مشابه در آرشیو پیدا شد."
         else:
             quality += " سند مشابهی در آرشیو پیدا نشد."
+
+    if layer1.status is LayerStatus.ERROR:
+        metadata = "بررسی متادیتا انجام نشد."
+    else:
+        camera = " ".join(
+            part
+            for part in (
+                layer1.exif.get("Make", "").strip(),
+                layer1.exif.get("Model", "").strip(),
+            )
+            if part
+        )
+        parts = [f"وضعیت متادیتا={layer1.metadata_state.value}"]
+        parts.append(f"دوربین={camera}" if camera else "دوربین=نامشخص")
+        software = layer1.exif.get("Software", "").strip()
+        if software:
+            parts.append(f"نرم‌افزار={software}")
+        parts.append(
+            "نشانه‌های ویرایش="
+            + (", ".join(layer1.editor_markers) if layer1.editor_markers else "ندارد")
+        )
+        parts.append(
+            "نشانه‌های پیام‌رسان="
+            + (", ".join(layer1.messenger_markers) if layer1.messenger_markers else "ندارد")
+        )
+        if layer1.timestamp_anomalies:
+            parts.append(
+                "ناهنجاری‌های زمانی="
+                + "; ".join(
+                    f"{anomaly.field}: {anomaly.reason_fa}"
+                    for anomaly in layer1.timestamp_anomalies
+                )
+            )
+        metadata = "؛ ".join(parts)
+
     if layer2.status is LayerStatus.ERROR:
         pixel = "تحلیل پیکسلی انجام نشد."
     elif layer2.hotspots:
-        # Deliberately no count or "suspicious region" wording (ADR-028):
-        # leading the VLM with the number of flagged regions biases extraction.
-        pixel = "تحلیل پیکسلی الگوی ناهمگن موضعی گزارش کرد."
+        locations = "، ".join(
+            _hotspot_location(hotspot, image_size) for hotspot in layer2.hotspots
+        )
+        pixel = (
+            f"pixel_risk={layer2.pixel_risk:.2f}؛ الگوی ناهمگن موضعی در این موقعیت‌های "
+            f"تقریبی گزارش شد: {locations}. خودت این نواحی از تصویر را با دقت بصری "
+            "بررسی کن؛ این فقط یک سرنخ است و به‌تنهایی حکم نیست."
+        )
     else:
-        pixel = "تحلیل پیکسلی ناحیه مشکوکی پیدا نکرد."
-    return f"- کیفیت تصویر: {quality}\n- تحلیل پیکسلی: {pixel}"
+        pixel = (
+            f"pixel_risk={layer2.pixel_risk:.2f}؛ "
+            "تحلیل پیکسلی الگوی ناهمگن موضعی پیدا نکرد."
+        )
+    return (
+        f"- کیفیت تصویر: {quality}\n"
+        f"- متادیتا: {metadata}\n"
+        f"- تحلیل پیکسلی: {pixel}"
+    )
 
 
 def _decimal_text(value: object) -> str | None:
@@ -247,7 +317,9 @@ def run_analysis(
         layer2 = _fallback_layer2()
     duration2 = _elapsed_ms(started)
 
-    context = _build_vlm_context(layer0, layer2)
+    context = _build_layer3_context(
+        layer0, layer1, layer2, image_size=(info.width, info.height)
+    )
     started = time.perf_counter()
     try:
         layer3 = layer3_vlm.analyze(

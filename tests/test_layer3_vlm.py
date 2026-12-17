@@ -182,9 +182,19 @@ def test_analyze_prompt_contents() -> None:
     assert "payable_total" in system_prompt
     assert "patient_share" in system_prompt
     assert "police_report" in system_prompt
+    assert "visual_anomalies" in system_prompt
+    assert "تایپیست اصلاح‌گر" in system_prompt
+    assert "هرگز آن را در ذهنت کامل نکن" in system_prompt
+    assert "WHITE_OUT_ERASE" in system_prompt
+    assert "DIGIT_TAMPERING" in system_prompt
+    assert "FONT_MISMATCH" in system_prompt
+    assert "ALIGNMENT_ANOMALY" in system_prompt
+    assert "HANDWRITTEN_ALTERATION" in system_prompt
+    assert "STAMP_SIGNATURE_SUSPICIOUS" in system_prompt
+    assert "PRICE_UNREALISTIC" in system_prompt
     user_prompt = call["user_prompt"]
     assert isinstance(user_prompt, str)
-    assert "خلاصه شواهد لایه‌های ۰ و ۲" in user_prompt
+    assert "خلاصه شواهد لایه‌های ۰، ۱ و ۲" in user_prompt
     assert context in user_prompt
 
 
@@ -195,7 +205,7 @@ def test_analyze_without_context_omits_context_section() -> None:
 
     user_prompt = client.calls[0]["user_prompt"]
     assert isinstance(user_prompt, str)
-    assert "خلاصه شواهد لایه‌های ۰ و ۲" not in user_prompt
+    assert "خلاصه شواهد لایه‌های ۰، ۱ و ۲" not in user_prompt
 
 
 def test_analyze_normalizes_formatted_money_strings_without_repair() -> None:
@@ -292,6 +302,73 @@ def test_analyze_normalizes_extended_money_fields_without_repair() -> None:
     item = extraction.items[0]
     assert item.insurance_share == 140000
     assert item.patient_share == 60000
+
+
+def test_analyze_converts_visual_anomalies_to_findings() -> None:
+    base = json.loads(_valid_payload())
+    base["visual_anomalies"] = [
+        {
+            "code": "WHITE_OUT_ERASE",
+            "severity": "high",
+            "title_fa": "لکه سفید پاک‌کن روی رقم",
+            "detail_fa": "لکه سفید روی رقم دوم دیده می‌شود.",
+            "location_hint": "ردیف دوم، ستون قیمت کل",
+        },
+        {
+            "code": "FONT_MISMATCH",
+            "severity": "medium",
+            "title_fa": "اختلاف فونت رقم",
+            "detail_fa": "ضخامت رقم آخر متفاوت است.",
+            "location_hint": None,
+        },
+    ]
+    client = _ScriptedClient([json.dumps(base, ensure_ascii=False)])
+
+    report = analyze(b"img", client=client)
+
+    assert report.status is LayerStatus.OK
+    assert report.extraction is not None
+    assert [finding.code for finding in report.findings] == [
+        "L3_WHITE_OUT_ERASE",
+        "L3_FONT_MISMATCH",
+    ]
+    first, second = report.findings
+    assert first.layer == 3
+    assert first.severity.value == "high"
+    assert first.title_fa == "لکه سفید پاک‌کن روی رقم"
+    assert first.evidence["location_hint"] == "ردیف دوم، ستون قیمت کل"
+    assert second.severity.value == "medium"
+    assert "location_hint" not in second.evidence
+    assert Layer3Report.model_validate_json(report.model_dump_json()) == report
+
+
+def test_analyze_visual_anomaly_critical_severity_triggers_repair() -> None:
+    invalid = json.loads(_valid_payload())
+    invalid["visual_anomalies"] = [
+        {
+            "code": "WHITE_OUT_ERASE",
+            "severity": "critical",
+            "title_fa": "x",
+            "detail_fa": "y",
+        }
+    ]
+    client = _ScriptedClient(
+        [json.dumps(invalid, ensure_ascii=False), _valid_payload("روایت ترمیم‌شده")]
+    )
+
+    report = analyze(b"img", client=client)
+
+    assert report.status is LayerStatus.OK
+    assert report.narrative_fa == "روایت ترمیم‌شده"
+    assert report.findings == []
+    assert len(client.calls) == 2
+
+
+def test_analyze_absent_visual_anomalies_defaults_to_empty() -> None:
+    client = _ScriptedClient([_valid_payload()])
+    report = analyze(b"img", client=client)
+    assert report.status is LayerStatus.OK
+    assert report.findings == []
 
 
 def test_analyze_unparseable_money_string_still_requests_repair() -> None:

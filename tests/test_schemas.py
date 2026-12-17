@@ -31,6 +31,7 @@ from fraudguard.schemas import (
     RiskLevel,
     Severity,
     TimestampAnomaly,
+    VisualAnomaly,
 )
 
 PHASH = "0123456789abcdef"
@@ -531,6 +532,56 @@ def test_extended_invoice_models_defaults_and_round_trip() -> None:
 def test_extended_invoice_models_reject_invalid_values(payload: dict[str, object]) -> None:
     with pytest.raises(ValidationError):
         InvoiceExtraction.model_validate(payload)
+
+
+def test_visual_anomaly_round_trip_and_defaults() -> None:
+    anomaly = VisualAnomaly(
+        code="WHITE_OUT_ERASE",
+        severity="high",
+        title_fa="لکه سفید پاک‌کن",
+        detail_fa="لکه سفید روی رقم دوم دیده می‌شود.",
+    )
+    assert anomaly.location_hint is None
+    restored = VisualAnomaly.model_validate_json(anomaly.model_dump_json())
+    assert restored == anomaly
+
+    with_hint = VisualAnomaly(
+        code="DIGIT_TAMPERING",
+        severity="medium",
+        title_fa="اختلاف فونت",
+        detail_fa="ضخامت رقم آخر متفاوت است.",
+        location_hint="ردیف اول، ستون قیمت کل",
+    )
+    assert with_hint.location_hint == "ردیف اول، ستون قیمت کل"
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {
+            "code": "NOT_A_CODE",
+            "severity": "high",
+            "title_fa": "x",
+            "detail_fa": "y",
+        },
+        {
+            "code": "WHITE_OUT_ERASE",
+            "severity": "critical",
+            "title_fa": "x",
+            "detail_fa": "y",
+        },
+        {
+            "code": "WHITE_OUT_ERASE",
+            "severity": "high",
+            "title_fa": "x",
+            "detail_fa": "y",
+            "extra": 1,
+        },
+    ],
+)
+def test_visual_anomaly_rejects_invalid_payload(payload: dict[str, object]) -> None:
+    with pytest.raises(ValidationError):
+        VisualAnomaly.model_validate(payload)
 
 
 def test_analysis_report_round_trip() -> None:

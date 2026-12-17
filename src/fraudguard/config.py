@@ -29,8 +29,9 @@ class Settings(BaseSettings):
     vlm_base_url: str = ""
     vlm_api_key: str | None = None
     vlm_model: str = ""
-    vlm_timeout_seconds: float = 30.0
+    vlm_timeout_seconds: float = 60.0
     vlm_max_retries: int = 1
+    vlm_max_tokens: int = 2048
     weights_base: dict[str, float] = Field(
         default_factory=lambda: {"l1": 0.20, "l2": 0.25, "l3": 0.20, "l4": 0.35}
     )

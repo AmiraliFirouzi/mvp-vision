@@ -198,8 +198,9 @@ def _run_app(
                 base_url: str,
                 api_key: str,
                 model: str,
-                timeout: float = 30.0,
+                timeout: float = 60.0,
                 max_retries: int = 1,
+                max_tokens: int = 2048,
                 client: object | None = None,
             ) -> None:
                 if real_client_capture is not None:
@@ -209,6 +210,7 @@ def _run_app(
                         model=model,
                         timeout=timeout,
                         max_retries=max_retries,
+                        max_tokens=max_tokens,
                     )
                 self.model = model
 
@@ -858,8 +860,9 @@ def test_real_dotenv_scripted_client_reports_reasons_duplicate_and_hides_key(
         "base_url": "https://example.invalid/v1",
         "api_key": secret,
         "model": "gemini-test-model",
-        "timeout": 30.0,
+        "timeout": 60.0,
         "max_retries": 1,
+        "max_tokens": 2048,
     }
     raw_json, data = _json_code(at)
     joined = _markdown(at)

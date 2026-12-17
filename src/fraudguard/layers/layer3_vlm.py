@@ -12,14 +12,32 @@ import logging
 import re
 import time
 
+from pydantic import Field
+
 from fraudguard.persian import parse_money
-from fraudguard.schemas import InvoiceExtraction, Layer3Report, LayerStatus, StrictModel
+from fraudguard.schemas import (
+    Finding,
+    InvoiceExtraction,
+    Layer3Report,
+    LayerStatus,
+    Severity,
+    StrictModel,
+    VisualAnomaly,
+)
 from fraudguard.vlm.base import VLMClient, VLMError
 
 logger = logging.getLogger(__name__)
 
-SYSTEM_PROMPT = """تو یک بازرس دقیق فاکتورهای بیمه هستی.
-تصویر سند را بررسی کن و فقط یک شیء JSON معتبر برگردان؛ هیچ متن دیگری ننویس.
+SYSTEM_PROMPT = """تو بازرس ارشد کشف جعل و کارشناس استخراج دقیق اسناد بیمه هستی.
+تصویر سند را هم برای استخراج ساختاریافته و هم برای بازرسی بصری جرم‌شناسی بررسی کن و فقط یک
+شیء JSON معتبر برگردان؛ هیچ متن دیگری ننویس.
+
+قاعده طلایی ضدِ تصحیح خودکار (حیاتی):
+«تو بازرس کشف جعل هستی، نه تایپیست اصلاح‌گر! هر رقم را دقیقاً همان‌طور که چاپ یا دست‌کاری شده
+بخوان. اگر رقمی ناقص است (مثلاً 34,000,00 که یک صفرش پاک شده)، هرگز آن را در ذهنت کامل نکن و
+با ستون‌های دیگر هم‌خوان نکن! اگر ضرب تعداد در فی با قیمت کل نمی‌خواند
+(مثلاً 3150000 × 1 = 31,500,000)، هر دو عدد را عیناً همان‌طور که روی کاغذ است ثبت کن تا موتور
+ریاضی مچ جاعل را بگیرد.»
 
 ساختار JSON خروجی:
 {
@@ -48,6 +66,16 @@ SYSTEM_PROMPT = """تو یک بازرس دقیق فاکتورهای بیمه ه�
     "stamps": ["مهرها یا امضاهای دیده‌شده روی سند"],
     "handwritten": false
   },
+  "visual_anomalies": [
+    {
+      "code": "یکی از DIGIT_TAMPERING، WHITE_OUT_ERASE، FONT_MISMATCH، ALIGNMENT_ANOMALY،
+               HANDWRITTEN_ALTERATION، STAMP_SIGNATURE_SUSPICIOUS، PRICE_UNREALISTIC",
+      "severity": "low یا medium یا high (هرگز critical)",
+      "title_fa": "عنوان کوتاه فارسی",
+      "detail_fa": "توضیح دقیق مشاهده بصری بدون هیچ محاسبه عددی",
+      "location_hint": "موقعیت تقریبی روی سند یا null"
+    }
+  ],
   "narrative_fa": "روایت کوتاه فارسی از مشاهدات بصری سند"
 }
 
@@ -69,9 +97,23 @@ SYSTEM_PROMPT = """تو یک بازرس دقیق فاکتورهای بیمه ه�
   روی سند چاپ شده‌اند بخوان؛ وگرنه null بگذار و هیچ‌کدام را حساب نکن.
 - در نسخه‌های داروخانه، سهم سازمان بیمه‌گر و سهم بیمار هر ردیف را به ترتیب در
   insurance_share و patient_share همان ردیف ثبت کن.
+- فهرست بازرسی بصری اجباری برای visual_anomalies — روی تصویر این موارد را با دقت بگرد:
+  ۱. لکه سفید یا خاکستری ناهمرنگ با کاغذ اطراف اعداد (پاک کردن رقم در Paint یا با لاک
+     غلط‌گیر) → کد WHITE_OUT_ERASE با شدت high.
+  ۲. تفاوت فونت، ضخامت، رنگ یا تراز یک رقم نسبت به ارقام کناری → کد DIGIT_TAMPERING یا
+     FONT_MISMATCH با شدت high؛ برای ناهم‌ترازی ردیف یا ستون → کد ALIGNMENT_ANOMALY.
+  ۳. خط‌خوردگی، بازنویسی یا دست‌کاری دستی روی مبالغ و تاریخ چاپی → کد HANDWRITTEN_ALTERATION
+     با شدت medium یا high.
+  ۴. نامعقول بودن شدید قیمت نسبت به شرح کالا در ایران، یا بی‌ربط بودن اقلام به حوزه بیمه
+     ادعایی → کد PRICE_UNREALISTIC با شدت medium.
+  ۵. مهر یا امضای بریده‌شده یا کپی‌پیست‌شده دیجیتال با حاشیه مستطیلی →
+     کد STAMP_SIGNATURE_SUSPICIOUS با شدت high.
+- اگر موردی از فهرست بالا دیده نشد، visual_anomalies را خالی [] بگذار.
+- خلاصه شواهد لایه‌های قبلی فقط سرنخ است؛ خودت نواحی گزارش‌شده را با چشم بررسی کن و بدون
+  مشاهده واقعی یافته بصری نساز.
 - narrative_fa فقط مشاهدات بصری و سندی (مهر، دست‌نویس، تناقض ظاهری، وضعیت تاریخ) را
   بدون هیچ عدد محاسبه‌شده بنویس.
-- خروجی فقط JSON معتبر با دو کلید extraction و narrative_fa باشد."""
+- خروجی فقط JSON معتبر با سه کلید extraction، narrative_fa و visual_anomalies باشد."""
 
 _CODE_FENCE = re.compile(r"^```(?:json)?\s*(.*?)\s*```$", re.DOTALL | re.IGNORECASE)
 _MAX_ERROR_CHARS = 300
@@ -95,6 +137,33 @@ _EXTRACTION_MONEY_FIELDS = (
 class _VLMResponse(StrictModel):
     extraction: InvoiceExtraction
     narrative_fa: str
+    visual_anomalies: list[VisualAnomaly] = Field(default_factory=list)
+
+
+_SEVERITY_BY_NAME: dict[str, Severity] = {
+    "low": Severity.LOW,
+    "medium": Severity.MEDIUM,
+    "high": Severity.HIGH,
+}
+
+
+def _visual_findings(anomalies: list[VisualAnomaly]) -> list[Finding]:
+    findings: list[Finding] = []
+    for anomaly in anomalies:
+        evidence: dict[str, object] = {"anomaly_code": anomaly.code}
+        if anomaly.location_hint:
+            evidence["location_hint"] = anomaly.location_hint
+        findings.append(
+            Finding(
+                code=f"L3_{anomaly.code}",
+                severity=_SEVERITY_BY_NAME[anomaly.severity],
+                title_fa=anomaly.title_fa,
+                detail_fa=anomaly.detail_fa,
+                evidence=evidence,
+                layer=3,
+            )
+        )
+    return findings
 
 
 def analyze(
@@ -164,14 +233,20 @@ def analyze(
         model=client.model,
         mock=client.is_mock,
         latency_ms=latency_ms,
-        findings=[],
+        findings=_visual_findings(parsed.visual_anomalies),
     )
 
 
 def _build_user_prompt(context: str | None) -> str:
-    prompt = "تصویر فاکتور بیمه را بررسی کن و فقط شیء JSON خواسته‌شده را برگردان."
+    prompt = (
+        "تصویر سند بیمه را هم برای استخراج دقیق ارقام و هم برای بازرسی بصری جعل بررسی کن "
+        "و فقط شیء JSON خواسته‌شده را برگردان."
+    )
     if context:
-        prompt += f"\n\nخلاصه شواهد لایه‌های ۰ و ۲:\n{context}"
+        prompt += (
+            "\n\nخلاصه شواهد لایه‌های ۰، ۱ و ۲ (فقط سرنخ؛ خودت تصویر را با دقت بررسی کن):\n"
+            f"{context}"
+        )
     return prompt
 
 

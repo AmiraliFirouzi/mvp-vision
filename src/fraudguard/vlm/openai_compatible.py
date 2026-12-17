@@ -22,14 +22,16 @@ class OpenAICompatibleVLMClient(VLMClient):
         base_url: str,
         api_key: str,
         model: str,
-        timeout: float = 30.0,
+        timeout: float = 60.0,
         max_retries: int = 1,
+        max_tokens: int = 2048,
         client: Any | None = None,
     ) -> None:
         missing = missing_vlm_fields(base_url=base_url, api_key=api_key, model=model)
         if missing:
             raise ValueError("VLM configuration incomplete; missing: " + ", ".join(missing))
         self.model = model
+        self.max_tokens = max_tokens
         if client is None:
             client = OpenAI(
                 base_url=base_url,
@@ -67,6 +69,7 @@ class OpenAICompatibleVLMClient(VLMClient):
                 messages=messages,
                 response_format={"type": "json_object"},
                 temperature=0,
+                max_tokens=self.max_tokens,
             )
             content = response.choices[0].message.content
         except Exception as exc:

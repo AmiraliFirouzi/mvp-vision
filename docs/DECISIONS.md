@@ -459,3 +459,23 @@
 5. **تست‌ها:** قرارداد `DocumentType`/فیلدهای جدید در `test_schemas.py`؛ نسخه داروخانه سالم/دست‌کاری‌شده، فرمول فاکتور مالیات‌دار (`subtotal=123,000,000`, `tax_and_fees=12,300,000`, `payable_total=135,300,000`)، معادله جایگزین، ناسازگاری سهم ردیف و گزارش پلیس در `test_layer4_audit.py`/`test_pipeline_e2e.py`؛ نرمال‌سازی مبالغ جدید در `test_layer3_vlm.py`؛ خروجی جدید mock در `test_vlm.py`؛ کف حکم سند غیرمالی و رد با جعل HIGH در `test_scoring.py`. مجموع ۴۱۱ تست passed (+۱ integration deselected)، `ruff check .` پاک.
 
 **پیامد:** صورت‌حساب‌های دارای مالیات/تخفیف/سهم بیمه بدون خطای کاذب ممیزی می‌شوند و دست‌کاری در مبلغ قابل پرداخت همچنان با `L4_TOTAL_MISMATCH` و کف `REJECT` گرفته می‌شود؛ اسناد غیرمالی بدون کرش و با حداقل `manual_review` به کارشناس می‌رسند.
+
+---
+
+## ADR-031 — VLM به‌عنوان بازرس بصری جرم‌شناسی با زمینه کامل L0+L1+L2 (Phase 3 / P1)
+
+**وضعیت:** Accepted · 2026-12-17
+
+**زمینه:** در معماری قبلی خروجی L1 (EXIF/متادیتا) به VLM داده نمی‌شد، L3 همیشه `findings=[]` برمی‌گرداند و وزن ۲۰–۲۶٪ لایه ۳ عملاً در صفر ضرب می‌شد؛ VLM ارقام دست‌کاری‌شده را هم اصلاح می‌کرد.
+
+**تصمیم:**
+
+1. **مدل `VisualAnomaly` (`schemas.py`):** `code: Literal[...]` شامل هفت کد `DIGIT_TAMPERING`, `WHITE_OUT_ERASE`, `FONT_MISMATCH`, `ALIGNMENT_ANOMALY`, `HANDWRITTEN_ALTERATION`, `STAMP_SIGNATURE_SUSPICIOUS`, `PRICE_UNREALISTIC`؛ `severity: Literal["low","medium","high"]` (بدون `critical`)؛ `title_fa`، `detail_fa`، `location_hint: str | None = None`. همه `StrictModel`.
+2. **پاسخ و یافته‌های L3 (`layers/layer3_vlm.py`):** `_VLMResponse.visual_anomalies: list[VisualAnomaly] = []`; هر آیتم به `Finding` با `code=f"L3_{anomaly.code}"`، `severity` نگاشت‌شده، `title_fa`/`detail_fa`، `layer=3` و `evidence={"anomaly_code": ..., "location_hint": ... (در صورت وجود)}` تبدیل و در `Layer3Report.findings` برگردانده می‌شود. مقدار `critical` یا کد نامعتبر → خطای اعتبارسنجی و ترمیم یک‌باره. `status=OK` موفق و `ERROR` ناموفق حفظ شد؛ `findings=[]` در خطا.
+3. **Prompt بازمهندسی‌شده:** قاعده طلایی ضد تصحیح خودکار («تو بازرس کشف جعل هستی، نه تایپیست اصلاح‌گر! ... هرگز آن را در ذهنت کامل نکن ...») + فهرست بازرسی بصری اجباری با کد/شدت هر مورد + طرح JSON سه‌کلیدی (`extraction`, `visual_anomalies`, `narrative_fa`) + تأکید بر بررسی مستقل نواحی گزارش‌شده توسط context.
+4. **Context کامل (`pipeline.py`):** `_build_layer3_context(layer0, layer1, layer2, *, image_size=None)` جای `_build_vlm_context` را گرفت و به `layer3_vlm.analyze` داده می‌شود: کیفیت/تکرار L0؛ متادیتای L1 شامل `metadata_state` خام، دوربین (`Make`/`Model`)، `Software`، `editor_markers`، `messenger_markers` و `timestamp_anomalies`؛ L2 شامل `pixel_risk` و موقعیت تقریبی هر hotspot (`بالا-چپ`/... با `image_size` یا کادر خام) با تأکید بر بررسی بصری مستقل VLM (عبارت «ناحیه مشکوک» و حکم قطعی القا نمی‌شود).
+5. **امتیازدهی (`scoring.py`):** یافته‌های L3 اکنون از طریق `_findings_score(layer3.findings)` در امتیاز وزنی اثر مستقیم دارند؛ یافته `HIGH` با کد `L3_DIGIT_TAMPERING` یا `L3_WHITE_OUT_ERASE` کف حکم را `MANUAL_REVIEW` می‌کند (هرگز حکم بالاتر را پایین نمی‌آورد).
+6. **پیکربندی و کلاینت (`config.py`, `vlm/openai_compatible.py`, `.env.example`):** `vlm_max_tokens: int = 2048` (override با `FRAUDGUARD_VLM_MAX_TOKENS`) به سازنده `OpenAICompatibleVLMClient(max_tokens=...)` و آرگومان `max_tokens` فراخوانی `chat.completions.create` اضافه شد؛ پیش‌فرض `vlm_timeout_seconds` از ۳۰ به ۶۰ ثانیه رسید. `.env.example` نمونه اصلی Gemini با `https://generativelanguage.googleapis.com/v1beta/openai/` و مدل پیشنهادی `gemini-2.5-flash` را مستند می‌کند (فایل `.env` خصوصی کاربر دست‌نخورده ماند).
+7. **تست‌ها:** `test_schemas.py` (`VisualAnomaly` valid/invalid/extra/critical)، `test_config.py` (`vlm_max_tokens`/timeout)، `test_vlm.py` (`max_tokens` پیش‌فرض/سفارشی، `visual_anomalies=[]` در mock)، `test_layer3_vlm.py` (prompt ضدتصحیح و کدها، تبدیل anomalyها به `L3_*`، ترمیم severity=critical، نبود anomaly → خالی)، `test_scoring.py` (اثر مستقیم L3 در امتیاز و کف `MANUAL_REVIEW` برای دو کد high؛ medium بدون کف)، `test_pipeline_e2e.py` (context شامل L1 EXIF/editor markers و موقعیت hotspotها، ارسال واقعی context در prompt، رگرسیون scripted لکه سفید با جمع برابر → عدم `approve`) و به‌روزرسانی `test_app.py` برای `max_tokens`/timeout. مجموع ۴۲۵ تست passed (+۱ integration deselected)، `ruff check .` پاک.
+
+**پیامد:** لایه ۳ دیگر در امتیازدهی وزن مرده نیست، شواهد متادیتا و پیکسلی به VLM می‌رسد و VLM موظف است لکه‌های سفید/تفاوت فونت/دست‌کاری دستی/مهر مشکوک را به‌صورت یافته امتیازدار گزارش کند؛ با این حال سقف شدت `high` مانع صدور `critical` مستقیم توسط مدل می‌شود.

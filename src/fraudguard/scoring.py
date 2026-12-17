@@ -52,6 +52,7 @@ _REVIEW_FLOOR_CODES = frozenset(
         "L4_NON_FINANCIAL_DOCUMENT",
     }
 )
+_L3_TAMPERING_CODES = frozenset({"L3_DIGIT_TAMPERING", "L3_WHITE_OUT_ERASE"})
 _NON_FINANCIAL_FORGERY_CODES = frozenset(
     {
         "L1_EDITOR_MARKERS",
@@ -144,6 +145,10 @@ def score(
         or layer4.math_ok is False
         or layer4.date_valid is False
         or any(finding.code in _REVIEW_FLOOR_CODES for finding in layer4.findings)
+        or any(
+            finding.code in _L3_TAMPERING_CODES and finding.severity is Severity.HIGH
+            for finding in layer3.findings
+        )
     )
     if total_weight <= 0 or needs_review:
         if _DECISION_ORDER[decision] < _DECISION_ORDER[Decision.MANUAL_REVIEW]:

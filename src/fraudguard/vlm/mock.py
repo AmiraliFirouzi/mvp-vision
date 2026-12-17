@@ -98,5 +98,6 @@ class MockVLMClient(VLMClient):
                 "stamps": [rng.choice(_STAMPS)] if rng.random() < 0.7 else [],
                 "handwritten": rng.random() < 0.25,
             },
+            "visual_anomalies": [],
             "narrative_fa": rng.choice(_NARRATIVES),
         }
