@@ -143,5 +143,6 @@
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest -m integration -v` | **1 passed, 165 deselected** in 7.08s | H4: تست واقعی endpoint سازگار OpenAI در Gemini با مدل `gemini-4-hydrogen` از `.env` (کلید افشا نشد) |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest` | **175 passed, 1 deselected** in 4.41s | H5: +۱۰ تست لایه ۳ (موفق با mock، code fence، ترمیم JSON خراب، ترمیم نقض اسکیما، شکست ترمیم، `VLMError` بدون ترمیم، خطا در ترمیم، محتوای prompt/context، عدم context، bytes خالی) |
 | 2026-12-17 | `.\.venv\Scripts\python.exe -m ruff check .` | All checks passed | H5 |
+| 2026-12-17 | `.\.venv\Scripts\python.exe -m pytest -m integration -v` | **1 skipped, 175 deselected** in 2.15s | تغییر `.env` محلی به Groq (`https://api.groq.com/openai/v1`، `qwen/qwen3.8-27b`، `vlm_mock_mode=false`)؛ بدون کلید API، تست integration طبق طراحی skip شد؛ ۱۷۵ تست عادی و ruff پاک ماندند |
 
 > پس از هر قدم، یک ردیف جدید با خروجی خلاصه pytest اضافه شود (تعداد passed/failed و زمان).
