@@ -221,9 +221,9 @@ def test_collect_review_crops_adds_clamped_amount_and_date_field_crops() -> None
         "crop:ev-pixel-copy-move",
     ]
     assert [crop.bbox for crop in crops] == [
-        (40, 60, 40, 30),
-        (152, 0, 8, 12),
-        (16, 12, 32, 24),
+        (24, 44, 72, 62),
+        (136, 0, 24, 28),
+        (0, 0, 64, 52),
         (120, 80, 40, 40),
         (10, 10, 20, 20),
     ]
@@ -231,6 +231,31 @@ def test_collect_review_crops_adds_clamped_amount_and_date_field_crops() -> None
     assert crops[0].evidence_id == "field:payable_total"
     assert crops[0].code == "FIELD_METADATA"
     assert crops[3].field_name is None
+
+
+def test_collect_review_crops_skips_reread_evidence_duplicate_boxes() -> None:
+    package = _package(
+        extraction=_extraction_with_fields(),
+        classical_evidence=[
+            _evidence(
+                evidence_id="ev-l3-reread-1",
+                source="vlm_a_crop_reread",
+                code="L3_FIELD_REREAD_INCONCLUSIVE",
+                status=CheckStatus.ERROR,
+                severity=Severity.INFO,
+                bbox=(24, 44, 72, 62),
+            )
+        ],
+    )
+
+    crops = collect_review_crops(package, _rgb())
+
+    assert [crop.label for crop in crops] == [
+        "field:payable_total",
+        "field:issue_date_raw",
+        "field:subtotal",
+    ]
+    assert not any(crop.evidence_id == "ev-l3-reread-1" for crop in crops)
 
 
 def test_collect_review_crops_reserves_budget_for_evidence_when_fields_exist() -> None:

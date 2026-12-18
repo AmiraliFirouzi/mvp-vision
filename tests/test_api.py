@@ -214,6 +214,8 @@ def test_public_analysis_returns_only_public_result_and_internal_report(
         "vlm_a_extraction",
         "vlm_a_crop_reread",
         "vlm_b_review",
+        "typography_locator",
+        "typography_comparator",
     }
     assert all(
         isinstance(value, str) and len(value) == 12

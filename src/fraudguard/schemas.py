@@ -485,6 +485,35 @@ class ExtractedField(StrictModel):
             return None
         return (left, top, right - left, bottom - top)
 
+    def padded_bbox_pixels(
+        self,
+        width: int,
+        height: int,
+        *,
+        padding_ratio: float = 0.3,
+        min_padding: int = 16,
+    ) -> tuple[int, int, int, int] | None:
+        """Convert the normalized field box to a padded, clamped pixel crop."""
+        if width <= 0 or height <= 0:
+            raise ValueError("width and height must be positive")
+        if not math.isfinite(padding_ratio) or padding_ratio < 0:
+            raise ValueError("padding_ratio must be finite and >= 0")
+        if min_padding < 0:
+            raise ValueError("min_padding must be >= 0")
+        bbox = self.clamp_bbox_pixels(width, height)
+        if bbox is None:
+            return None
+        x, y, w, h = bbox
+        pad_x = max(int(min_padding), int(round(w * padding_ratio)))
+        pad_y = max(int(min_padding), int(round(h * padding_ratio)))
+        left = max(0, x - pad_x)
+        top = max(0, y - pad_y)
+        right = min(width, x + w + pad_x)
+        bottom = min(height, y + h + pad_y)
+        if right <= left or bottom <= top:
+            return None
+        return (left, top, right - left, bottom - top)
+
 
 class InvoiceExtraction(StrictModel):
     """Structured claim extracted by the VLM, not ground truth; layer 4 audits it.

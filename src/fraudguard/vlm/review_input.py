@@ -27,6 +27,8 @@ _MAX_CROPS = 8
 _PANEL_WIDTH = 480
 _PADDING = 12
 _LABEL_HEIGHT = 26
+_FIELD_CROP_PADDING_RATIO = 0.3
+_FIELD_CROP_MIN_PADDING = 16
 _FIELD_CROP_ORDER = (
     "payable_total",
     "declared_total",
@@ -178,7 +180,12 @@ def collect_review_crops(
         field = metadata[field_name]
         if field.read_status is ReadStatus.MISSING:
             continue
-        bbox = field.clamp_bbox_pixels(width, height)
+        bbox = field.padded_bbox_pixels(
+            width,
+            height,
+            padding_ratio=_FIELD_CROP_PADDING_RATIO,
+            min_padding=_FIELD_CROP_MIN_PADDING,
+        )
         if bbox is None or bbox in seen_field_boxes:
             continue
         seen_field_boxes.add(bbox)
@@ -195,7 +202,7 @@ def collect_review_crops(
     evidence_candidates: list[ReviewCrop] = []
     seen_evidence_boxes: set[tuple[int, int, int, int]] = set()
     for item in package.classical_evidence:
-        if item.bbox is None:
+        if item.bbox is None or item.source == "vlm_a_crop_reread":
             continue
         x, y, w, h = item.bbox
         if x >= width or y >= height:

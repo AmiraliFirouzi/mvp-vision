@@ -134,6 +134,9 @@ def build_review_user_prompt(review_input: VLMReviewInput) -> str:
         f"{panels}. پنل ORIGINAL تصویر اصلی سند، OVERLAY و HEATMAP نقشه‌های لایهٔ پیکسلی و "
         "CROPها برش نواحی دارای bbox و برش فیلدهای مهم (با برچسب field:<field_name> از "
         "field_metadata شامل مبلغ و تاریخ) هستند.\n"
+        "توجه: شواهد با تبار vlm-a-crop-reread بازخوانی همان VLM-A روی برش فیلد هستند؛ "
+        "شاهد مستقل نیستند و اختلاف یا نتیجهٔ نامشخص آن‌ها می‌تواند ناشی از خطای خوانش یا "
+        "برش ناقص باشد.\n"
         "فقط یک شیء JSON معتبر مطابق طرح خواسته‌شده برگردان."
     )
 

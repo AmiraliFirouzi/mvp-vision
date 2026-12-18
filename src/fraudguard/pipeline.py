@@ -30,6 +30,7 @@ from fraudguard.layers import (
     layer2_pixel,
     layer3_vlm,
     layer4_audit,
+    typography,
 )
 from fraudguard.logs import redact_secrets, register_secret
 from fraudguard.policy import POLICY_VERSION, evaluate_policy, validate_vlm_review
@@ -477,6 +478,13 @@ def _encode_rgb_png(rgb: np.ndarray) -> bytes:
     return buffer.getvalue()
 
 
+def _field_has_value(field: ExtractedField) -> bool:
+    return any(
+        isinstance(value, str) and value.strip()
+        for value in (field.value_normalized, field.value_raw)
+    )
+
+
 def _append_reread_evidence(
     classical_evidence: list[EvidenceItem],
     *,
@@ -492,7 +500,42 @@ def _append_reread_evidence(
         original = layer3.extraction.field_metadata.get(field_name)
         if original is None:
             continue
-        agrees = layer3_vlm.field_values_agree(field_name, original, reread)
+        original_has_value = _field_has_value(original)
+        reread_has_value = _field_has_value(reread)
+        inconclusive = reread.read_status in (
+            ReadStatus.UNREADABLE,
+            ReadStatus.MISSING,
+        ) or (original_has_value and not reread_has_value)
+        agrees: bool | None
+        if inconclusive:
+            agrees = None
+            code = "L3_FIELD_REREAD_INCONCLUSIVE"
+            status = CheckStatus.ERROR
+            severity = Severity.INFO
+            summary_fa = (
+                f"بازخوانی مشروط برش فیلد «{field_name}» نتیجهٔ قطعی نداد "
+                f"({reread.read_status.value})؛ شاهد تأیید یا اختلاف محسوب نمی‌شود "
+                "(تبار: vlm-a-crop-reread؛ شاهد مستقل نیست)."
+            )
+        else:
+            agrees = layer3_vlm.field_values_agree(field_name, original, reread)
+            if agrees:
+                code = "L3_FIELD_REREAD_AGREEMENT"
+                status = CheckStatus.PASSED
+                severity = Severity.INFO
+                summary_fa = (
+                    f"بازخوانی مشروط برش فیلد «{field_name}» با مقدار استخراج اولیه "
+                    "هم‌خوان بود (تبار: vlm-a-crop-reread؛ شاهد مستقل نیست)."
+                )
+            else:
+                code = "L3_FIELD_REREAD_DISAGREEMENT"
+                status = CheckStatus.FOUND
+                severity = Severity.MEDIUM
+                summary_fa = (
+                    f"بازخوانی مشروط برش فیلد «{field_name}» با مقدار استخراج اولیه "
+                    "ناهم‌خوان بود؛ این شاهد مستقل نیست و می‌تواند ناشی از خطای خوانش یا "
+                    "برش باشد؛ نیازمند بازبینی انسانی است (تبار: vlm-a-crop-reread)."
+                )
         if original.read_status is ReadStatus.AMBIGUOUS:
             reason = layer3_vlm.REREAD_REASON_AMBIGUOUS
         elif original.read_status is ReadStatus.UNREADABLE:
@@ -504,6 +547,16 @@ def _append_reread_evidence(
             if image_size is not None
             else None
         )
+        crop_bbox = (
+            original.padded_bbox_pixels(
+                width,
+                height,
+                padding_ratio=layer3_vlm.CROP_REREAD_PADDING_RATIO,
+                min_padding=layer3_vlm.CROP_REREAD_MIN_PADDING,
+            )
+            if image_size is not None
+            else None
+        )
         raw_metrics: dict[str, object] = {
             "field": field_name,
             "reason": reason,
@@ -512,6 +565,8 @@ def _append_reread_evidence(
             "reread_read_status": reread.read_status.value,
             "lineage_id": reread.lineage_id,
         }
+        if crop_bbox is not None:
+            raw_metrics["crop_bbox"] = list(crop_bbox)
         if field_name not in layer3_vlm.PII_REREAD_FIELDS:
             raw_metrics.update(
                 {
@@ -521,26 +576,13 @@ def _append_reread_evidence(
                     "reread_value_normalized": reread.value_normalized,
                 }
             )
-        summary_fa = (
-            f"بازخوانی مشروط برش فیلد «{field_name}» با مقدار استخراج اولیه هم‌خوان بود "
-            "(تبار: vlm-a-crop-reread؛ شاهد مستقل نیست)."
-            if agrees
-            else (
-                f"بازخوانی مشروط برش فیلد «{field_name}» با مقدار استخراج اولیه ناهم‌خوان بود؛ "
-                "نیاز به بازبینی انسانی دارد (تبار: vlm-a-crop-reread؛ شاهد مستقل نیست)."
-            )
-        )
         classical_evidence.append(
             EvidenceItem(
                 evidence_id=f"ev-l3-reread-{index}",
                 source="vlm_a_crop_reread",
-                code=(
-                    "L3_FIELD_REREAD_AGREEMENT"
-                    if agrees
-                    else "L3_FIELD_REREAD_DISAGREEMENT"
-                ),
-                status=CheckStatus.PASSED if agrees else CheckStatus.FOUND,
-                severity=Severity.INFO if agrees else Severity.MEDIUM,
+                code=code,
+                status=status,
+                severity=severity,
                 summary_fa=summary_fa,
                 raw_metrics=raw_metrics,
                 bbox=bbox,
@@ -549,7 +591,8 @@ def _append_reread_evidence(
                 applicability_reason_fa=None,
                 limitations_fa=(
                     "بازخوانی با همان VLM-A روی برش فیلد انجام شده است؛ شاهد مستقل جدید "
-                    "نیست و باید با شواهد دیگر بررسی شود."
+                    "نیست؛ اختلاف یا نتیجهٔ نامشخص می‌تواند ناشی از خطای خوانش یا برش ناقص "
+                    "باشد و به‌تنهایی نشانهٔ دست‌کاری نیست."
                 ),
                 evidence_kind=EvidenceKind.VLM_EXTRACTION,
                 lineage_id=reread.lineage_id,
@@ -558,6 +601,79 @@ def _append_reread_evidence(
                 verification_status=VerificationStatus.UNVERIFIED,
             )
         )
+
+
+def _run_typography_visual_check(
+    *,
+    raw: bytes,
+    settings: Settings,
+    run_id: str,
+    layer3: Layer3Report,
+    client: VLMClient,
+    trace: list[dict[str, object]],
+) -> Layer3Report:
+    """Run the focused A/B typography pass in the VLM-B visual stage (ADR-085).
+
+    VLM-A stays extraction-only. The existing typography module builds the
+    labelled contact sheet and A=holder/B/C=reference strip and asks the VLM-B
+    role to compare them; the finding remains VLM_VISUAL/UNVERIFIED (never a
+    strong independent signal). Disabled or mock runs skip it without calling
+    the client so deterministic mock replay stays network-free.
+    """
+    if (
+        not settings.vlm_review_enabled
+        or not settings.vlm_typography_check
+        or client.is_mock
+        or layer3.status is not LayerStatus.OK
+        or layer3.extraction is None
+    ):
+        return layer3
+    holder_name = layer3.extraction.holder_name
+    if not (isinstance(holder_name, str) and holder_name.strip()):
+        return layer3.model_copy(
+            update={
+                "subcheck_status": {
+                    **layer3.subcheck_status,
+                    "typography": CheckStatus.NOT_APPLICABLE,
+                }
+            }
+        )
+    started = time.perf_counter()
+    try:
+        status, extra_findings = typography.inspect_identity_typography(
+            raw,
+            client=client,
+            trace=trace,
+            artifact_dir=settings.artifacts_dir / run_id / "typography",
+        )
+    except Exception:
+        logger.exception(
+            "typography visual check failed run_id=%s; continuing without it", run_id
+        )
+        status, extra_findings = CheckStatus.ERROR, []
+    existing_codes = {finding.code for finding in layer3.findings}
+    merged_findings = list(layer3.findings)
+    for finding in extra_findings:
+        if finding.code not in existing_codes:
+            merged_findings.append(finding)
+            existing_codes.add(finding.code)
+    subcheck_status = {**layer3.subcheck_status, "typography": status}
+    logger.info(
+        "typography visual check run_id=%s status=%s findings_added=%d model=%s "
+        "mock=%s latency_ms=%d",
+        run_id,
+        status.value,
+        len(merged_findings) - len(layer3.findings),
+        client.model,
+        client.is_mock,
+        _elapsed_ms(started),
+    )
+    return layer3.model_copy(
+        update={
+            "findings": merged_findings,
+            "subcheck_status": subcheck_status,
+        }
+    )
 
 
 def build_evidence_package(
@@ -801,7 +917,12 @@ def run_analysis(
             field = layer3.extraction.field_metadata.get(field_name)
             if field is None:
                 continue
-            bbox = field.clamp_bbox_pixels(info.width, info.height)
+            bbox = field.padded_bbox_pixels(
+                info.width,
+                info.height,
+                padding_ratio=layer3_vlm.CROP_REREAD_PADDING_RATIO,
+                min_padding=layer3_vlm.CROP_REREAD_MIN_PADDING,
+            )
             if bbox is None:
                 continue
             x, y, w, h = bbox
@@ -833,6 +954,14 @@ def run_analysis(
                 ",".join(sorted(field_rereads)) or "-",
             )
     duration3 += _elapsed_ms(reread_started)
+    layer3 = _run_typography_visual_check(
+        raw=raw,
+        settings=settings,
+        run_id=run_id,
+        layer3=layer3,
+        client=vlm_b_client,
+        trace=vlm_trace,
+    )
 
     durations = {
         "layer0": duration0,
@@ -969,6 +1098,8 @@ def run_analysis(
             "vlm_a_extraction": layer3_vlm.SYSTEM_PROMPT_VERSION,
             "vlm_a_crop_reread": layer3_vlm.CROP_REREAD_PROMPT_VERSION,
             "vlm_b_review": VLM_B_SYSTEM_PROMPT_VERSION,
+            "typography_locator": typography.LOCATOR_PROMPT_VERSION,
+            "typography_comparator": typography.COMPARATOR_PROMPT_VERSION,
         },
         policy_version=POLICY_VERSION,
     )

@@ -64,8 +64,8 @@ class Settings(BaseSettings):
     vlm_timeout_seconds: float = 60.0
     vlm_max_retries: int = 1
     vlm_max_tokens: int = 2048
-    vlm_typography_check: bool = True
-    vlm_script_check: bool = True
+    vlm_typography_check: bool = True  # VLM-B visual A/B typography pass; skipped in mock/disabled
+    vlm_script_check: bool = True  # legacy/unused: digit-script mismatch is deterministic L4
     vlm_review_enabled: bool = True
     weights_base: dict[str, float] = Field(
         default_factory=lambda: {"l1": 0.20, "l2": 0.25, "l3": 0.20, "l4": 0.35}

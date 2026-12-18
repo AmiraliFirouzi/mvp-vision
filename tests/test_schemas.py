@@ -568,6 +568,38 @@ def test_extracted_field_clamp_bbox_pixels_rounds_to_image_bounds() -> None:
         field.clamp_bbox_pixels(100, -1)
 
 
+def test_extracted_field_padded_bbox_pixels_expands_and_clamps() -> None:
+    field = ExtractedField(
+        bbox_normalized=(0.25, 0.5, 0.25, 0.25),
+        read_status=ReadStatus.READABLE,
+        lineage_id="vlm-a-extraction",
+    )
+    # exact box on 160x120 is (40, 60, 40, 30); pads: x=16, y=16
+    assert field.padded_bbox_pixels(160, 120) == (24, 44, 72, 62)
+    assert field.padded_bbox_pixels(
+        160, 120, padding_ratio=0.5, min_padding=32
+    ) == (8, 28, 104, 92)
+
+    edge = ExtractedField(
+        bbox_normalized=(0.0, 0.0, 0.05, 0.05),
+        read_status=ReadStatus.READABLE,
+        lineage_id="vlm-a-extraction",
+    )
+    # exact (0, 0, 5, 5) on 100x100 -> clamped to top-left, no overflow
+    assert edge.padded_bbox_pixels(100, 100) == (0, 0, 21, 21)
+
+    no_box = ExtractedField(
+        read_status=ReadStatus.MISSING, lineage_id="vlm-a-extraction"
+    )
+    assert no_box.padded_bbox_pixels(100, 100) is None
+    with pytest.raises(ValueError):
+        field.padded_bbox_pixels(0, 100)
+    with pytest.raises(ValueError):
+        field.padded_bbox_pixels(100, 100, padding_ratio=-0.1)
+    with pytest.raises(ValueError):
+        field.padded_bbox_pixels(100, 100, min_padding=-1)
+
+
 def test_layer3_report_field_rereads_round_trip_and_rejects_blank_key() -> None:
     reread = ExtractedField(
         value_raw="250001",

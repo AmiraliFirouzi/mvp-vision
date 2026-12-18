@@ -53,6 +53,7 @@ _SEVERITY_RANK = {"info": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
 def _settings(tmp_path: Path, **overrides: object) -> Settings:
     values: dict[str, object] = {
         "vlm_script_check": False,
+        "vlm_typography_check": False,
         "vlm_review_enabled": False,
         "artifacts_dir": tmp_path / "artifacts",
         "archive_path": tmp_path / "archive.json",
@@ -2269,6 +2270,8 @@ def test_pipeline_saves_source_document_metadata_and_can_opt_out(tmp_path: Path)
         "vlm_a_extraction",
         "vlm_a_crop_reread",
         "vlm_b_review",
+        "typography_locator",
+        "typography_comparator",
     }
     assert all(len(value) == 12 for value in report.prompt_versions.values())
     assert report.vlm_review_model is None
@@ -2328,11 +2331,11 @@ def _contradiction_reread_payload() -> str:
     return json.dumps(
         {
             "extraction": {
-                "vendor_name": "???????? ?????",
+                "vendor_name": "داروخانه نمونه",
                 "issue_date_raw": "1405/09/27",
                 "items": [
                     {
-                        "description": "??? ??????????",
+                        "description": "قرص استامینوفن",
                         "quantity": "2",
                         "unit_price": "125000.50",
                         "line_total": "250001.00",
@@ -2419,7 +2422,7 @@ def test_conditional_crop_reread_adds_lineage_evidence_for_contradiction_and_amb
     for call in client.calls[1:]:
         with Image.open(io.BytesIO(call["image_bytes"])) as crop:
             crop_sizes.append(crop.size)
-    assert crop_sizes == [(72, 26), (108, 26)]
+    assert crop_sizes == [(144, 84), (216, 90)]
 
     package = report.evidence_package
     assert package is not None
@@ -2442,6 +2445,7 @@ def test_conditional_crop_reread_adds_lineage_evidence_for_contradiction_and_amb
     assert issue_item.independence_group == "vlm-a-crop-reread"
     assert issue_item.verification_status is VerificationStatus.UNVERIFIED
     assert issue_item.bbox == (216, 26, 72, 26)
+    assert issue_item.raw_metrics["crop_bbox"] == [180, 0, 144, 84]
     assert issue_item.raw_metrics["reason"] == "ambiguous_read"
     assert issue_item.raw_metrics["agrees"] is False
     assert issue_item.raw_metrics["reread_value_normalized"] == "1405/09/26"
@@ -2450,6 +2454,7 @@ def test_conditional_crop_reread_adds_lineage_evidence_for_contradiction_and_amb
     assert payable_item.status is CheckStatus.PASSED
     assert payable_item.severity is Severity.INFO
     assert payable_item.bbox == (72, 182, 108, 26)
+    assert payable_item.raw_metrics["crop_bbox"] == [18, 150, 216, 90]
     assert payable_item.raw_metrics["reason"] == "financial_contradiction"
     assert payable_item.raw_metrics["agrees"] is True
     from fraudguard.policy import _is_strong_item
@@ -2498,3 +2503,295 @@ def test_conditional_crop_reread_failure_keeps_original_extraction(
     )
     assert report.public_result is not None
     assert report.internal_result is not None
+
+
+def _typography_test_image() -> bytes:
+    from PIL import ImageFont
+
+    try:
+        font = ImageFont.load_default(size=28)
+    except TypeError:  # pragma: no cover
+        font = ImageFont.load_default()
+    image = Image.new("RGB", (900, 520), "white")
+    draw = ImageDraw.Draw(image)
+    draw.rectangle([20, 20, 880, 500], outline="black", width=2)
+    draw.line([(20, 110), (880, 110)], fill="black", width=2)
+    texts = [
+        "Patient Name: Sara Mohammadi",
+        "Doctor Name: Ali Rezaei",
+        "Invoice No: 12345",
+        "Total Amount: 250000",
+    ]
+    y = 45
+    for line in texts:
+        draw.text((45, y), line, font=font, fill=(20, 20, 20))
+        y += 95
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def test_typography_visual_pass_runs_in_vlm_b_stage_and_exposes_artifacts(
+    tmp_path: Path,
+) -> None:
+    from fraudguard.layers import typography
+    from fraudguard.policy import _is_strong_item
+    from fraudguard.vlm.reviewer import VLM_B_SYSTEM_PROMPT
+
+    image_bytes = _typography_test_image()
+    extraction = json.loads(_payload())
+    extraction["extraction"]["holder_name"] = "Sara Mohammadi"
+    locator = json.dumps(
+        {"holder_line": "L1", "reference_lines": ["L2"], "confidence": 0.9}
+    )
+    mismatch = json.dumps(
+        {
+            "same_font": False,
+            "same_size": True,
+            "same_weight": True,
+            "confidence": 95,
+            "difference": "font",
+            "differing_lines": ["B"],
+            "evidence_fa": "فونت نام با متن مرجع متفاوت است.",
+        },
+        ensure_ascii=False,
+    )
+    review = json.dumps(
+        {
+            "assessment": "SUSPICIOUS",
+            "summary_fa": "در بازرسی متمرکز تایپوگرافی، فونت نام با خط مرجع تفاوت دارد.",
+            "key_evidence_ids": ["ev-l3-1"],
+            "conflicts": [],
+            "missing_evidence": [],
+            "recommended_public_action": "UNDER_REVIEW",
+            "recommended_internal_priority": "MEDIUM",
+        },
+        ensure_ascii=False,
+    )
+    client = _QueueScriptedClient(
+        [json.dumps(extraction, ensure_ascii=False), locator, mismatch, review]
+    )
+    settings = _settings(
+        tmp_path,
+        vlm_review_enabled=True,
+        vlm_typography_check=True,
+        store_raw_vlm=True,
+    )
+
+    report = run_analysis(
+        AnalysisRequest(file_bytes=image_bytes, claim_id="CLM-TYPO"),
+        settings=settings,
+        client=client,
+        run_id="run-typography-visual",
+        today=TODAY,
+    )
+
+    assert report.layer3.subcheck_status["typography"] is CheckStatus.FOUND
+    finding = next(
+        item for item in report.findings if item.code == "L3_NAME_FONT_MISMATCH"
+    )
+    assert finding.severity is Severity.HIGH
+    assert finding.layer == 3
+    assert "فونت نام با متن مرجع متفاوت است." in finding.detail_fa
+    assert finding.evidence["source"] == "typography_pass"
+    assert finding.evidence["holder_line"] == 1
+    assert finding.evidence["reference_line"] == 2
+    assert finding.evidence["confidence"] == 0.95
+
+    artifact_root = settings.artifacts_dir / "run-typography-visual" / "typography"
+    assert (artifact_root / "contact_sheet.png").is_file()
+    assert (artifact_root / "pair.png").is_file()
+    debug = json.loads(
+        (artifact_root / "typography_debug.json").read_text(encoding="utf-8")
+    )
+    assert debug["status"] == "found"
+    assert debug["model"] == "queue-vlm"
+    assert debug["holder_line"] == 1
+    assert debug["reference_lines"] == [2]
+    assert debug["artifact_files"] == ["contact_sheet.png", "pair.png"]
+
+    assert len(client.calls) == 4
+    assert client.calls[0]["image_bytes"] == image_bytes
+    assert client.calls[1]["user_prompt"] == typography.LOCATOR_PROMPT
+    assert client.calls[2]["user_prompt"] == typography.COMPARATOR_PROMPT
+    assert client.calls[3]["system_prompt"] == VLM_B_SYSTEM_PROMPT
+    for call in client.calls[1:]:
+        assert call["mime_type"] == "image/png"
+        assert bytes(call["image_bytes"]).startswith(b"\x89PNG\r\n\x1a\n")
+    assert client.calls[1]["image_bytes"] != client.calls[2]["image_bytes"]
+    assert client.calls[2]["image_bytes"] != client.calls[3]["image_bytes"]
+
+    package = report.evidence_package
+    assert package is not None
+    item = next(
+        evidence
+        for evidence in package.classical_evidence
+        if evidence.code == "L3_NAME_FONT_MISMATCH"
+    )
+    assert item.source == "typography"
+    assert item.evidence_kind is EvidenceKind.VLM_VISUAL
+    assert item.verification_status is VerificationStatus.UNVERIFIED
+    assert item.lineage_id == VLM_A_LINEAGE_ID
+    assert not _is_strong_item(item)
+    assert report.vlm_review is not None
+    assert report.vlm_review.key_evidence_ids == ["ev-l3-1"]
+    assert report.public_result.status.value == "UNDER_REVIEW"
+    assert report.internal_result.verdict.value == "SUSPICIOUS"
+
+    raw_artifact = json.loads(
+        (settings.artifacts_dir / "run-typography-visual" / "vlm_raw.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert [call["stage"] for call in raw_artifact["calls"]] == [
+        "main",
+        "typography_locator",
+        "typography_comparator",
+        "review",
+    ]
+
+
+def test_typography_visual_check_gating_skips_calls(tmp_path: Path) -> None:
+    from fraudguard.schemas import InvoiceExtraction
+
+    class _NoCallClient(VLMClient):
+        is_mock = False
+        model = "no-call-vlm"
+
+        def __init__(self, *, is_mock: bool = False) -> None:
+            self.is_mock = is_mock
+            self.calls = 0
+
+        def complete(
+            self,
+            *,
+            image_bytes: bytes,
+            mime_type: str,
+            system_prompt: str,
+            user_prompt: str,
+        ) -> str:
+            self.calls += 1
+            return "{}"
+
+    layer3 = Layer3Report(
+        extraction=InvoiceExtraction(holder_name="Sara Mohammadi"),
+        model="m",
+        mock=False,
+    )
+    trace: list[dict[str, object]] = []
+    enabled_settings = Settings(
+        _env_file=None,
+        artifacts_dir=tmp_path / "artifacts",
+        archive_path=tmp_path / "archive.json",
+        vlm_review_enabled=True,
+        vlm_typography_check=True,
+    )
+
+    mock_result = pipeline._run_typography_visual_check(
+        raw=b"image",
+        settings=enabled_settings,
+        run_id="run-mock-skip",
+        layer3=layer3,
+        client=_NoCallClient(is_mock=True),
+        trace=trace,
+    )
+    assert mock_result is layer3
+    assert mock_result.subcheck_status == {}
+
+    disabled_settings = Settings(
+        _env_file=None,
+        artifacts_dir=tmp_path / "artifacts",
+        archive_path=tmp_path / "archive.json",
+        vlm_review_enabled=True,
+        vlm_typography_check=False,
+    )
+    disabled_client = _NoCallClient()
+    disabled_result = pipeline._run_typography_visual_check(
+        raw=b"image",
+        settings=disabled_settings,
+        run_id="run-disabled",
+        layer3=layer3,
+        client=disabled_client,
+        trace=trace,
+    )
+    assert disabled_result is layer3
+    assert disabled_client.calls == 0
+
+    no_holder_layer3 = Layer3Report(
+        extraction=InvoiceExtraction(holder_name=None),
+        model="m",
+        mock=False,
+    )
+    no_holder_client = _NoCallClient()
+    no_holder_result = pipeline._run_typography_visual_check(
+        raw=b"image",
+        settings=enabled_settings,
+        run_id="run-no-holder",
+        layer3=no_holder_layer3,
+        client=no_holder_client,
+        trace=trace,
+    )
+    assert no_holder_result.subcheck_status == {
+        "typography": CheckStatus.NOT_APPLICABLE
+    }
+    assert no_holder_client.calls == 0
+    assert trace == []
+
+
+def test_build_evidence_package_marks_unreadable_reread_inconclusive() -> None:
+    from fraudguard.policy import _is_strong_item
+    from fraudguard.schemas import ExtractedField, InvoiceExtraction, ReadStatus
+
+    extraction = InvoiceExtraction.model_validate(
+        {
+            "field_metadata": {
+                "payable_total": {
+                    "value_raw": "100",
+                    "value_normalized": "100",
+                    "bbox_normalized": [0.2, 0.7, 0.3, 0.1],
+                    "read_status": "READABLE",
+                    "lineage_id": "vlm-a-extraction",
+                }
+            }
+        }
+    )
+    reread = ExtractedField(
+        value_raw=None,
+        value_normalized=None,
+        read_status=ReadStatus.UNREADABLE,
+        lineage_id="vlm-a-crop-reread",
+    )
+    layer3 = Layer3Report(
+        extraction=extraction,
+        model="m",
+        mock=False,
+        field_rereads={"payable_total": reread},
+    )
+
+    package = build_evidence_package(
+        analysis_id="run-inconclusive",
+        layer0=Layer0Report(blur_score=100.0, is_blurry=False, phash_hex="0" * 16),
+        layer1=Layer1Report(metadata_state=MetadataState.INTACT),
+        layer2=Layer2Report(),
+        layer3=layer3,
+        layer4=Layer4Report(),
+        image_size=(360, 260),
+    )
+
+    item = next(
+        evidence
+        for evidence in package.classical_evidence
+        if evidence.source == "vlm_a_crop_reread"
+    )
+    assert item.code == "L3_FIELD_REREAD_INCONCLUSIVE"
+    assert item.status is CheckStatus.ERROR
+    assert item.severity is Severity.INFO
+    assert item.applicable is True
+    assert item.bbox == (72, 182, 108, 26)
+    assert item.raw_metrics["agrees"] is None
+    assert item.raw_metrics["crop_bbox"] == [18, 150, 216, 90]
+    assert item.raw_metrics["reason"] == "financial_contradiction"
+    assert item.raw_metrics["reread_read_status"] == "UNREADABLE"
+    assert "نتیجهٔ قطعی نداد" in item.summary_fa
+    assert "نشانهٔ دست‌کاری نیست" in item.limitations_fa
+    assert not _is_strong_item(item)
