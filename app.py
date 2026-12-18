@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import io
 import logging
 from collections.abc import Sequence
 from datetime import UTC, datetime
@@ -10,6 +11,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import streamlit as st
+from PIL import Image
 
 from fraudguard.archive import ArchiveError, PhashArchive
 from fraudguard.config import Settings, missing_vlm_fields
@@ -259,8 +261,8 @@ code, pre {
 
 .block-container {
     max-width: 1220px;
-    padding-top: 1.15rem;
-    padding-bottom: 2.6rem;
+    padding-top: 0.8rem;
+    padding-bottom: 2.2rem;
 }
 
 /* Header */
@@ -270,11 +272,11 @@ code, pre {
     justify-content: space-between;
     gap: 1rem;
     border: 1px solid var(--fg-border);
-    border-radius: 18px;
-    padding: 1.25rem 1.5rem;
-    margin-bottom: 0.8rem;
+    border-radius: 16px;
+    padding: 0.85rem 1.25rem;
+    margin-bottom: 0.55rem;
     background: linear-gradient(135deg, rgba(16, 31, 55, 0.95), rgba(10, 20, 38, 0.95));
-    box-shadow: 0 14px 34px rgba(2, 6, 23, 0.3);
+    box-shadow: 0 10px 26px rgba(2, 6, 23, 0.26);
 }
 
 .fg-hero-main {
@@ -304,9 +306,9 @@ code, pre {
 }
 
 .fg-hero h1 {
-    font-size: clamp(1.3rem, 2vw, 1.7rem);
-    line-height: 1.6;
-    margin: 0 0 0.3rem 0;
+    font-size: clamp(1.2rem, 1.8vw, 1.5rem);
+    line-height: 1.55;
+    margin: 0 0 0.15rem 0;
     color: #f8fafc;
     font-weight: 800;
 }
@@ -314,8 +316,8 @@ code, pre {
 .fg-hero p {
     margin: 0;
     color: var(--fg-muted);
-    font-size: 0.9rem;
-    line-height: 1.85;
+    font-size: 0.83rem;
+    line-height: 1.75;
 }
 
 /* Mode notice */
@@ -365,8 +367,8 @@ code, pre {
     direction: rtl;
     gap: 0.35rem;
     width: 100%;
-    padding: 0 0 0.6rem 0;
-    margin-bottom: 1rem;
+    padding: 0 0 0.45rem 0;
+    margin-bottom: 0.75rem;
     border-bottom: 1px solid var(--fg-border);
     background: transparent;
 }
@@ -496,10 +498,10 @@ code, pre {
     display: flex;
     align-items: center;
     gap: 0.5rem;
-    font-size: 1rem;
+    font-size: 0.96rem;
     font-weight: 800;
     color: #f1f5f9;
-    margin: 1.35rem 0 0.65rem 0;
+    margin: 0.95rem 0 0.5rem 0;
 }
 
 .fg-section-title::before {
@@ -535,11 +537,12 @@ code, pre {
 .fg-result-card {
     --fg-accent: var(--fg-accent);
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 220px;
-    gap: 1.25rem;
+    grid-template-columns: minmax(0, 1fr) 195px;
+    gap: 1rem;
     align-items: center;
     border-right: 4px solid var(--fg-accent);
-    margin-bottom: 0.9rem;
+    margin-bottom: 0.65rem;
+    padding: 0.85rem 1.05rem;
 }
 
 .fg-decision-approve { --fg-accent: var(--fg-ok); }
@@ -555,9 +558,9 @@ code, pre {
 }
 
 .fg-decision {
-    font-size: 1.65rem;
+    font-size: 1.45rem;
     font-weight: 800;
-    line-height: 1.5;
+    line-height: 1.4;
     color: #f8fafc;
 }
 
@@ -592,9 +595,9 @@ code, pre {
 
 .fg-score-box {
     border: 1px solid var(--fg-border);
-    border-radius: 14px;
+    border-radius: 12px;
     background: rgba(8, 15, 30, 0.45);
-    padding: 0.85rem 0.95rem;
+    padding: 0.6rem 0.75rem;
 }
 
 .fg-score-label {
@@ -632,9 +635,9 @@ code, pre {
 .fg-card-note {
     grid-column: 1 / -1;
     border-top: 1px solid var(--fg-border);
-    padding-top: 0.65rem;
+    padding-top: 0.45rem;
     color: var(--fg-muted);
-    font-size: 0.78rem;
+    font-size: 0.72rem;
 }
 
 /* Result bar and stats */
@@ -702,10 +705,10 @@ code, pre {
 .fg-finding {
     border: 1px solid var(--fg-border);
     border-right: 4px solid var(--fg-muted);
-    border-radius: 13px;
+    border-radius: 12px;
     background: var(--fg-surface);
-    padding: 0.9rem 1rem;
-    margin-bottom: 0.6rem;
+    padding: 0.65rem 0.8rem;
+    margin-bottom: 0.5rem;
 }
 
 .fg-sev-info { border-right-color: #64748b; }
@@ -734,16 +737,16 @@ code, pre {
 }
 
 .fg-finding-title {
-    font-size: 0.96rem;
+    font-size: 0.9rem;
     font-weight: 800;
     color: #f1f5f9;
 }
 
 .fg-finding-detail {
     color: #cbd7e8;
-    font-size: 0.85rem;
-    line-height: 1.85;
-    margin-top: 0.2rem;
+    font-size: 0.79rem;
+    line-height: 1.7;
+    margin-top: 0.15rem;
 }
 
 .fg-finding-location {
@@ -761,12 +764,12 @@ code, pre {
 .fg-report {
     white-space: pre-line;
     border: 1px solid var(--fg-border);
-    border-radius: 14px;
+    border-radius: 13px;
     background: var(--fg-surface);
-    padding: 1rem 1.1rem;
+    padding: 0.8rem 0.95rem;
     color: #d7e2f1;
-    font-size: 0.88rem;
-    line-height: 1.95;
+    font-size: 0.83rem;
+    line-height: 1.8;
 }
 
 /* Tables */
@@ -995,22 +998,22 @@ code, pre {
 .fg-internal-strip {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 0.6rem;
-    margin-bottom: 0.9rem;
+    gap: 0.45rem;
+    margin-bottom: 0.5rem;
 }
 
 .fg-internal-item {
     border: 1px solid var(--fg-border);
-    border-radius: 12px;
+    border-radius: 11px;
     background: rgba(13, 24, 43, 0.7);
-    padding: 0.65rem 0.8rem;
+    padding: 0.45rem 0.65rem;
 }
 
 .fg-facts-grid {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 0.6rem;
-    margin-bottom: 0.8rem;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 0.5rem;
+    margin-bottom: 0.55rem;
 }
 
 .fg-pipeline-grid {
@@ -1073,22 +1076,34 @@ code, pre {
 
 .fg-fact-item {
     border: 1px solid var(--fg-border);
-    border-radius: 12px;
+    border-radius: 11px;
     background: var(--fg-surface);
-    padding: 0.6rem 0.8rem;
+    padding: 0.45rem 0.65rem;
+}
+
+.fg-concerns-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 0.5rem;
+    margin-bottom: 0.55rem;
+}
+
+.fg-concerns-grid .fg-vlm-box {
+    margin-bottom: 0;
+    padding: 0.65rem 0.75rem;
 }
 
 .fg-internal-label {
     color: var(--fg-muted);
-    font-size: 0.73rem;
+    font-size: 0.69rem;
     font-weight: 700;
 }
 
 .fg-internal-value {
     color: #f1f5f9;
-    font-size: 0.92rem;
+    font-size: 0.86rem;
     font-weight: 800;
-    margin-top: 0.1rem;
+    margin-top: 0.05rem;
 }
 
 /* Customer flow steps */
@@ -1200,6 +1215,9 @@ code, pre {
 @media (min-width: 861px) and (max-width: 1120px) {
     .fg-pipeline-grid {
         grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .fg-facts-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
     }
 }
 """
@@ -2016,7 +2034,9 @@ def render_vlm_concerns_html(report: AnalysisReport) -> str:
             f'<ul class="fg-plain-list">{"".join(missing_items)}</ul>'
             "</div>"
         )
-    return "".join(blocks)
+    if not blocks:
+        return ""
+    return f'<div class="fg-concerns-grid">{"".join(blocks)}</div>'
 
 
 def render_detector_scores_html(report: AnalysisReport) -> str:
@@ -2027,11 +2047,31 @@ def render_detector_scores_html(report: AnalysisReport) -> str:
             "امتیاز تحلیل‌گری برای این اجرا ثبت نشد."
             "</div>"
         )
+    evidence_by_source = {
+        item.source: item for item in report.layer2.detector_evidence
+    }
     cards: list[str] = []
     for method, score in scores.items():
         label, auxiliary = _DETECTOR_LABELS.get(method, (humanize_identifiers_fa(method), False))
-        tag = '<span class="fg-detector-tag">کمکی</span>' if auxiliary else ""
-        value = "—" if auxiliary else format_number_fa(round(float(score), 1))
+        evidence = evidence_by_source.get(f"pixel_{method}")
+        not_applicable = evidence is not None and (
+            evidence.status is CheckStatus.NOT_APPLICABLE or not evidence.applicable
+        )
+        tags: list[str] = []
+        if auxiliary:
+            tags.append("کمکی")
+        if not_applicable:
+            tags.append("قابل اجرا نبود")
+        tag = (
+            f'<span class="fg-detector-tag">{" · ".join(tags)}</span>'
+            if tags
+            else ""
+        )
+        value = (
+            "—"
+            if auxiliary or not_applicable
+            else format_number_fa(round(float(score), 1))
+        )
         cards.append(
             '<div class="fg-detector-card">'
             f'<span class="fg-detector-name">{html.escape(label)}{tag}</span>'
@@ -2093,6 +2133,24 @@ def render_evidence_table_html(package: EvidencePackage | None) -> str:
         rows=rows,
         empty_text="شاهد ساخت‌یافته‌ای در بستهٔ شواهد ثبت نشده است.",
     )
+
+
+def _image_thumbnail_bytes(
+    source: bytes | str, *, max_width: int, max_height: int
+) -> bytes | None:
+    try:
+        if isinstance(source, bytes):
+            image = Image.open(io.BytesIO(source))
+        else:
+            image = Image.open(source)
+        with image:
+            rgb = image.convert("RGB")
+            rgb.thumbnail((max_width, max_height), Image.Resampling.LANCZOS)
+            buffer = io.BytesIO()
+            rgb.save(buffer, format="JPEG", quality=85)
+            return buffer.getvalue()
+    except Exception:
+        return None
 
 
 def _format_money_value(value: Decimal | None) -> str:
@@ -2203,7 +2261,11 @@ def _render_customer_result_preview(
     elif sample_path is not None:
         preview = str(sample_path)
     if preview is not None:
-        st.image(preview, caption="تصویر سند ارسالی", width="stretch")
+        thumbnail = _image_thumbnail_bytes(preview, max_width=520, max_height=420)
+        if thumbnail is not None:
+            st.image(thumbnail, caption="تصویر سند ارسالی", width="content")
+        else:
+            st.image(preview, caption="تصویر سند ارسالی", width="stretch")
     st.caption(
         "گزارش کارشناسی در تب «بررسی کارشناس» و جزئیات فنی در تب «جزئیات فنی و لاگ‌ها» ثبت شده است."
     )
@@ -2364,8 +2426,8 @@ def render_review_tab(settings: Settings) -> None:
     if badges_html:
         st.markdown(badges_html, unsafe_allow_html=True)
 
-    main_col, visual_col = st.columns([1.3, 1.0], gap="large")
-    with main_col:
+    summary_col, visual_col = st.columns([1.65, 0.75], gap="large")
+    with summary_col:
         st.markdown(
             '<div class="fg-section-title">خلاصهٔ تحلیل</div>',
             unsafe_allow_html=True,
@@ -2383,39 +2445,28 @@ def render_review_tab(settings: Settings) -> None:
         concerns_html = render_vlm_concerns_html(report)
         if concerns_html:
             st.markdown(concerns_html, unsafe_allow_html=True)
-        facts_html = render_document_facts_html(report)
-        if facts_html:
-            st.markdown(
-                '<div class="fg-section-title">اطلاعات کلیدی سند</div>',
-                unsafe_allow_html=True,
-            )
-            st.markdown(facts_html, unsafe_allow_html=True)
-        st.markdown(
-            '<div class="fg-section-title">دلایل و یافته‌ها</div>',
-            unsafe_allow_html=True,
-        )
-        if report.findings:
-            for finding in report.findings:
-                st.markdown(render_finding_card_html(finding), unsafe_allow_html=True)
-        else:
-            st.markdown(
-                '<div class="fg-empty-inline fg-empty-ok" dir="rtl">'
-                "یافتهٔ مشکوکی ثبت نشد."
-                "</div>",
-                unsafe_allow_html=True,
-            )
     with visual_col:
         st.markdown(
-            '<div class="fg-section-title">نواحی مشکوک روی سند</div>',
+            '<div class="fg-section-title">نمای سند</div>',
             unsafe_allow_html=True,
         )
         overlay_path = resolve_overlay_path(report, settings.artifacts_dir)
         if overlay_path is not None:
-            st.image(
-                str(overlay_path),
-                caption="کادر قرمز: نواحی مشکوک به دست‌کاری پیکسلی",
-                width="stretch",
+            thumbnail = _image_thumbnail_bytes(
+                str(overlay_path), max_width=420, max_height=300
             )
+            if thumbnail is not None:
+                st.image(
+                    thumbnail,
+                    caption="کادر قرمز: نواحی مشکوک به دست‌کاری پیکسلی",
+                    width="content",
+                )
+            else:
+                st.image(
+                    str(overlay_path),
+                    caption="کادر قرمز: نواحی مشکوک به دست‌کاری پیکسلی",
+                    width="stretch",
+                )
         else:
             st.markdown(
                 '<div class="fg-empty-inline" dir="rtl">'
@@ -2423,6 +2474,32 @@ def render_review_tab(settings: Settings) -> None:
                 "</div>",
                 unsafe_allow_html=True,
             )
+
+    facts_html = render_document_facts_html(report)
+    if facts_html:
+        st.markdown(
+            '<div class="fg-section-title">اطلاعات کلیدی سند</div>',
+            unsafe_allow_html=True,
+        )
+        st.markdown(facts_html, unsafe_allow_html=True)
+
+    findings_count = format_number_fa(len(report.findings))
+    st.markdown(
+        f'<div class="fg-section-title">دلایل و یافته‌ها ({findings_count} مورد)</div>',
+        unsafe_allow_html=True,
+    )
+    if report.findings:
+        finding_columns = st.columns(2, gap="medium")
+        for index, finding in enumerate(report.findings):
+            with finding_columns[index % 2]:
+                st.markdown(render_finding_card_html(finding), unsafe_allow_html=True)
+    else:
+        st.markdown(
+            '<div class="fg-empty-inline fg-empty-ok" dir="rtl">'
+            "یافتهٔ مشکوکی ثبت نشد."
+            "</div>",
+            unsafe_allow_html=True,
+        )
 
     pair_path, contact_sheet_path = resolve_typography_artifact_paths(
         report, settings.artifacts_dir

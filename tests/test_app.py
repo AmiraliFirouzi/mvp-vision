@@ -1350,6 +1350,7 @@ def test_public_internal_vlm_and_evidence_helpers() -> None:
     concerns = app.render_vlm_concerns_html(report)
     assert "تضاد نمونه" in concerns
     assert "ویژگی تایپوگرافی" in concerns
+    assert "fg-concerns-grid" in concerns
     assert app.render_vlm_concerns_html(_make_report()) == ""
 
     scores_html = app.render_detector_scores_html(report)
@@ -1357,6 +1358,27 @@ def test_public_internal_vlm_and_evidence_helpers() -> None:
     assert "۴۲٫۵" in scores_html
     assert "کمکی" in scores_html
     assert "resampling" not in scores_html
+
+    unavailable = _make_report(
+        layer2=Layer2Report(
+            detector_scores={"erasure": 0.0, "ela": 42.5},
+            detector_evidence=[
+                EvidenceItem(
+                    evidence_id="ev-pixel-erasure",
+                    source="pixel_erasure",
+                    code="L2_DETECTOR_ERASURE",
+                    status=CheckStatus.NOT_APPLICABLE,
+                    severity=Severity.INFO,
+                    summary_fa="قابل اجرا نبود",
+                    applicable=False,
+                    applicability_reason_fa="سند دیجیتال",
+                )
+            ],
+        )
+    )
+    unavailable_html = app.render_detector_scores_html(unavailable)
+    assert "قابل اجرا نبود" in unavailable_html
+    assert "—" in unavailable_html
 
     package = report.evidence_package
     assert package is not None
@@ -1367,6 +1389,20 @@ def test_public_internal_vlm_and_evidence_helpers() -> None:
     assert "DocTamper/DTD" in evidence_html
     assert "شاهد کمکی نمونه" in evidence_html
     assert "قابل اجرا نبود" not in evidence_html
+
+
+def test_image_thumbnail_bytes_resizes_without_changing_aspect(tmp_path: Path) -> None:
+    path = tmp_path / "large.png"
+    Image.new("RGB", (800, 1200), "white").save(path, format="PNG")
+
+    thumbnail = app._image_thumbnail_bytes(str(path), max_width=300, max_height=300)
+    assert thumbnail is not None
+    with Image.open(io.BytesIO(thumbnail)) as image:
+        assert max(image.size) <= 300
+        assert image.width < image.height
+    assert (
+        app._image_thumbnail_bytes(b"not-an-image", max_width=100, max_height=100) is None
+    )
 
 
 def test_document_facts_items_and_audit_checks_helpers() -> None:
