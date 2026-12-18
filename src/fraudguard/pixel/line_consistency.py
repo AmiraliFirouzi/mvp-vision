@@ -75,6 +75,7 @@ def analyze_document_lines(
     *,
     image_size: tuple[int, int] | None = None,
     extreme_geometry_outlier: bool = False,
+    min_candidate_line_height: int = 0,
 ) -> tuple[list[Finding], list[EvidenceItem]]:
     """Return auxiliary candidate findings/evidence for outlier body text lines.
 
@@ -87,6 +88,10 @@ def analyze_document_lines(
     edition), a single extreme glyph geometry outlier (relative deviation
     >= 1.0 and robust z >= 4.0 for glyph width/height or stroke width) can also
     qualify a body line even if fewer than three metrics are flagged.
+
+    When ``min_candidate_line_height`` is positive (offline edition uses 16 px),
+    body lines shorter than that pixel height are skipped as candidates because
+    glyph metrics on tiny text are unstable; ``0`` keeps the legacy behavior.
     """
     if (
         not isinstance(rgb, np.ndarray)
@@ -97,6 +102,12 @@ def analyze_document_lines(
         or rgb.shape[1] == 0
     ):
         raise ValueError("expected uint8 RGB array with shape (H, W, 3)")
+    if (
+        isinstance(min_candidate_line_height, bool)
+        or not isinstance(min_candidate_line_height, int)
+        or min_candidate_line_height < 0
+    ):
+        raise ValueError("min_candidate_line_height must be a non-negative integer")
     height, width = rgb.shape[:2]
     if image_size is not None and image_size != (width, height):
         raise ValueError("image_size does not match rgb dimensions")
@@ -134,6 +145,8 @@ def analyze_document_lines(
         if y1 < _HEADER_EXCLUSION_RATIO * height:
             continue
         if y0 > (1.0 - _FOOTER_EXCLUSION_RATIO) * height:
+            continue
+        if min_candidate_line_height and (y1 - y0 + 1) < min_candidate_line_height:
             continue
         if not is_valid(index):
             continue
@@ -194,6 +207,7 @@ def analyze_document_lines(
                 "extreme_geometry_outlier_enabled": extreme_geometry_outlier,
                 "extreme_relative_deviation": _EXTREME_RELATIVE_DEVIATION,
                 "extreme_robust_z": _EXTREME_ROBUST_Z,
+                "min_candidate_line_height": min_candidate_line_height,
             },
         }
         evidence_items.append(

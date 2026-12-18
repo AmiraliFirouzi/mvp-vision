@@ -187,6 +187,36 @@ def test_extreme_geometry_outlier_enables_offline_font_mismatch_candidate() -> N
     assert any(finding.evidence["extreme_geometry_outlier"] for finding in findings)
 
 
+def test_min_candidate_line_height_suppresses_low_res_candidate() -> None:
+    rgb = _doc_rgb(tamper_index=1)
+    small = np.asarray(
+        Image.fromarray(rgb).resize((360, 248), Image.Resampling.LANCZOS),
+        dtype=np.uint8,
+    )
+
+    default_findings, default_evidence = analyze_document_lines(
+        small, extreme_geometry_outlier=True
+    )
+    assert default_findings and default_evidence
+    assert max(
+        int(item.raw_metrics["metrics"]["line_height"])
+        for item in default_evidence
+    ) < 16
+
+    findings, evidence = analyze_document_lines(
+        small,
+        extreme_geometry_outlier=True,
+        min_candidate_line_height=16,
+    )
+    assert findings == []
+    assert evidence == []
+
+    with pytest.raises(ValueError):
+        analyze_document_lines(small, min_candidate_line_height=-1)
+    with pytest.raises(ValueError):
+        analyze_document_lines(small, min_candidate_line_height=True)  # type: ignore[arg-type]
+
+
 def test_pipeline_line_candidate_works_without_vlm(tmp_path: Path) -> None:
     empty_sidecars = tmp_path / "empty_sidecars"
     empty_sidecars.mkdir()
