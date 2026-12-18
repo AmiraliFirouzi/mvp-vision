@@ -206,7 +206,7 @@ def test_streamlit_theme_config() -> None:
 
     assert config["theme"]["base"] == "light"
     assert config["theme"]["primaryColor"].lower() == "#1a4cac"
-    assert config["theme"]["backgroundColor"].lower() == "#f4f6f9"
+    assert config["theme"]["backgroundColor"].lower() == "#f4f1ea"
     for key in (
         "primaryColor",
         "backgroundColor",

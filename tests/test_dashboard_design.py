@@ -36,6 +36,7 @@ def test_dashboard_stylesheet_uses_brand_tokens_and_avoids_slop() -> None:
     css = app.DASHBOARD_CSS_PATH.read_text(encoding="utf-8")
 
     assert css.count("{") == css.count("}")
+    assert "--fg-bg: #F4F1EA" in css
     assert "#1A4CAC" in css
     assert "#0C2D6D" in css
     assert "direction: rtl" in css

@@ -429,7 +429,7 @@ def render_decision_card_html(report: AnalysisReport) -> str:
     analysis = html.escape(_ANALYSIS_STATUS_LABELS[result.analysis_status])
     coverage_pct = round(result.evidence_coverage * 100)
     coverage = html.escape(format_number_fa(coverage_pct))
-    seal = _icon_svg(_VERDICT_ICONS[result.verdict], size=22)
+    seal = _icon_svg(_VERDICT_ICONS[result.verdict], size=24)
     return (
         f'<div class="fg-card fg-result-card fg-decision-{css}" dir="rtl">'
         '<div class="fg-result-main">'
