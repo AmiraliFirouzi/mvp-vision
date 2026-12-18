@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| نسخه سند | `0.69` — طرح جدید بدون آموزش (ADR-050..081) + نقشهٔ تقویت VLM-first و تکمیل A2/A3/A3-آفلاین/A5-گام۱و۲ (ADR-087..093: XMP History و `L1_EDIT_HISTORY`، تگ‌های فنی EXIF، نشانه‌های ویرایشگر مکمل، Parse ساختاری JPEG/PNG و `marker_locations`، `L1_DIMENSION_MISMATCH`، شواهد کمکی `L2_TEXT_FIELD_CONSISTENCY`، ماژول‌های خالص `document_text`/`line_consistency` و `L2_LINE_CONSISTENCY` بدون VLM/OCR، هارنس تشخیصی آفلاین `offline_eval.py`/`evaluate_offline.py` با variantهای مقاومت و تست سازگاری VLM) + **مرحلهٔ ۱ (ADR-082: سیاست واحد تصمیم `policy-v2`، حذف `scoring.py`/`Decision`/`RiskLevel`، تبار شواهد)، مرحلهٔ ۲ (ADR-083: VLM-A فقط استخراج + `ExtractedField`/`field_metadata`، انتقال تحلیل بصری به VLM-B، Mock کامل نقش‌محور A/B)، مرحلهٔ ۳ (ADR-084: Clamp/Crop مبلغ-تاریخ، بازخوانی مشروط با تبار `vlm-a-crop-reread`، `FOUND`/`ERROR`/bbox در Detectorهای کمکی)، تکمیل مرحلهٔ ۳ (ADR-085: بازگرداندن پاس بصری تایپوگرافی A/B به مرحلهٔ VLM-B، padding برش‌ها و محافظه‌کاری بازخوانی مشروط) و مرحلهٔ ۵ (ADR-086: Job غیرهم‌زمان و Job Store SQLite، انتقال آرشیو/Reviewها به SQLite با Transaction و Migration از JSON، Rate Limit مشترک، Docs خاموش پیش‌فرض و Failover نقش‌محور VLM-A/B؛ مرحلهٔ ۴ حریم خصوصی به‌درخواست کاربر به‌تعویق افتاد)**؛ راهنمای تفصیلی لایه‌ها/فیلترها: [`DEVELOPER_GUIDE.md`](DEVELOPER_GUIDE.md)؛ تاریخچهٔ معماری پیاده‌شده تا گام ۱۴ (ADR-049) |
+| نسخه سند | `0.70` — طرح جدید بدون آموزش (ADR-050..081) + نقشهٔ تقویت VLM-first و تکمیل A2/A3/A3-آفلاین/A5-گام۱و۲ (ADR-087..093: XMP History و `L1_EDIT_HISTORY`، تگ‌های فنی EXIF، نشانه‌های ویرایشگر مکمل، Parse ساختاری JPEG/PNG و `marker_locations`، `L1_DIMENSION_MISMATCH`، شواهد کمکی `L2_TEXT_FIELD_CONSISTENCY`، ماژول‌های خالص `document_text`/`line_consistency` و `L2_LINE_CONSISTENCY` بدون VLM/OCR، هارنس تشخیصی آفلاین `offline_eval.py`/`evaluate_offline.py` با variantهای مقاومت و تست سازگاری VLM) + **مرحلهٔ ۱ (ADR-082: سیاست واحد تصمیم `policy-v2`، حذف `scoring.py`/`Decision`/`RiskLevel`، تبار شواهد)، مرحلهٔ ۲ (ADR-083: VLM-A فقط استخراج + `ExtractedField`/`field_metadata`، انتقال تحلیل بصری به VLM-B، Mock کامل نقش‌محور A/B)، مرحلهٔ ۳ (ADR-084: Clamp/Crop مبلغ-تاریخ، بازخوانی مشروط با تبار `vlm-a-crop-reread`، `FOUND`/`ERROR`/bbox در Detectorهای کمکی)، تکمیل مرحلهٔ ۳ (ADR-085: بازگرداندن پاس بصری تایپوگرافی A/B به مرحلهٔ VLM-B، padding برش‌ها و محافظه‌کاری بازخوانی مشروط) و مرحلهٔ ۵ (ADR-086: Job غیرهم‌زمان و Job Store SQLite، انتقال آرشیو/Reviewها به SQLite با Transaction و Migration از JSON، Rate Limit مشترک، Docs خاموش پیش‌فرض و Failover نقش‌محور VLM-A/B؛ مرحلهٔ ۴ حریم خصوصی به‌درخواست کاربر به‌تعویق افتاد)**؛ راهنمای تفصیلی لایه‌ها/فیلترها: [`DEVELOPER_GUIDE.md`](DEVELOPER_GUIDE.md)؛ تاریخچهٔ معماری پیاده‌شده تا گام ۱۴ (ADR-049) |
 | آخرین به‌روزرسانی | 2026-12-18 |
 | وضعیت پیاده‌سازی | [`PROGRESS.md`](./PROGRESS.md) |
 | تصمیم‌های معماری | [`DECISIONS.md`](./DECISIONS.md) |
@@ -11,6 +11,35 @@
 > این سند **نقشه** است، نه گزارش پیشرفت. اگر این سند با `PROGRESS.md` تناقض داشت، `PROGRESS.md` وضعیت واقعی را نشان می‌دهد و این سند باید اصلاح شود.
 >
 > **به‌روزرسانی 2026-12-18 (ADR-050/082/083/084/085/086):** سند `insurance-fraud-zero-training-mvp-plan.md` (محیط محلی: `C:\Users\ASUS\.opencode\plan\`، نسخهٔ بازبینی‌شدهٔ ۲۰۲۶-۱۲-۱۸) مرجع اصلی طرح است: سامانهٔ آنلاین بلادرنگ بدون آموزش با ترتیب کلاسیک‌ها ← VLM-A (استخراج خنثی) ← ممیزی پایتون ← `EvidencePackage` ← VLM-B (تحلیل جامع) ← موتور سیاست (`policy.py`، تنها مسیر تصمیم) ← `PublicResult` + `InternalResult`. بخش‌های قدیمی این سند که به `scoring.py`/`RiskLevel`/`Decision`/`risk_score`/`weights_used` اشاره دارند تاریخی‌اند و با ADR-082 منسوخ شده‌اند؛ وضعیت جاری در `PROGRESS.md` بخش «فاز تثبیت و انتشار» ثبت می‌شود.
+
+## ۰. نسخهٔ مستقل و کلاسیک/آفلاین بدون VLM (فاز B، ADR-095..098)
+
+علاوه بر مسیر اصلی دارای VLM که در ادامهٔ این سند توصیف شده و دست‌نخورده است، یک نسخهٔ جدا و کاملاً آفلاین ساخته شده که هیچ import، فراخوانی شبکه، کلید `.env`، Mock Sidecar یا انتظاری از VLM ندارد:
+
+```text
+فایل JPEG/PNG (بدون مبلغ/تاریخ ادعایی؛ claim_id اختیاری)
+   ↓
+OfflineSettings (offline_config.py؛ مدل ساده بدون .env و بدون فیلد VLM)
+   ↓
+imaging.load_image → Layer0 (کیفیت/تکرار pHash) → Layer1 (EXIF/XMP/تاریخچه/نشانه‌ها/ابعاد) → Layer2 (ELA+SRM+Erasure fusion؛ Detectorهای کمکی فقط‌تشخیصی؛ DocTamper خاموش)
+   ↓
+pixel.line_consistency.analyze_document_lines (L2_LINE_CONSISTENCY؛ بدون VLM/OCR؛ کاندید MEDIUM غیرقوی)
+   ↓
+offline_pipeline.run_offline_analysis → OfflineEvidencePackage (شواهد کلاسیک + check_statuses + coverage؛ content_checked=false)
+   ↓
+offline_policy.evaluate_offline_policy (offline-policy-v1) → OfflinePublicResult + OfflineInternalResult
+   ↓
+offline_report.compose_offline_report → OfflineAnalysisReport (JSON در artifacts/<run_id>/report.json + heatmap/overlay + آرشیو SQLite)
+   ↓
+app_no_vlm.py (Streamlit) و offline_api.py / api_no_vlm.py (FastAPI همگام)
+```
+
+- **قواعد شاهد قوی:** فقط `FOUND` + `applicable` + `HIGH/CRITICAL` + نوع قطعی (`CLASSICAL_IMAGE`/`FILE_METADATA`/`DETERMINISTIC_AUDIT`/`ARCHIVE_MATCH`) + تأیید `CONFIRMED/NOT_REQUIRED`؛ گروه‌بندی با اجتماع بر اساس `lineage_id`، `independence_group` و bbox پیکسلی. کاندیدهای MEDIUM (مثل `L2_LINE_CONSISTENCY` و `L1_EDIT_HISTORY`) و هر نوع VLM هرگز قوی نیستند.
+- **قرارداد محافظه‌کارانه:** enumها/مدل‌ها در `offline_schemas.py` جدا از VLM هستند؛ `content_checked` همیشه `False` است و هیچ مقدار حکم «سالم/NO_SIGNIFICANT_SIGNAL» وجود ندارد. در نبود شاهد قوی (حتی بدون هیچ یافته‌ای) نتیجه `CONTENT_REVIEW_REQUIRED` با پیام ثابت «محتوا بررسی نشده؛ بررسی محتوایی و انسانی الزامی است» است؛ تصویر تار بدون شاهد قوی `RESUBMIT_REQUIRED`؛ یک/دو گروه قوی مستقل `CLASSICAL_SUSPICION`/`CLASSICAL_HIGH_SUSPICION` با پیشنهاد بررسی کارشناس. خطای هر لایه نرم و با `errors` امن/`CLASSICAL_PARTIAL` یا `CLASSICAL_INSUFFICIENT` گزارش می‌شود و هرگز ادعای سلامت نمی‌سازد.
+- **مرزها و ایزوله‌سازی:** ماژول‌های آفلاین هیچ‌کدام `fraudguard.vlm`، `fraudguard.pipeline`، `fraudguard.api`، `fraudguard.config`، `fraudguard.jobs`، `layers.layer3_vlm`/`layer4_audit`/`typography`، `pixel.text_consistency`، `VLMClient`، `missing_vlm_fields` یا `run_analysis` را import نمی‌کنند (تست AST). ماژول `pixel/text_consistency.py` (وابسته به bbox VLM-A) در مسیر آفلاین اجرا نمی‌شود؛ جای اتصال آیندهٔ OCR/bbox مستقل باز است ولی OCR/مدلی اضافه نشده است. تست subprocess با مسدودسازی شبکه و محیط بدون `.env`/متغیر `FRAUDGUARD_*` اجرای pipeline و API و import داشبورد را تأیید می‌کند.
+- **پاک‌سازی متن‌های مشترک:** متن‌های بازاستفاده‌شده از Detectorهای موجود در کپی گزارش آفلاین (`offline_pipeline.py`) از ارجاع به نسخهٔ آنلاین پاک می‌شوند (`VLM/OCR → استخراج محتوا`، `VLM-B → بازبینی کارشناس`)؛ خود لایه‌ها/Sidecarها/`app.py`/`api.py`/`pipeline.py` تغییر نکرده‌اند.
+- **داشبورد و API:** `app_no_vlm.py` سه تب «ثبت و پیگیری سند»، «بررسی کارشناس» و «جزئیات فنی و لاگ‌ها» با تم RTL فارسی و بنر صریح «نسخهٔ کلاسیک/آفلاین بدون VLM» دارد؛ ورودی‌های ادعای محتوایی حذف شده‌اند و هیچ بخش Mock/مدل/کارت VLM/استخراج/L4/تایپوگرافی ندارد. `api_no_vlm.py`/`create_offline_app` سرویس مستقل همگام با `POST /v1/offline-analyses`، خروجی عمومی محافظه‌کارانه، مسیر داخلی Bearer و `/health`/`/ready` است؛ Docs پیش‌فرض خاموش‌اند و هیچ Job/VLM/کلیدی لازم نیست.
+- **محدودیت‌ها:** بدون خواندن محتوا (جمع‌ها، تاریخ‌ها، اعتبار کد ملی، نقش‌ها و تغییر متن محتوایی تأیید نمی‌شوند)؛ بدون Ground Truth/کالیبراسیون هیچ ادعای دقت واقعی مجاز نیست؛ `L2_LINE_CONSISTENCY` فقط خطوط بدنه را می‌سنجد و غیرقوی است؛ نسخهٔ آفلاین شاهد محتوایی ندارد و بررسی انسانی/محتوایی جداگانه الزامی است؛ بدهی‌های حریم خصوصی/Retention/کنترل دسترسی و Rate Limit/CORS سرویس آفلاین پیش از استقرار عمومی باید تکمیل شوند.
 
 ## ۱. هدف
 

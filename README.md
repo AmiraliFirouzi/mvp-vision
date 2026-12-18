@@ -7,7 +7,7 @@ Minimal local web application. This guide explains how to run it on another mach
 - [docs/DEVELOPER_GUIDE.md](docs/DEVELOPER_GUIDE.md) — canonical developer guide: data flow, layer-by-layer behavior, all filters/detectors (main fusion vs auxiliary), thresholds, limitations, schemas, API/dashboard, env vars, testing and remaining backlog.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — architecture overview and project structure.
 - [docs/PROGRESS.md](docs/PROGRESS.md) and [docs/HANDOFF.md](docs/HANDOFF.md) — implementation status, manual test results and session handoff.
-- [docs/DECISIONS.md](docs/DECISIONS.md) — ADR log (ADR-050..086 cover the zero-training architecture, API, DocTamper plugin, UI, decision/evidence-lineage consolidation, extraction-only VLM-A with role-specific mock replay, bbox/crop, conditional crop re-read, auxiliary detector FOUND/ERROR semantics, the VLM-B A/B typography pass with padded/conservative crop re-read safeguards, and async SQLite-backed jobs/concurrency/role failover).
+- [docs/DECISIONS.md](docs/DECISIONS.md) — ADR log (ADR-050..086 cover the zero-training architecture, API, DocTamper plugin, UI, decision/evidence-lineage consolidation, extraction-only VLM-A with role-specific mock replay, bbox/crop, conditional crop re-read, auxiliary detector FOUND/ERROR semantics, the VLM-B A/B typography pass with padded/conservative crop re-read safeguards, and async SQLite-backed jobs/concurrency/role failover; ADR-087..094 cover metadata/line-consistency/offline evaluation and pause design; ADR-095..098 cover the standalone classical/no-VLM edition).
 - [docs/PENDING_FIXES.md](docs/PENDING_FIXES.md) — historical pre-zero-training plan (superseded; kept for reference only).
 
 ## Requirements
@@ -74,6 +74,23 @@ curl -X POST -H "Authorization: Bearer <token>" -H "Content-Type: application/js
   http://127.0.0.1:8000/internal/v1/analyses/<analysis_id>/reviews
 ```
 
+
+## Classical / no-VLM edition (offline, no `.env` or API key)
+
+A separate, fully offline classical edition lives alongside the VLM app and needs no `.env`, API key, network or VLM configuration. It runs layers 0-2 (image quality/archive pHash, metadata, classical pixel ELA/SRM/Erasure fusion with auxiliary diagnostic detectors and DocTamper off) plus the VLM/OCR-free `L2_LINE_CONSISTENCY` candidate analysis. **It does not read document content**: totals, dates, national-ID validity, role swaps and text changes cannot be verified; outputs are conservative classical screening only and never declare a document healthy. Medium candidates (`L2_LINE_CONSISTENCY`, `L1_EDIT_HISTORY`, auxiliary detectors) are uncalibrated and never strong evidence; valid HIGH/CRITICAL classical findings only suggest human review. There is no ground-truth accuracy claim.
+
+```bash
+# Standalone classical dashboard (no .env / VLM key required)
+.\.venv\Scripts\python.exe -m streamlit run app_no_vlm.py
+
+# Standalone classical API (synchronous; docs off by default)
+.\.venv\Scripts\python.exe -m uvicorn api_no_vlm:app --host 127.0.0.1 --port 8001
+curl -F "file=@samples/01_pharmacy_clean.jpg" http://127.0.0.1:8001/v1/offline-analyses
+curl http://127.0.0.1:8001/v1/offline-analyses/<analysis_id>/public
+curl http://127.0.0.1:8001/health
+```
+
+The public response contains only `{status, message_fa, analysis_id}` with fixed safe conservative messages; internal report access is disabled unless `OfflineSettings(internal_api_token=...)` is passed explicitly via `create_offline_app`. `api_no_vlm.py` and `app_no_vlm.py` never import the VLM pipeline/clients/config; isolation is covered by AST and subprocess tests. The VLM dashboard (`app.py`, `api.py`) remains unchanged.
 
 ## Optional: DocTamper/DTD plugin
 

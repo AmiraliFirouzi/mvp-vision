@@ -64,7 +64,44 @@ _SEVERITY_RANK: dict[Severity, int] = {
 _FINDING_LIMITATION_FA = (
     "شاهد کلاسیک فایل/تصویر؛ بدون بررسی محتوایی و نیازمند بررسی انسانی."
 )
-_UNAVAILABLE_STATUSES = (LayerStatus.ERROR, LayerStatus.SKIPPED)
+_TEXT_TERM_REPLACEMENTS: tuple[tuple[str, str], ...] = (
+    ("VLM/OCR", "استخراج محتوا"),
+    ("VLM-B", "بازبینی کارشناس"),
+    ("VLM-A", "استخراج محتوا"),
+    ("VLM", "بازبینی کارشناس"),
+)
+
+
+def _offline_safe_text(text: str) -> str:
+    """Remove references to the online VLM edition from reused layer texts."""
+    for needle, replacement in _TEXT_TERM_REPLACEMENTS:
+        if needle in text:
+            text = text.replace(needle, replacement)
+    return text
+
+
+def _sanitize_finding(finding: Finding) -> Finding:
+    title = _offline_safe_text(finding.title_fa)
+    detail = _offline_safe_text(finding.detail_fa)
+    if title == finding.title_fa and detail == finding.detail_fa:
+        return finding
+    return finding.model_copy(update={"title_fa": title, "detail_fa": detail})
+
+
+def _sanitize_evidence_item(item: EvidenceItem) -> EvidenceItem:
+    updates: dict[str, object] = {}
+    summary = _offline_safe_text(item.summary_fa)
+    if summary != item.summary_fa:
+        updates["summary_fa"] = summary
+    if item.limitations_fa is not None:
+        limitations = _offline_safe_text(item.limitations_fa)
+        if limitations != item.limitations_fa:
+            updates["limitations_fa"] = limitations
+    if item.applicability_reason_fa is not None:
+        reason = _offline_safe_text(item.applicability_reason_fa)
+        if reason != item.applicability_reason_fa:
+            updates["applicability_reason_fa"] = reason
+    return item.model_copy(update=updates) if updates else item
 
 
 def _elapsed_ms(started: float) -> int:
@@ -379,6 +416,25 @@ def run_offline_analysis(
         errors.append("line_consistency_failed")
         line_findings, line_candidates = [], []
     duration3 = _elapsed_ms(started)
+
+    layer0 = layer0.model_copy(
+        update={"findings": [_sanitize_finding(finding) for finding in layer0.findings]}
+    )
+    layer1 = layer1.model_copy(
+        update={"findings": [_sanitize_finding(finding) for finding in layer1.findings]}
+    )
+    layer2 = layer2.model_copy(
+        update={
+            "detector_evidence": [
+                _sanitize_evidence_item(item) for item in layer2.detector_evidence
+            ],
+            "findings": [_sanitize_finding(finding) for finding in layer2.findings],
+        }
+    )
+    line_findings = [_sanitize_finding(finding) for finding in line_findings]
+    line_candidates = [
+        _sanitize_evidence_item(item) for item in line_candidates
+    ]
 
     durations = {
         "layer0": duration0,

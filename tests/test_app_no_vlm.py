@@ -1,0 +1,400 @@
+"""Streamlit AppTest coverage for the standalone classical dashboard (ADR-098)."""
+
+from __future__ import annotations
+
+import importlib.util
+import io
+import json
+import os
+from decimal import Decimal  # noqa: F401 - kept for parity with app tests
+from pathlib import Path
+from types import ModuleType
+
+import numpy as np
+import pytest
+from PIL import Image, ImageDraw, ImageFont
+from streamlit.testing.v1 import AppTest
+
+from fraudguard.archive import PhashArchive
+from fraudguard.logs import LOG_FILE_NAME
+from fraudguard.schemas import Layer1Report, LayerStatus, MetadataState
+
+ROOT = Path(__file__).resolve().parents[1]
+APP_PATH = ROOT / "app_no_vlm.py"
+_TEXTS = [
+    "Hospital Invoice",
+    "Patient Name: Sara Mohammadi",
+    "National ID: 1234567890",
+    "Doctor: Ali Rezaei",
+    "Service: Visit",
+    "Date: 1405/09/26",
+    "Total: 250000",
+    "Insurance: 200000",
+]
+
+
+def _load_app() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("fraudguard_offline_dashboard", APP_PATH)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+app = _load_app()
+
+
+def _font(size: int = 28) -> ImageFont.ImageFont:
+    try:
+        return ImageFont.load_default(size=size)
+    except TypeError:  # pragma: no cover - older Pillow
+        return ImageFont.load_default()
+
+
+def _doc_image(*, tamper: bool = False, photoshop: bool = False) -> bytes:
+    image = Image.new("RGB", (900, 620), "white")
+    draw = ImageDraw.Draw(image)
+    y = 35
+    for index, text in enumerate(_TEXTS):
+        if tamper and index == 1:
+            rng = np.random.default_rng(1)
+            patch = np.full((56, 700, 3), 255, dtype=np.float64)
+            patch = np.clip(patch + rng.normal(0, 9, size=patch.shape), 0, 255)
+            image.paste(Image.fromarray(patch.astype(np.uint8)), (35, y - 8))
+            draw = ImageDraw.Draw(image)
+            draw.text((45, y), text, font=_font(42), fill=(10, 40, 150))
+        else:
+            draw.text((45, y), text, font=_font(28), fill=(20, 20, 20))
+        y += 68
+    buffer = io.BytesIO()
+    if photoshop:
+        exif = Image.Exif()
+        exif[305] = "Adobe Photoshop 2024"
+        image.save(buffer, format="JPEG", quality=95, exif=exif)
+    else:
+        image.save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def _run_app(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> AppTest:
+    monkeypatch.chdir(tmp_path)
+    for name in list(os.environ):
+        if name.startswith("FRAUDGUARD_"):
+            monkeypatch.delenv(name, raising=False)
+    return AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+
+
+def _markdown(at: AppTest) -> str:
+    return "\n".join(item.value for item in at.markdown)
+
+
+def _page_text(at: AppTest) -> str:
+    parts = [item.value for item in at.markdown]
+    parts += [item.value for item in at.caption]
+    parts += [item.value for item in at.error]
+    parts += [item.value for item in at.warning]
+    parts += [item.value for item in at.code]
+    return "\n".join(parts)
+
+
+def _json_code(at: AppTest) -> tuple[str, dict[str, object]]:
+    for block in at.code:
+        text = block.value
+        if text.lstrip().startswith("{"):
+            return text, json.loads(text)
+    raise AssertionError("offline JSON report code block not found")
+
+
+def _assert_no_forbidden_ui_text(text: str) -> None:
+    sanitized = text.replace("بدون VLM", "")
+    for forbidden in (
+        "VLM",
+        "Mock",
+        "mock",
+        "شبیه‌سازی",
+        "مدل",
+        "Provider",
+        "api_key",
+        "API key",
+        "تایپوگرافی",
+        "ممیزی",
+        "بدون نشانه تقلب",
+        "تأیید سالم",
+        "سند سالم",
+    ):
+        assert forbidden not in sanitized, forbidden
+
+
+def _log_text(tmp_path: Path) -> str:
+    path = tmp_path / "logs" / LOG_FILE_NAME
+    assert path.is_file()
+    return path.read_text(encoding="utf-8")
+
+
+def test_build_request_and_sample_files_helpers(tmp_path: Path) -> None:
+    uploaded = app.build_request(uploaded_bytes=b"image-bytes", claim_id=" CLM-1 ")
+    assert uploaded.file_bytes == b"image-bytes"
+    assert uploaded.file_path is None
+    assert uploaded.claim_id == "CLM-1"
+    assert not hasattr(uploaded, "declared_total")
+
+    sample = app.build_request(sample_path=Path("samples/a.png"))
+    assert sample.file_path == Path("samples/a.png")
+    assert sample.claim_id is None
+    with pytest.raises(ValueError, match="exactly one"):
+        app.build_request()
+    with pytest.raises(ValueError, match="exactly one"):
+        app.build_request(uploaded_bytes=b"x", sample_path=Path("a.png"))
+
+    assert app.list_sample_files(tmp_path / "missing") == []
+    samples = tmp_path / "samples"
+    samples.mkdir()
+    (samples / "b.JPG").write_bytes(b"x")
+    (samples / "a.png").write_bytes(b"x")
+    (samples / "notes.txt").write_text("x", encoding="utf-8")
+    assert [path.name for path in app.list_sample_files(samples)] == ["a.png", "b.JPG"]
+
+
+def test_metadata_label_does_not_claim_healthy() -> None:
+    label = app.metadata_state_label(
+        Layer1Report(metadata_state=MetadataState.INTACT)
+    )
+    assert label == "دارای متادیتای دوربین"
+    assert "سالم" not in label
+    error_label = app.metadata_state_label(
+        Layer1Report(status=LayerStatus.ERROR, metadata_state=MetadataState.INTACT)
+    )
+    assert "خطا" in error_label
+
+
+def test_initial_layout_is_clean_offline_without_vlm_or_claim_inputs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    at = _run_app(monkeypatch, tmp_path)
+
+    assert not at.exception
+    assert not (tmp_path / ".env").exists()
+    assert [tab.label for tab in at.tabs] == [
+        app.TAB_UPLOAD,
+        app.TAB_REVIEW,
+        app.TAB_TECHNICAL,
+    ]
+    assert len(at.toggle) == 0
+    assert len(at.slider) == 0
+    assert len(at.selectbox) == 0
+    assert len(at.text_input) == 0
+    assert [expander.label for expander in at.expander] == ["لاگ سیستم"]
+    assert at.button(key="analyze_button").disabled is True
+    assert at.button(key="analyze_button").label == "غربالگری کلاسیک فاکتور"
+    assert len(at.image) == 0
+
+    joined = _markdown(at)
+    assert app.OFFLINE_BADGE_LABEL in joined
+    assert "محتوای سند خوانده نمی‌شود" in joined
+    assert "به‌تنهایی سند را سالم اعلام نمی‌کند" in joined
+    assert "هنوز تحلیلی انجام نشده است" in joined
+    assert "هنوز نتیجه‌ای برای بررسی ثبت نشده است" in joined
+    _assert_no_forbidden_ui_text(_page_text(at))
+    log_text = _log_text(tmp_path)
+    assert "offline dashboard start mode=classical_offline" in log_text
+    assert "mock" not in log_text.lower()
+
+
+def test_upload_analyzes_and_renders_offline_cards_evidence_and_tabs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    at = _run_app(monkeypatch, tmp_path)
+    raw = _doc_image()
+    at.file_uploader(key="invoice_upload").set_value(
+        ("factor.png", raw, "image/png")
+    ).run()
+    assert not at.exception
+    assert at.button(key="analyze_button").disabled is False
+
+    at.button(key="analyze_button").click().run()
+    assert not at.exception
+    assert len(at.error) == 0
+
+    joined = _markdown(at)
+    raw_json, data = _json_code(at)
+    assert 'class="fg-card fg-result-card fg-decision-' in joined
+    assert "نتیجهٔ سیاست غربالگری کلاسیک" in joined
+    assert "نیازمند بررسی محتوایی/انسانی" in joined
+    assert "محتوا بررسی نشده" in joined
+    assert "fg-content-warning" in joined
+    assert "fg-public-card" in joined
+    assert "fg-public-warn" in joined
+    assert "وضعیت درخواست شما (غربالگری کلاسیک)" in joined
+    assert "fg-internal-strip" in joined
+    assert "خلاصهٔ شواهد کلاسیک" in joined
+    assert "دلایل و یافته‌های کلاسیک" in joined
+    assert "جدول شواهد و محدودیت‌ها" in joined
+    assert "fg-info-box" in joined
+    assert "محدودیت‌های این نسخه" in joined
+    assert "خط لوله غربالگری کلاسیک" in joined
+    assert "بررسی محتوا (انجام نشده)" in joined
+    assert "وضعیت لایه‌های کلاسیک" in joined
+    assert "امتیاز و وضعیت تحلیل‌گرهای پیکسلی" in joined
+    assert "نقشه حرارتی و overlay" in joined
+    assert "کاندیدهای ناهمگونی خطوط سند (L2_LINE_CONSISTENCY)" in joined
+    assert "متادیتا (EXIF / XMP / تاریخچه)" in joined
+    assert "بستهٔ شواهد کلاسیک (EvidencePackage)" in joined
+    assert "سوابق تکراری و آرشیو" in joined
+    assert "آرشیو pHash" in joined
+    assert "L1_METADATA_MISSING" in joined
+    for section in ("نتیجهٔ سیاست غربالگری کلاسیک", "EvidencePackage"):
+        assert section in joined
+
+    assert set(data) >= {
+        "analysis_id",
+        "layer0",
+        "layer1",
+        "layer2",
+        "findings",
+        "evidence_package",
+        "public_result",
+        "internal_result",
+        "limitations_fa",
+        "content_checked",
+        "durations_ms",
+        "policy_version",
+    }
+    assert data["content_checked"] is False
+    assert data["public_result"]["status"] == "CONTENT_REVIEW_REQUIRED"
+    assert data["internal_result"]["verdict"] == "CONTENT_REVIEW_REQUIRED"
+    assert "layer3" not in data and "layer4" not in data
+    assert not any("vlm" in key.lower() for key in data)
+    assert data["policy_version"] == "offline-policy-v1"
+    assert raw_json.count('"analysis_id"') >= 1
+
+    assert len(at.image) >= 3
+    assert len(list((tmp_path / "artifacts").glob("*/overlay.png"))) == 1
+    assert len(list((tmp_path / "artifacts").glob("*/heatmap.png"))) == 1
+    entries = PhashArchive(tmp_path / "data" / "archive.json").entries()
+    assert len(entries) == 1
+    assert entries[0].filename == "upload"
+    assert entries[0].source == "offline"
+
+    _assert_no_forbidden_ui_text(_page_text(at))
+    log_text = _log_text(tmp_path)
+    assert f"offline analysis done run_id={data['analysis_id']}" in log_text
+    assert not (tmp_path / ".env").exists()
+
+
+def test_sample_selection_persists_result_and_clears_on_input_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    samples = tmp_path / "samples"
+    samples.mkdir()
+    (samples / "demo_invoice.png").write_bytes(_doc_image())
+
+    at = _run_app(monkeypatch, tmp_path)
+    at.radio(key="source_mode").set_value(app.SOURCE_SAMPLE).run()
+    assert not at.exception
+    assert at.selectbox(key="sample_choice").options == ["demo_invoice.png"]
+    assert at.button(key="analyze_button").disabled is False
+
+    at.button(key="analyze_button").click().run()
+    assert not at.exception
+    assert len(at.error) == 0
+    assert any('class="fg-card fg-result-card' in item.value for item in at.markdown)
+    assert "fg-public-card" in _markdown(at)
+    entries = PhashArchive(tmp_path / "data" / "archive.json").entries()
+    assert [entry.filename for entry in entries] == ["demo_invoice.png"]
+
+    at.run()
+    assert not at.exception
+    assert any('class="fg-card fg-result-card' in item.value for item in at.markdown)
+    _, data = _json_code(at)
+    assert data["layer0"]["phash_hex"] == entries[0].phash_hex
+
+    at.radio(key="source_mode").set_value(app.SOURCE_UPLOAD).run()
+    assert not at.exception
+    assert app.STATE_REPORT not in at.session_state
+    assert not any('class="fg-card fg-result-card' in item.value for item in at.markdown)
+    assert any("هنوز تحلیلی انجام نشده است" in item.value for item in at.markdown)
+
+
+def test_sample_mode_without_samples_shows_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    at = _run_app(monkeypatch, tmp_path)
+    at.radio(key="source_mode").set_value(app.SOURCE_SAMPLE).run()
+    assert not at.exception
+    assert len(at.warning) == 1
+    assert "پوشه samples پیدا نشد" in at.warning[0].value
+    assert not any(widget.key == "sample_choice" for widget in at.selectbox)
+    assert at.button(key="analyze_button").disabled is True
+
+
+def test_tampered_document_shows_line_candidate_and_limitations(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    at = _run_app(monkeypatch, tmp_path)
+    raw = _doc_image(tamper=True)
+    at.file_uploader(key="invoice_upload").set_value(
+        ("tampered.png", raw, "image/png")
+    ).run()
+    at.button(key="analyze_button").click().run()
+
+    assert not at.exception
+    assert len(at.error) == 0
+    _, data = _json_code(at)
+    assert data["line_consistency_candidates"]
+    joined = _markdown(at)
+    assert "L2_LINE_CONSISTENCY" in joined
+    assert "کالیبره‌نشده" in joined
+    assert "شاخص‌های ناهمسان" in joined
+    assert "خطوط مرجع" in joined
+    _assert_no_forbidden_ui_text(_page_text(at))
+
+
+def test_editor_marker_document_shows_classical_suspicion_without_healthy_claim(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    at = _run_app(monkeypatch, tmp_path)
+    raw = _doc_image(photoshop=True)
+    at.file_uploader(key="invoice_upload").set_value(
+        ("editor.jpg", raw, "image/jpeg")
+    ).run()
+    at.button(key="analyze_button").click().run()
+
+    assert not at.exception
+    assert len(at.error) == 0
+    _, data = _json_code(at)
+    assert data["public_result"]["status"] == "CLASSICAL_REVIEW_SUGGESTED"
+    assert data["internal_result"]["verdict"] == "CLASSICAL_SUSPICION"
+    assert data["content_checked"] is False
+    joined = _markdown(at)
+    assert "مشکوک بر پایهٔ شواهد کلاسیک" in joined
+    assert "L1_EDITOR_MARKERS" in joined
+    assert "نیازمند بررسی کارشناس" in joined
+    assert "محتوای سند" in joined and "بررسی نشده" in joined
+    _assert_no_forbidden_ui_text(_page_text(at))
+
+
+def test_invalid_image_shows_error_logs_traceback_without_side_effects(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    at = _run_app(monkeypatch, tmp_path)
+    at.file_uploader(key="invoice_upload").set_value(
+        ("bad.jpg", b"not-an-image", "image/jpeg")
+    ).run()
+    at.button(key="analyze_button").click().run()
+
+    assert not at.exception
+    assert len(at.error) == 1
+    assert "تحلیل انجام نشد" in at.error[0].value
+    assert not any('class="fg-card' in item.value for item in at.markdown)
+    assert app.STATE_REPORT not in at.session_state
+    assert not (tmp_path / "data" / "archive.json").exists()
+    assert not (tmp_path / "artifacts").exists()
+
+    captions = "\n".join(item.value for item in at.caption)
+    assert "logs" in captions and LOG_FILE_NAME in captions
+    log_text = _log_text(tmp_path)
+    assert "image load failed" in log_text
+    assert "Traceback" in log_text
+    assert "UnreadableImageError" in log_text

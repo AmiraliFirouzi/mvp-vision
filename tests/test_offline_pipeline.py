@@ -140,6 +140,16 @@ def test_clean_document_is_screened_conservatively_with_isolated_artifacts(
     assert package.missing_checks == []
     assert package.classical_evidence
     assert all(item.limitations_fa for item in package.classical_evidence)
+    assert all(
+        "VLM" not in item.summary_fa
+        and "VLM" not in (item.limitations_fa or "")
+        for item in package.classical_evidence
+    )
+    assert all(
+        "VLM" not in finding.title_fa and "VLM" not in finding.detail_fa
+        for finding in report.findings
+    )
+    assert "VLM-B" not in report.plain_report_fa and "VLM-A" not in report.plain_report_fa
     assert report.limitations_fa
     assert "محتوا" in report.limitations_fa[0]
     assert "محتوای سند" in report.public_result.message_fa
