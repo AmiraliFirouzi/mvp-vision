@@ -854,6 +854,25 @@ def render_xmp_table_html(report: OfflineAnalysisReport) -> str:
     )
 
 
+def render_xmp_history_table_html(report: OfflineAnalysisReport) -> str:
+    if not report.layer1.xmp_history:
+        return ""
+    rows = [
+        (
+            event.get("action", ""),
+            event.get("software_agent", ""),
+            event.get("when", ""),
+            event.get("instance_id", ""),
+        )
+        for event in report.layer1.xmp_history
+    ]
+    return render_table_html(
+        headers=("عملیات", "نرم‌افزار", "زمان", "شناسه نمونه"),
+        rows=rows,
+        empty_text="رویداد تاریخچهٔ XMP ثبت نشد.",
+    )
+
+
 def render_timestamp_anomalies_html(report: OfflineAnalysisReport) -> str:
     anomalies = report.layer1.timestamp_anomalies
     if not anomalies:
@@ -1385,6 +1404,13 @@ def render_technical_tab(settings: OfflineSettings) -> None:
         unsafe_allow_html=True,
     )
     st.markdown(render_file_structure_html(report), unsafe_allow_html=True)
+    xmp_history_html = render_xmp_history_table_html(report)
+    if xmp_history_html:
+        st.markdown(
+            '<div class="fg-subsection-title">تاریخچهٔ ویرایش XMP</div>',
+            unsafe_allow_html=True,
+        )
+        st.markdown(xmp_history_html, unsafe_allow_html=True)
     anomalies_html = render_timestamp_anomalies_html(report)
     if anomalies_html:
         st.markdown(

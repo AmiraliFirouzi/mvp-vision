@@ -385,6 +385,46 @@ def test_sample_mode_without_samples_shows_warning(
     assert at.button(key="analyze_button").disabled is True
 
 
+def test_xmp_history_table_appears_in_technical_tab(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    xmp_history = (
+        b'<x:xmpmeta xmlns:x="adobe:ns:meta/">'
+        b'<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+        b'<rdf:Description rdf:about="" xmlns:xmpMM="http://ns.adobe.com/xap/1.0/mm/" '
+        b'xmlns:stEvt="http://ns.adobe.com/xap/1.0/sType/ResourceEvent#">'
+        b"<xmpMM:History><rdf:Seq><rdf:li rdf:parseType=\"Resource\">"
+        b"<stEvt:action>saved</stEvt:action>"
+        b"<stEvt:softwareAgent>AcmeDoc Retouch 1.0</stEvt:softwareAgent>"
+        b"<stEvt:when>2025-01-02T10:00:00Z</stEvt:when>"
+        b"<stEvt:instanceID>xmp.iid:test</stEvt:instanceID>"
+        b"</rdf:li></rdf:Seq></xmpMM:History>"
+        b"</rdf:Description></rdf:RDF></x:xmpmeta>"
+    )
+    exif = Image.Exif()
+    exif[271] = "Canon"
+    exif[272] = "EOS R6"
+    buffer = io.BytesIO()
+    Image.new("RGB", (320, 240), "white").save(
+        buffer, format="JPEG", quality=90, exif=exif, xmp=xmp_history
+    )
+
+    at = _run_app(monkeypatch, tmp_path)
+    at.file_uploader(key="invoice_upload").set_value(
+        ("history.jpg", buffer.getvalue(), "image/jpeg")
+    ).run()
+    at.button(key="analyze_button").click().run()
+
+    assert not at.exception
+    assert len(at.error) == 0
+    joined = _markdown(at)
+    assert "تاریخچهٔ ویرایش XMP" in joined
+    assert "AcmeDoc Retouch 1.0" in joined
+    assert "saved" in joined
+    assert "xmp.iid:test" in joined
+    _assert_no_forbidden_ui_text(_page_text(at))
+
+
 def test_tampered_document_shows_line_candidate_and_limitations(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
