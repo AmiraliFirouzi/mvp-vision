@@ -1,0 +1,63 @@
+"""CLI wrapper for the pure offline/classical diagnostic evaluator (ADR-092).
+
+Examples:
+    .\\.venv\\Scripts\\python.exe scripts\\evaluate_offline.py samples
+    .\\.venv\\Scripts\\python.exe scripts\\evaluate_offline.py samples --output offline_report.json
+
+Runs layers 0-2 and the VLM-free line-consistency analyzer with temporary
+isolated artifacts/archive; no VLM/OCR/network calls and no accuracy claims.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from fraudguard.offline_eval import collect_image_paths, evaluate_inputs
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description=(
+            "Offline classical diagnostic evaluator (no VLM/OCR/network; "
+            "no ground-truth accuracy claim)."
+        )
+    )
+    parser.add_argument(
+        "inputs",
+        nargs="+",
+        help="Image files or directories (jpg/jpeg/png) to evaluate.",
+    )
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=None,
+        help="Optional JSON output path; prints to stdout when omitted.",
+    )
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    paths = collect_image_paths(args.inputs)
+    if not paths:
+        print("No jpg/jpeg/png images found in inputs.", file=sys.stderr)
+        return 2
+    result = evaluate_inputs(args.inputs)
+    text = json.dumps(result, ensure_ascii=False, indent=2)
+    if args.output is not None:
+        try:
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(text + "\n", encoding="utf-8")
+        except OSError as exc:
+            print(f"Cannot write output: {exc}", file=sys.stderr)
+            return 2
+    else:
+        print(text)
+    return 0 if result["summary"]["files_with_errors"] == 0 else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
