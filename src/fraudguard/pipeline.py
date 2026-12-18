@@ -576,7 +576,11 @@ def run_analysis(
     started = time.perf_counter()
     try:
         layer2 = layer2_pixel.analyze(
-            rgb, settings, run_id=run_id, image_format=info.format
+            rgb,
+            settings,
+            run_id=run_id,
+            image_format=info.format,
+            source_bytes=raw,
         )
     except Exception:
         logger.exception("layer2 failed run_id=%s; using error fallback", run_id)
@@ -660,6 +664,7 @@ def run_analysis(
             rgb=rgb,
             heatmap_file=settings.artifacts_dir / run_id / "heatmap.png",
             overlay_file=settings.artifacts_dir / run_id / "overlay.png",
+            mask_file=settings.artifacts_dir / run_id / "doctamper_mask.png",
         )
     except Exception:
         logger.exception("vlm review input preparation failed run_id=%s", run_id)

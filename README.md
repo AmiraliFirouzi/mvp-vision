@@ -66,6 +66,26 @@ curl -X POST -H "Authorization: Bearer <token>" -H "Content-Type: application/js
   http://127.0.0.1:8000/internal/v1/analyses/<analysis_id>/reviews
 ```
 
+
+## Optional: DocTamper/DTD plugin
+
+An optional, **disabled-by-default** auxiliary detector can run the pre-trained DTD/DocTamper text-tampering localization model in an isolated environment (no torch dependency is added to the main app). It was evaluated on the demo samples and the real Persian test photo and showed weak/negative results (domain shift, false positives and high CPU time), so it stays off by default (see `docs/PROGRESS.md` and ADR-077).
+
+To evaluate it later:
+
+1. Download the model code/weights separately (e.g. from the public DocTamper release / HF Space `Askhedi/dtd-document-tampering`; verify the dataset/model license before commercial use) into a folder with `models/` and `checkpoints/` (`dtd_doctamper.pth`, `swin_imagenet.pt`, `vph_imagenet.pt`, `qt_table.pk`).
+2. Create a separate Python environment (Python 3.11) with `torch==2.0.1`, `torchvision==0.15.2`, `numpy==1.26.4`, `Pillow==10.0.0`, `opencv-python-headless==4.8.1.78`, `efficientnet-pytorch==0.7.1`, `jpeglib` (and optionally `timm`, `segmentation-models-pytorch`, `albumentations`, `lmdb`; the worker provides inference shims if they are absent).
+3. Run the diagnostic script with the main environment:
+
+```bash
+.venv\Scripts\python.exe scripts\evaluate_doctamper.py \
+  --model-dir C:\path\to\dtd_runtime \
+  --worker-python C:\path\to\isolated_env\Scripts\python.exe \
+  samples\01_pharmacy_clean.jpg
+```
+
+4. To enable inside the pipeline set in `.env`: `FRAUDGUARD_DOCTAMPER_ENABLED=true`, `FRAUDGUARD_DOCTAMPER_MODEL_DIR=...`, `FRAUDGUARD_DOCTAMPER_WORKER_PYTHON=...` (optional `FRAUDGUARD_DOCTAMPER_WORKER_SCRIPT`, timeout 180s). Any missing model/worker/format/error just marks the evidence `NOT_APPLICABLE` and never breaks the main analysis.
+
 ## Tests (optional)
 
 ```bash

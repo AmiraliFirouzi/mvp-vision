@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| نسخه سند | `0.53` — مهاجرت به طرح جدید بدون آموزش (ADR-050..076: … + VLM-B + موتور سیاست `policy.py` و خروجی دوگانه + تست‌های ترتیب اجرا + تایپوگرافی + کلاینت/مدل نقش‌محور VLM-A/VLM-B + ELA چندکیفیتی + SRM/نویز محلی + آمار محلی Kurtosis/Skewness/Variance + تحلیل کمکی رنگ جوهر + بستهٔ کامل شواهد/گزارش شفاف + Copy-Move + Resampling با Alternating Neighbors و EM + API عمومی/داخلی FastAPI، ذخیرهٔ سند، متادیتای مدل/Prompt/سیاست و ثبت بازخورد تیم)؛ تاریخچهٔ معماری پیاده‌شده تا گام ۱۴ (ADR-049) |
+| نسخه سند | `0.54` — مهاجرت به طرح جدید بدون آموزش (ADR-050..077: … + API عمومی/داخلی FastAPI، ذخیرهٔ سند، متادیتای مدل/Prompt/سیاست و ثبت بازخورد تیم + افزونهٔ اختیاری DocTamper/DTD با worker جدا، ارزیابی منفی و پیش‌فرض خاموش)؛ تاریخچهٔ معماری پیاده‌شده تا گام ۱۴ (ADR-049) |
 | آخرین به‌روزرسانی | 2026-12-18 |
 | وضعیت پیاده‌سازی | [`PROGRESS.md`](./PROGRESS.md) |
 | تصمیم‌های معماری | [`DECISIONS.md`](./DECISIONS.md) |
@@ -105,14 +105,14 @@ insurance-fraud-mvp/
 ├── samples/                        # ✅ J4/ADR-034 + ADR-044/045: ۸ نمونه دمو (داروخانه سالم، تعمیرگاه ویرایش‌شده، بیمارستان با وصله Paint، گزارش پلیس، فاکتور عمومی انگلیسی سالم، فاکتور انگلیسی با جابه‌جایی نقش پرداخت، واتساپ+دست‌کاری رقم، گواهی پزشکی+فونت ناهمگون) + ۸ sidecar با نام {sha256}.mock.json
 ├── src/fraudguard/
 │   ├── __init__.py                 # ✅
-│   ├── config.py                   # ✅ تنظیمات و آستانه‌ها (Pydantic Settings) + ADR-076: `reviews_path`، `internal_api_token`، `cors_allowed_origins`، `max_upload_bytes`، `rate_limit_requests`/`window_seconds`، `store_source_document`
+│   ├── config.py                   # ✅ تنظیمات و آستانه‌ها (Pydantic Settings) + ADR-076: `reviews_path`، `internal_api_token`، `cors_allowed_origins`، `max_upload_bytes`، `rate_limit_requests`/`window_seconds`، `store_source_document` + ADR-077: `doctamper_enabled=False`، `doctamper_model_dir`، `doctamper_worker_python`، `doctamper_worker_script`، `doctamper_timeout_seconds`، `doctamper_min_component_area`
 │   ├── schemas.py                  # ✅ لایه‌های ۰ تا ۴ + AnalysisReport (Pydantic v2) + ADR-076: فیلدهای `source_document_id`/`vlm_review_model`/`vlm_review_mock`/`prompt_versions`/`policy_version` در `AnalysisReport`
 │   ├── imaging.py                  # ✅ بارگذاری امن، pHash، همینگ
 │   ├── archive.py                  # ✅ آرشیو JSON با نوشتن اتمیک
 │   ├── persian.py                  # ✅ نرمال‌سازی ارقام/حروف، پارس مبلغ بین‌المللی و تاریخ شمسی/میلادی
 │   ├── scoring.py                  # ✅ I4 + ADR-028: score() وزن تطبیقی + پنالتی + سطح ریسک/تصمیم + کف REJECT برای تناقض عددی HIGH
 │   ├── report.py                   # ✅ I5: ReportComposer گزارش فارسی قطعی بدون محاسبه
-│   ├── pipeline.py                 # ✅ I6 + J3-fix + ADR-028 + 058/063/064/065: run_analysis() لایه‌های ۰ تا ۴، EvidencePackage، ورودی/VLM-B، ارزیابی سیاست و PublicResult/InternalResult، خطای نرم، آرشیو، آرتیفکت‌ها + ADR-076: ذخیرهٔ سند اصلی (`document.{jpg|png}`) و ثبت مدل/نسخه‌های Prompt/سیاست/شناسهٔ سند
+│   ├── pipeline.py                 # ✅ I6 + J3-fix + ADR-028 + 058/063/064/065: run_analysis() لایه‌های ۰ تا ۴، EvidencePackage، ورودی/VLM-B، ارزیابی سیاست و PublicResult/InternalResult، خطای نرم، آرشیو، آرتیفکت‌ها + ADR-076: ذخیرهٔ سند اصلی (`document.{jpg|png}`) و ثبت مدل/نسخه‌های Prompt/سیاست/شناسهٔ سند + ADR-077: عبور `source_bytes` به L2 و مسیر `doctamper_mask.png` به VLM-B
 │   ├── policy.py                   # ✅ ADR-065: validate_vlm_review + evaluate_policy (خالص)؛ قواعد Fallback بخش ۱۱/۴.۴ و پیام‌های عمومی ثابت + ADR-076: `POLICY_VERSION="policy-v1"`
 │   ├── api.py                      # ✅ ADR-076: FastAPI؛ POST /v1/analyses، GET /v1/analyses/{id}/public، مسیرهای /internal/v1 (Bearer): گزارش، سند، ثبت بازخورد؛ Magic Bytes/حجم/پیکسل/Rate Limit/CORS
 │   ├── reviews.py                  # ✅ ADR-076: ReviewInput/ReviewRecord/DocumentVerdict/FraudVerdict، build_review_record، ReviewStore اتمیک (data/reviews.json)
@@ -121,7 +121,7 @@ insurance-fraud-mvp/
 │   │   ├── __init__.py             # ✅
 │   │   ├── layer0_quality.py       # ✅
 │   │   ├── layer1_metadata.py      # ✅
-│   │   ├── layer2_pixel.py         # ✅ analyze(): ELA+SRM+fusion کالیبره‌شده (ADR-028)، آرتیفکت‌ها، یافته L2_SUSPICIOUS_REGION
+│   │   ├── layer2_pixel.py         # ✅ analyze(): ELA+SRM+fusion کالیبره‌شده (ADR-028)، آرتیفکت‌ها، یافته L2_SUSPICIOUS_REGION + ADR-077: افزودن اختیاری detector `doctamper` فقط با `settings.doctamper_enabled` و `source_bytes`
 │   │   ├── layer3_vlm.py           # ✅ analyze(): prompt فارسی، نرمال‌سازی مبالغ با parse_money (ADR-028)، حذف code fence، ترمیم یک‌باره JSON/کیفیت، شکست نرم + پاس اختیاری تایپوگرافی (ADR-037) + تشخیص جابه‌جایی نقش‌های پرداخت (ADR-043) + پاس مستقل بازبینی خط ارقام (ADR-047)
 │   │   ├── typography.py           # ✅ ADR-037: segment_text_lines، build_line_contact_sheet، build_pair_image هم‌مقیاس، inspect_identity_typography
 │   │   └── layer4_audit.py         # ✅ I3 + ADR-028: audit() ممیزی Decimal + تاریخ شمسی/میلادی، یافته‌های L4_* + برچسب صریح دست‌کاری + ابهام‌سنجی جابه‌جایی نقش‌ها (ADR-043)
@@ -135,12 +135,13 @@ insurance-fraud-mvp/
 │   │   ├── color.py                # ✅ ADR-072: ColorChannelDetector (تفاوت‌های RGB/YCbCr جوهر، پس‌زمینهٔ محلی، مقایسه با مرجع سند؛ detector کمکی)
 │   │   ├── copy_move.py            # ✅ ADR-074: CopyMoveDetector (SIFT/FLANN/Ratio/RANSAC، خوشه‌بندی جابه‌جایی، نوع ناحیه و bbox مبدأ/مقصد؛ detector کمکی)
 │   │   ├── resampling.py           # ✅ ADR-075: ResamplingDetector (همسایه‌های متناوب + EM، نقشهٔ احتمال، تناوب/بلوک/ناحیه؛ detector کمکی)
+│   │   ├── doctamper_detector.py  # ✅ ADR-077: DocTamperDetector اختیاری (worker جدا، ماسک/bbox/آمار، soft-fail، auxiliary، score=0؛ پیش‌فرض خاموش)
 │   │   └── fusion.py               # ✅ ADR-028: fuse(): ادغام ۰٫۶/۰٫۴، آستانه مطلق ۰٫۴۵، حداقل امتیاز ۴۰، NMS با IoU 0.3، حداکثر ۳ hotspot
 │   └── vlm/
 │       ├── __init__.py             # ✅
 │       ├── base.py                 # ✅ VLMClient (ABC) + VLMError
 │       ├── factory.py              # ✅ ADR-051/068: build_vlm_client/build_vlm_clients نقش‌محور مشترک pipeline/UI/ارزیاب
-│       ├── review_input.py         # ✅ ADR-063: ساخت ورودی کامل VLM-B (متن EvidencePackage + برگهٔ PNG پنل‌ها/برش‌ها)
+│       ├── review_input.py         # ✅ ADR-063: ساخت ورودی کامل VLM-B (متن EvidencePackage + برگهٔ PNG پنل‌ها/برش‌ها) + ADR-077: پنل اختیاری `doctamper_mask`
 │       ├── reviewer.py             # ✅ ADR-064: VLM-B (۱۰ قاعدهٔ بخش ۸.۳، پارس/ترمیم VLMReviewResult، شکست نرم)
 │       ├── openai_compatible.py    # ✅ OpenAICompatibleVLMClient (SDK openai، JSON mode، دما صفر)
 │       └── mock.py                 # ✅ MockVLMClient فقط‌سایدکار (بازخوانی {sha256}.mock.json)
@@ -168,6 +169,7 @@ insurance-fraud-mvp/
     ├── test_compare_models.py      # ✅ ADR-042: تست آفلاین ابزار مقایسه مدل‌ها (runner جعلی، آرشیو ایزوله، ماسک کلید/خطا)
     ├── test_api.py                 # ✅ ADR-076: API عمومی/داخلی، Magic Bytes/حجم/پیکسل/Rate Limit/CORS، توکن، سند ذخیره‌شده، ثبت بازخورد
     ├── test_reviews.py             # ✅ ADR-076: ReviewInput/ReviewRecord/ReviewStore اتمیک، اعتبارسنجی شاهد/برچسب/Data Leakage
+    ├── test_doctamper.py           # ✅ ADR-077: افزونهٔ DocTamper اختیاری/خطاهای نرم/worker جعلی/لایه ۲ بدون تغییر fusion/پنل ماسک/environment جدا
     └── test_golden_set.py          # ✅ ADR-044..049: تست آفلاین ارزیاب Golden Set (۸/۸ پاس mock، متریک‌های precision/recall، حالت real با runner جعلی/ماسک خطا، تکرار/پایداری)
 ```
 
@@ -397,6 +399,13 @@ risk = clamp( Σ wᵢ · sᵢ + penalties , 0 , 100 )      Σ wᵢ = 1 , sᵢ �
 - **بازخورد تیم (`reviews.py`):** برچسب‌های مستقل `DocumentVerdict` (`AUTHENTIC/TAMPERED/INCONCLUSIVE`) و `FraudVerdict` (`FRAUD/NOT_FRAUD/UNKNOWN`)؛ هیچ پیش‌فرض «سالم» وجود ندارد و هر دو برچسب و `reviewer_id` اجباری‌اند؛ `UNKNOWN`/`INCONCLUSIVE` مجازند؛ `analysis_id`، `source_document_id` (SHA-256 سند برای جلوگیری از Data Leakage؛ fallback به `analysis_id`)، `review_id` و `reviewed_at` سرورساز هستند؛ `confirmed_evidence_ids`/`rejected_evidence_ids` باید در مجموعهٔ شاهدهای گزارش (`EvidenceItem.evidence_id` ∪ `AuditCheck.check_name`) باشند و هم‌پوشانی نداشته باشند؛ `corrected_fields` و `review_note` اختیاری‌اند. `ReviewStore` با قفل ماژول، `tempfile`+`fsync`+`os.replace` و ساختار `{"version": 1, "reviews": [...]}` می‌نویسد و فایل خراب/نسخهٔ نامعتبر `ReviewStoreError` می‌دهد. وضعیت بررسی‌نشده در پاسخ داخلی `reviewed=false` و `latest_review=null` است.
 - **CORS و حریم خصوصی/نگهداری:** `FRAUDGUARD_CORS_ALLOWED_ORIGINS` فقط دامنه‌های صریح `http(s)://...` را می‌پذیرد (`*` رد می‌شود؛ پیش‌فرض خالی=بدون CORS). سند اصلی فقط برای بررسی داخلی در `artifacts/<run_id>/document.{jpg|png}` ذخیره می‌شود (`store_source_document`؛ پیش‌فرض true؛ opt-out با env) و با `prune_old_artifacts` طبق `artifact_retention_days` پاک می‌شود؛ گزارش ذخیره‌شده همچنان با `privacy.sanitize_artifact_payload` ماسک می‌شود و `vlm_raw.json` پیش‌فرض نوشته نمی‌شود. `data/reviews.json` خارج از artifacts و برای آموزش آینده نگه داشته می‌شود؛ یادداشت/اصلاحات ممکن است PII داشته باشند و سیاست نگهداری آن‌ها باید پیش از استقرار واقعی تعیین شود. `app.py` Streamlit فقط ابزار تست باقی مانده است.
 
+## ۷.۶ افزونهٔ اختیاری DocTamper/DTD (ADR-077)
+
+- **وضعیت:** پیاده‌سازی و تست شده اما **پیش‌فرض خاموش** (`FRAUDGUARD_DOCTAMPER_ENABLED=false`)؛ روی ۸ نمونهٔ دمو + عکس واقعی تست شد و نتیجه ضعیف/منفی بود (Domain Shift، مثبت کاذب روی متن، Miss روی پچ سفید، زمان CPU بالا)؛ طبق تصمیم کاربر کد اختیاری نگه داشته شد تا بعداً با مدل/داده بهتر ارزیابی شود. تحلیل اصلی هیچ وابستگی به torch/مدل ندارد (تست `test_config.py` نبود torch در وابستگی اصلی را قفل می‌کند).
+- **Detector:** `pixel/doctamper_detector.py` → `DocTamperDetector` (`name="doctamper"`, `auxiliary=True`, `score=0.0`, heatmap صفر). قرارداد `raw_metrics`: `mask_path`، `integrity_score = 1 - tampered_area_ratio`، `largest_component_bbox`، `tampered_area_ratio`، `component_count` (مؤلفه‌های ۸-همسایگی با مساحت ≥ `doctamper_min_component_area`)، `applicable`، `limitations`، `focus_overlap` (هم‌پوشانی با نواحی کانونی اختیاری `focus_regions` مثل مبالغ/تاریخ)، `worker_error`، `domain_shift_risk`، `duration_ms`، `worker_duration_ms`، `mean_tampered_probability`، `dct_source`، `qt_quality`، `device`، `patch_count`. فقط ورودی JPEG با بایت اصلی (`source_bytes`) قابل اجراست؛ هر خطا/عدم‌پیکربندی/timeout/JSON یا ماسک نامعتبر → `applicable=False` با دلیل فارسی و بدون exception؛ `layer2_pixel.analyze(..., source_bytes, focus_regions)` فقط وقتی `settings.doctamper_enabled` روشن باشد detector هشتم را اضافه می‌کند. EvidenceItem کمکی با `source="pixel_doctamper"`، `code="L2_DETECTOR_DOCTAMPER"`، در صورت مؤلفه `status=FOUND`/`severity=MEDIUM` + `bbox=largest_component_bbox` + `image_artifact_path=mask_path` و متن «کمکی و نه احتمال تقلب/آستانهٔ قطعی جعل»، در نبود مؤلفه `PASSED/INFO`، در عدم اجرا `NOT_APPLICABLE/INFO`. خروجی در fusion/سیاست/امتیاز اثر ندارد.
+- **Worker ایزوله (`scripts/doctamper_worker.py`):** فراخوانی subprocess با `FRAUDGUARD_DOCTAMPER_WORKER_PYTHON` جدا و `FRAUDGUARD_DOCTAMPER_MODEL_DIR` شامل `models/{dtd.py,fph.py,swins.py,fix_imports.py,...}` و `checkpoints/{dtd_doctamper.pth,swin_imagenet.pt,vph_imagenet.pt,qt_table.pk}`. worker کلاس‌های pickled را در `__main__` قرار می‌دهد و در صورت نبود بسته‌های آموزشی، shimهای سبک (timm/smp/albumentations/torchvision/lmdb/six/tqdm) نصب می‌کند؛ DCT واقعی JPEG را از `jpeglib` (پیشنهادشده) و در صورت خطا DCT کمّی‌شدهٔ cv2 با جدول کمّی‌سازی JPEG می‌گیرد؛ جدول استاندارد نزدیک از `qt_table.pk` و پچ‌های ۵۱۲×۵۱۲ هم‌پوشان با نرمال‌سازی ImageNet و softmax کلاس tampered را اجرا می‌کند؛ خروجی `mask.png` (0/255 هم‌ابعاد ورودی) و `result.json`. در تست محلی: torch 2.0.1+cpu، numpy 1.26.4، Pillow 10.0.0، opencv-headless 4.8.1، jpeglib 1.0.2، efficientnet-pytorch 0.7.1 (۴۷۰MB وزن در مسیر موقت).
+- **VLM-B و ارزیابی:** `prepare_vlm_review_input(..., mask_file=...)` پنل `DOCTAMPER_MASK (red=candidate)` را با برچسب `doctamper_mask` در صورت وجود ماسک اضافه می‌کند؛ `pipeline` مسیر `artifacts/<run_id>/doctamper_mask.png` را می‌دهد. `scripts/evaluate_doctamper.py` خروجی JSON تشخیصی (applicable/دلیل/مؤلفه/bbox/زمان/خطا) می‌سازد. نتیجهٔ ارزیابی واقعی: نمونهٔ ۰۳ پچ سفید واقعی را نگرفت (۰ پیکسل روی پچ، ۱۱ مؤلفهٔ متنی ~۰٫۷۹٪)، نمونهٔ ۰۷ (تمیز) روی «Invoice» مثبت کاذب داد، ۰۲/۰۵/۰۶ مؤلفه‌های کوچک ۰٫۰۲–۰٫۱۳٪، ۰۱/۰۴/۰۸ صفر، عکس واقعی ۲۴۸۰×۳۵۰۹ در ~۱۲۶ ثانیه (۳۵ پچ) فقط ۲۱×۳۰ پیکسل (۰٫۰۰۵۶٪) روی یک «۰» جدول؛ جدول کامل در `PROGRESS.md`/ADR-077. محدودیت‌ها: Domain Shift فارسی/بیمه، زمان CPU بالا، مجوز غیرتجاری دیتاست DocTamper (بررسی حقوقی لازم)، نبود Bounding Box فیلدهای VLM-A برای تطبیق مستقیم (فقط قلاب `focus_regions`).
+
 ## ۸. رابط کاربری
 
 داشبورد Streamlit (`app.py`) فقط **ابزار تست** است (ADR-076) و منطق محصول در API (`src/fraudguard/api.py`) قرار دارد؛ این اپ با تم تیره، چیدمان راست‌به‌چپ و فونت وزیرمتن (ADR-024):
@@ -417,6 +426,7 @@ risk = clamp( Σ wᵢ · sᵢ + penalties , 0 , 100 )      Σ wᵢ = 1 , sᵢ �
 - لاگ‌گیری در `tests/test_logs.py` تست می‌شود: idempotence، ماسک‌شدن سکرت ثبت‌شده و الگوها در پیام و traceback، خواندن tail، و ثبت traceback خطای لایه در pipeline.
 - هیچ تستی شبکه نمی‌زند: VLM همیشه mock؛ تست اختیاری provider واقعی با marker `integration` و `skipif` بدون کلید.
 - **تست ترتیب اجرا (ADR-066):** `tests/test_pipeline_order.py` با wrap کردن توابع لایه‌ها/`scoring.score`/`prepare_vlm_review_input`/`review_evidence`/`validate_vlm_review`/`evaluate_policy` ترتیب دقیق `classic:quality → classic:metadata → classic:pixel → vlm_a → audit → scoring → review_input → vlm_b → policy:validate → policy` را قفل می‌کند؛ کامل‌بودن بستهٔ ارسالی به VLM-B (audit_checks/classical_evidence با limitations/panels/validator)، جدا بودن تصویر اصلی VLM-A (JPEG) از برگهٔ VLM-B (PNG)، اجرای Fallback پس از نقض سیاستی VLM-B یا `VLMError` با حفظ شواهد/حکم مشکوک، و انتقال خطای لایهٔ ۲ در `missing_checks` را بررسی می‌کند.
+- **افزونهٔ DocTamper/DTD (ADR-077):** `tests/test_doctamper.py` با worker جعلی (بدون torch/شبکه) حالت‌های موفق/خطا/timeout/ماسک نامعتبر، عدم تغییر fusion با فعال‌بودن detector، پنل ماسک در VLM-B، عبور `source_bytes` در pipeline و توابع کمکی worker را تست می‌کند؛ اجرای واقعی مدل فقط دستی/با env جدا انجام شد و در تست‌های CI آفلاین نیست.
 - فاصله همینگ pHash و آستانه‌ها با tolerance تست می‌شوند، نه با عدد ثابت شکننده.
 - پوشش هدف: ≥ ۸۰٪ برای `layers/`, `scoring.py`, `pipeline.py`.
 
@@ -432,5 +442,5 @@ risk = clamp( Σ wᵢ · sᵢ + penalties , 0 , 100 )      Σ wᵢ = 1 , sᵢ �
 ## ۱۱. محیط و وابستگی‌ها
 
 - Python `>= 3.11`، ساختار `src layout`، پکیج `fraudguard`.
-- نصب‌شده تا J1 قدم ۵: `opencv-python-headless 5.1.0.95`, `numpy 2.4.6`, `Pillow 13.0.0`, `pydantic 2.14.4`, `pydantic-settings 2.16.4`, `openai 3.72.0`, `jdatetime 6.1.1`, `streamlit 1.68.0` + ابزار توسعه `pytest`, `pytest-cov`, `ruff`. + ADR-076: `fastapi 0.168.3`, `uvicorn`, `python-multipart`, `httpx 0.29.0` (تست/کلاینت API؛ نصب با timeout بلندتر روی pypi ناپایدار).
+- نصب‌شده تا J1 قدم ۵: `opencv-python-headless 5.1.0.95`, `numpy 2.4.6`, `Pillow 13.0.0`, `pydantic 2.14.4`, `pydantic-settings 2.16.4`, `openai 3.72.0`, `jdatetime 6.1.1`, `streamlit 1.68.0` + ابزار توسعه `pytest`, `pytest-cov`, `ruff`. + ADR-076: `fastapi 0.168.3`, `uvicorn`, `python-multipart`, `httpx 0.29.0` (تست/کلاینت API؛ نصب با timeout بلندتر روی pypi ناپایدار). افزونهٔ اختیاری DTD (خارج از env اصلی): `torch 2.0.1+cpu`, `numpy 1.26.4`, `Pillow 10.0.0`, `opencv-python-headless 4.8.1`, `jpeglib 1.0.2`, `efficientnet-pytorch 0.7.1` در env جدا (ADR-077).
 - شبکه pypi روی این سیستم ناپایدار است؛ دستور نصب کارساز در `HANDOFF.md` §۳ ثبت شده است.

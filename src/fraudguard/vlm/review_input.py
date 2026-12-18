@@ -132,10 +132,11 @@ def build_review_sheet(
     *,
     overlay_png: bytes | None = None,
     heatmap_png: bytes | None = None,
+    mask_png: bytes | None = None,
     crops: list[ReviewCrop] | None = None,
     columns: int = 2,
 ) -> tuple[bytes, list[str]]:
-    """Compose original/overlay/heatmap/crop panels into one labelled PNG sheet."""
+    """Compose original/overlay/heatmap/mask/crop panels into one labelled PNG sheet."""
     validate_rgb(rgb)
     panels: list[tuple[str, Image.Image]] = [("ORIGINAL", Image.fromarray(rgb))]
     labels = ["original"]
@@ -147,6 +148,15 @@ def build_review_sheet(
     if heatmap_img is not None:
         panels.append(("HEATMAP", heatmap_img))
         labels.append("heatmap")
+    mask_img = _decode_image(mask_png) if mask_png else None
+    if mask_img is not None:
+        height, width = rgb.shape[:2]
+        mask_l = mask_img.convert("L").resize((width, height), Image.Resampling.NEAREST)
+        mask_bool = np.asarray(mask_l) > 127
+        colored = np.zeros_like(rgb)
+        colored[mask_bool] = (255, 60, 60)
+        panels.append(("DOCTAMPER_MASK (red=candidate)", Image.fromarray(colored)))
+        labels.append("doctamper_mask")
     for crop in crops or []:
         x, y, w, h = crop.bbox
         crop_img = Image.fromarray(rgb[y : y + h, x : x + w])
@@ -186,6 +196,7 @@ def prepare_vlm_review_input(
     rgb: np.ndarray,
     heatmap_file: Path | str | None = None,
     overlay_file: Path | str | None = None,
+    mask_file: Path | str | None = None,
 ) -> VLMReviewInput:
     """Build the full VLM-B input bundle: text package + labelled review sheet."""
     crops = collect_review_crops(package, rgb)
@@ -193,6 +204,7 @@ def prepare_vlm_review_input(
         rgb,
         overlay_png=_read_image_file(overlay_file),
         heatmap_png=_read_image_file(heatmap_file),
+        mask_png=_read_image_file(mask_file),
         crops=crops,
     )
     return VLMReviewInput(

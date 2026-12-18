@@ -268,6 +268,44 @@ def test_api_settings_defaults_env_overrides_and_cors_validation(
         Settings(_env_file=None, rate_limit_requests=0)
 
 
+def test_doctamper_settings_defaults_env_and_validation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    defaults = Settings(_env_file=None)
+    assert defaults.doctamper_enabled is False
+    assert defaults.doctamper_model_dir is None
+    assert defaults.doctamper_worker_python is None
+    assert defaults.doctamper_worker_script is None
+    assert defaults.doctamper_timeout_seconds == 180.0
+    assert defaults.doctamper_min_component_area == 16
+
+    monkeypatch.setenv("FRAUDGUARD_DOCTAMPER_ENABLED", "true")
+    monkeypatch.setenv("FRAUDGUARD_DOCTAMPER_MODEL_DIR", "tmp/dtd")
+    monkeypatch.setenv("FRAUDGUARD_DOCTAMPER_WORKER_PYTHON", "tmp/env/python.exe")
+    monkeypatch.setenv("FRAUDGUARD_DOCTAMPER_WORKER_SCRIPT", "tmp/worker.py")
+    monkeypatch.setenv("FRAUDGUARD_DOCTAMPER_TIMEOUT_SECONDS", "30")
+    monkeypatch.setenv("FRAUDGUARD_DOCTAMPER_MIN_COMPONENT_AREA", "8")
+
+    configured = Settings(_env_file=None)
+    assert configured.doctamper_enabled is True
+    assert configured.doctamper_model_dir == Path("tmp/dtd")
+    assert configured.doctamper_worker_python == Path("tmp/env/python.exe")
+    assert configured.doctamper_worker_script == Path("tmp/worker.py")
+    assert configured.doctamper_timeout_seconds == 30.0
+    assert configured.doctamper_min_component_area == 8
+
+    with pytest.raises(ValueError):
+        Settings(_env_file=None, doctamper_timeout_seconds=0)
+    with pytest.raises(ValueError):
+        Settings(_env_file=None, doctamper_min_component_area=0)
+
+    root = Path(__file__).resolve().parents[1]
+    requirements = (root / "requirements.txt").read_text(encoding="utf-8")
+    pyproject_text = (root / "pyproject.toml").read_text(encoding="utf-8")
+    assert "torch" not in requirements
+    assert "torch" not in pyproject_text
+
+
 def test_api_dependencies_are_declared() -> None:
     root = Path(__file__).resolve().parents[1]
     pyproject_text = (root / "pyproject.toml").read_text(encoding="utf-8")

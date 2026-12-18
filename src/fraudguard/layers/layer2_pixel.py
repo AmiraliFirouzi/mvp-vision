@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import cv2
@@ -13,6 +13,7 @@ from fraudguard.config import Settings
 from fraudguard.pixel.base import BasePixelForensicsDetector, validate_rgb
 from fraudguard.pixel.color import ColorChannelDetector
 from fraudguard.pixel.copy_move import CopyMoveDetector
+from fraudguard.pixel.doctamper_detector import DocTamperDetector
 from fraudguard.pixel.ela import ELADetector
 from fraudguard.pixel.fusion import fuse
 from fraudguard.pixel.inpaint import DocumentErasureDetector
@@ -43,6 +44,8 @@ def analyze(
     run_id: str,
     detectors: Sequence[BasePixelForensicsDetector] | None = None,
     image_format: str | None = None,
+    source_bytes: bytes | None = None,
+    focus_regions: Mapping[str, Sequence[int]] | None = None,
 ) -> Layer2Report:
     """Run pixel detectors, fuse their maps and persist heatmap/overlay artifacts.
 
@@ -59,10 +62,15 @@ def analyze(
     if not _RUN_ID_PATTERN.fullmatch(run_id):
         raise ValueError("run_id must match [A-Za-z0-9_-]+")
 
-    active = (
-        list(detectors)
-        if detectors is not None
-        else [
+    normalized_format = (
+        image_format.strip().upper()
+        if isinstance(image_format, str) and image_format.strip()
+        else None
+    )
+    if detectors is not None:
+        active = list(detectors)
+    else:
+        active = [
             ELADetector(qualities=settings.ela_qualities),
             SRMDetector(),
             DocumentErasureDetector(),
@@ -71,15 +79,25 @@ def analyze(
             CopyMoveDetector(),
             ResamplingDetector(),
         ]
-    )
+        if settings.doctamper_enabled:
+            active.append(
+                DocTamperDetector(
+                    enabled=True,
+                    model_dir=settings.doctamper_model_dir,
+                    worker_python=settings.doctamper_worker_python,
+                    worker_script=settings.doctamper_worker_script,
+                    source_bytes=source_bytes,
+                    artifacts_dir=settings.artifacts_dir,
+                    run_id=run_id,
+                    image_format=normalized_format,
+                    timeout_seconds=settings.doctamper_timeout_seconds,
+                    min_component_area=settings.doctamper_min_component_area,
+                    focus_regions=focus_regions,
+                )
+            )
     auxiliary_methods = {
         detector.name for detector in active if getattr(detector, "auxiliary", False)
     }
-    normalized_format = (
-        image_format.strip().upper()
-        if isinstance(image_format, str) and image_format.strip()
-        else None
-    )
     results = {result.method: result for result in (detector.analyze(rgb) for detector in active)}
     if "ela" not in results or "srm" not in results:
         raise ValueError("detectors must provide both 'ela' and 'srm' results")
@@ -259,6 +277,53 @@ def _detector_evidence_item(
                 summary_fa=summary_fa,
                 raw_metrics=raw_metrics,
                 image_artifact_path=None,
+                applicable=True,
+                applicability_reason_fa=None,
+                limitations_fa=limitations,
+            )
+        if method == "doctamper":
+            components = int(result.raw_metrics.get("component_count", 0) or 0)
+            area_ratio = float(result.raw_metrics.get("tampered_area_ratio", 0.0) or 0.0)
+            integrity = result.raw_metrics.get("integrity_score")
+            mask_path = result.raw_metrics.get("mask_path")
+            artifact_path = mask_path if isinstance(mask_path, str) else None
+            bbox = result.raw_metrics.get("largest_component_bbox")
+            if components > 0 and isinstance(bbox, list) and len(bbox) == 4:
+                bbox_tuple = tuple(int(value) for value in bbox)
+                summary_fa = (
+                    f"روش doctamper (DTD) {components} مؤلفهٔ کاندید دست‌کاری یافت "
+                    f"(نسبت مساحت: {area_ratio:.2%}، بزرگ‌ترین کادر: {list(bbox_tuple)}، "
+                    f"integrity: {integrity})؛ شاهد کمکی برای VLM-B و نه احتمال تقلب/"
+                    "آستانهٔ قطعی جعل."
+                )
+                return EvidenceItem(
+                    evidence_id=f"ev-pixel-{method}",
+                    source=f"pixel_{method}",
+                    code=f"L2_DETECTOR_{method.upper()}",
+                    status=CheckStatus.FOUND,
+                    severity=Severity.MEDIUM,
+                    summary_fa=summary_fa,
+                    raw_metrics=raw_metrics,
+                    bbox=bbox_tuple,
+                    image_artifact_path=artifact_path,
+                    applicable=True,
+                    applicability_reason_fa=None,
+                    limitations_fa=limitations,
+                )
+            summary_fa = (
+                "روش doctamper (DTD) ناحیهٔ کاندید معناداری پیدا نکرد "
+                f"(نسبت مساحت: {area_ratio:.2%}، integrity: {integrity})؛ "
+                "شاهد کمکی و نه آستانهٔ قطعی جعل."
+            )
+            return EvidenceItem(
+                evidence_id=f"ev-pixel-{method}",
+                source=f"pixel_{method}",
+                code=f"L2_DETECTOR_{method.upper()}",
+                status=CheckStatus.PASSED,
+                severity=Severity.INFO,
+                summary_fa=summary_fa,
+                raw_metrics=raw_metrics,
+                image_artifact_path=artifact_path,
                 applicable=True,
                 applicability_reason_fa=None,
                 limitations_fa=limitations,

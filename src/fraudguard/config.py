@@ -42,6 +42,12 @@ class Settings(BaseSettings):
     max_upload_bytes: int = Field(default=15_000_000, ge=1024)
     rate_limit_requests: int = Field(default=10, ge=1)
     rate_limit_window_seconds: int = Field(default=60, ge=1)
+    doctamper_enabled: bool = False
+    doctamper_model_dir: Path | None = None
+    doctamper_worker_python: Path | None = None
+    doctamper_worker_script: Path | None = None
+    doctamper_timeout_seconds: float = Field(default=180.0, gt=0)
+    doctamper_min_component_area: int = Field(default=16, ge=1)
     max_image_pixels: int = 50_000_000
     ela_qualities: tuple[int, ...] = (75, 85, 90, 95)
     vlm_mock_mode: bool = True
