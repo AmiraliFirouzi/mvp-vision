@@ -5,7 +5,7 @@
 | آخرین به‌روزرسانی | 2026-12-18 |
 | وضعیت | مراحل قدیمی ۱ تا ۶ + `UI-1` + `DOC-1` تاریخی (ADR-050..081)؛ **مرحله‌های ۱ (ADR-082)، ۲ (ADR-083)، ۳ (ADR-084)، تکمیل ۳ (ADR-085: پاس بصری تایپوگرافی A/B در VLM-B، padding و `L3_FIELD_REREAD_INCONCLUSIVE`) و ۵ (ADR-086: Job غیرهم‌زمان 202 + SQLite برای Job/آرشیو/Review/Rate Limit با Migration از JSON، Docs خاموش پیش‌فرض و Failover نقش‌محور VLM-A/B) کامل؛ ۷۶۶ تست سبز** (+۱ integration deselected)؛ **مرحلهٔ ۴ (حریم خصوصی) به‌درخواست کاربر برای نسخهٔ پایه/دمو به‌تعویق افتاد**؛ مرحلهٔ ۶ (ارزیابی واقعی) باقی است |
 | مخاطب | توسعه‌دهنده/نگهدارندهٔ پروژه که می‌خواهد ساختار لایه‌ها، فیلترها و قراردادها را سریع بفهمد |
-| مرجع معماری | [`ARCHITECTURE.md`](ARCHITECTURE.md) · تاریخ تصمیم‌ها: [`DECISIONS.md`](DECISIONS.md) (ADR-050 تا ADR-088 مربوط به معماری جدید؛ ADR-087 نقشهٔ تقویت VLM-first و ADR-088 گام اول لایهٔ ۱) |
+| مرجع معماری | [`ARCHITECTURE.md`](ARCHITECTURE.md) · تاریخ تصمیم‌ها: [`DECISIONS.md`](DECISIONS.md) (ADR-050 تا ADR-089 مربوط به معماری جدید؛ ADR-087 نقشهٔ تقویت VLM-first، ADR-088/089 تکمیل A2 لایهٔ ۱) |
 
 این راهنما نقطهٔ شروع خواندن کد است: جریان داده، قراردادها، وظیفهٔ هر لایه، همهٔ فیلترها/آنالیزورها (اصلی و کمکی)، پارامترها و محدودیت‌ها، API/داشبورد، پیکربندی و روش تست. اسناد دیگر مکمل‌اند: `PROGRESS.md` تاریخچهٔ اجرای گام‌ها و نتایج تست‌های دستی، `HANDOFF.md` خلاصهٔ تحویل سشن، `PENDING_FIXES.md` سند تاریخی برنامهٔ قدیمی (قبل از معماری بدون‌آموزش) است و مبنای وضعیت فعلی نیست.
 
@@ -163,13 +163,14 @@ AnalysisReport → داشبورد Streamlit (ابزار تست) یا API عمو�
   - اگر نشانهٔ ویرایشگر یا رویداد ویرایشی XMP History پیدا شود → `edited`
   - اگر Make و Model نباشد → `stripped_messenger` (با نشانگر پیام‌رسان) یا `stripped_unknown`
   - وگرنه `intact`.
-- **نشانه‌های ویرایشگر:** جست‌وجوی رشته‌ای در بایت‌ها (`_EDITOR_MARKERS` مثل Photoshop، GIMP، Snapseed، Lightroom، PicsArt، Affinity Photo، Krita، Inkscape و…؛ ۲۵ نشانه) → `L1_EDITOR_MARKERS` (`HIGH`).
+- **نشانه‌های ویرایشگر:** جست‌وجوی رشته‌ای در نواحی ساختاری متادیتا (`_metadata_regions`: سگمنت‌های APPn/COM قبل از `SOS` و trailing بعد از EOI در JPEG؛ chunkهای غیر از `IHDR`/`IDAT` و trailing بعد از `IEND` در PNG؛ fallback `whole_file` در Parse ناموفق) با `_EDITOR_MARKERS` (مثل Photoshop، GIMP، Snapseed، Lightroom، PicsArt، Affinity Photo، Krita، Inkscape و…؛ ۲۵ نشانه) → `L1_EDITOR_MARKERS` (`HIGH`، evidence شامل `markers` و `marker_locations`؛ ADR-089).
 - **تاریخچهٔ ویرایش XMP:** رویداد `xmpMM:History` با action ویرایشی (`saved`/`edited`/`converted`/`derived`/`cropped`/`resized`/... ) → `L1_EDIT_HISTORY` (`MEDIUM`، شاهد کمکی غیرقوی؛ رویداد فقط-`created` یافته نمی‌سازد؛ ADR-088).
-- **پیام‌رسان:** نشانگر باینری `WhatsApp` یا الگوهای نام فایل → نشانه‌های پیام‌رسان؛ حذف متادیتا در اثر پیام‌رسان `L1_METADATA_STRIPPED_MESSENGER` (`LOW`).
+- **پیام‌رسان:** نشانگر باینری `WhatsApp` در نواحی متادیتا/trailing یا الگوهای نام فایل → نشانه‌های پیام‌رسان؛ حذف متادیتا در اثر پیام‌رسان `L1_METADATA_STRIPPED_MESSENGER` (`LOW`).
 - **نبود متادیتای دوربین:** `L1_METADATA_MISSING` (`MEDIUM`).
 - **ناهنجاری زمانی:** تاریخ‌های آینده، سال `< 2000`، اختلاف بیش از `24h` بین `DateTimeOriginal` و `DateTime` (یا فیلدهای مشابه) → `L1_TIMESTAMP_ANOMALY` (`MEDIUM`).
+- **ناهمخوانی ابعاد EXIF:** `PixelXDimension`/`PixelYDimension` با ابعاد واقعی تصویر (با پذیرش ابعاد جابه‌جا برای Orientation 5..8) هماهنگ نباشد → `L1_DIMENSION_MISMATCH` (`MEDIUM`، شاهد کمکی؛ ADR-089).
 - **EXIF thumbnail mismatch:** اگر thumbnail داخلی EXIF pHash متفاوتی داشته باشد (فاصله همینگ `> 12` طبق `THUMBNAIL_MISMATCH_DISTANCE`) → `L1_THUMBNAIL_MISMATCH` (`HIGH`، شاهد قوی ویرایش).
-- **محدودیت:** متادیتای پاک‌شده به‌تنهایی جعل نیست (سیگنال کم‌وزن)؛ پیام‌رسان‌ها فشرده‌سازی مجدد انجام می‌دهند و ممکن است نشانه‌ها را پاک کنند؛ جستجوی خام نشانه‌ها ممکن است در محتوای متنی مثبت کاذب بدهد و Parse ساختاری/consistency در گام بعدی A2 است.
+- **محدودیت:** متادیتای پاک‌شده به‌تنهایی جعل نیست (سیگنال کم‌وزن)؛ پیام‌رسان‌ها فشرده‌سازی مجدد انجام می‌دهند و ممکن است نشانه‌ها را پاک کنند؛ محتوای فشردهٔ چانک‌های `zTXt`/`iTXt` برای مارکر باز نمی‌شود (XMP همچنان از Pillow خوانده می‌شود)؛ trailing دلخواه همچنان اسکن می‌شود.
 
 ### لایه ۲ — جرم‌شناسی پیکسلی (`layers/layer2_pixel.py` + `pixel/`)
 

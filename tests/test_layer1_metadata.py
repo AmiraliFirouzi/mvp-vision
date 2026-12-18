@@ -8,7 +8,7 @@ import pytest
 from PIL import Image, ImageDraw, PngImagePlugin
 
 from fraudguard.imaging import UnreadableImageError
-from fraudguard.layers.layer1_metadata import analyze
+from fraudguard.layers.layer1_metadata import _metadata_regions, analyze
 from fraudguard.schemas import LayerStatus, MetadataState, Severity
 
 XMP_CANVA = (
@@ -81,6 +81,9 @@ def test_photoshop_software_marks_edited() -> None:
     assert "Adobe Photoshop" in report.editor_markers
     assert [f.code for f in report.findings] == ["L1_EDITOR_MARKERS"]
     assert report.findings[0].severity is Severity.HIGH
+    assert report.findings[0].evidence["marker_locations"]["Adobe Photoshop"] == [
+        "jpeg:app1:exif"
+    ]
     assert report.status is LayerStatus.WARNING
 
 
@@ -90,6 +93,9 @@ def test_appended_marker_bytes_are_detected() -> None:
     report = analyze(raw, filename="plain.jpg")
 
     assert "Adobe Photoshop" in report.editor_markers
+    assert report.findings[0].evidence["marker_locations"]["Adobe Photoshop"] == [
+        "jpeg:trailing"
+    ]
     assert report.metadata_state is MetadataState.EDITED
 
 
@@ -352,8 +358,8 @@ def test_extended_exif_technical_tags_are_extracted() -> None:
             "296": 2,
             "36864": b"0232",
             "40961": 1,
-            "40962": 64,
-            "40963": 64,
+            "40962": 32,
+            "40963": 32,
             "42035": "Canon",
             "42036": "RF 24-70",
         }
@@ -367,8 +373,8 @@ def test_extended_exif_technical_tags_are_extracted() -> None:
     assert report.exif["ResolutionUnit"] == "2"
     assert report.exif["ExifVersion"] == "0232"
     assert report.exif["ColorSpace"] == "1"
-    assert report.exif["PixelXDimension"] == "64"
-    assert report.exif["PixelYDimension"] == "64"
+    assert report.exif["PixelXDimension"] == "32"
+    assert report.exif["PixelYDimension"] == "32"
     assert report.exif["LensMake"] == "Canon"
     assert report.exif["LensModel"] == "RF 24-70"
     assert report.findings == []
@@ -455,3 +461,102 @@ def test_extended_editor_markers_are_detected(software: str, marker: str) -> Non
     assert [f.code for f in report.findings] == ["L1_EDITOR_MARKERS"]
     assert report.findings[0].severity is Severity.HIGH
     assert report.metadata_state is MetadataState.EDITED
+
+
+def test_jpeg_com_marker_is_detected_with_location() -> None:
+    payload = b"Krita 5.2"
+    com_segment = b"\xff\xfe" + struct.pack(">H", len(payload) + 2) + payload
+    base = _jpeg_bytes()
+    raw = base[:2] + com_segment + base[2:]
+
+    report = analyze(raw, filename="com.jpg")
+
+    assert report.editor_markers == ["Krita"]
+    assert report.findings[0].evidence["marker_locations"]["Krita"] == ["jpeg:com"]
+    assert report.metadata_state is MetadataState.EDITED
+
+
+def test_png_text_chunk_marker_records_location() -> None:
+    buffer = io.BytesIO()
+    info = PngImagePlugin.PngInfo()
+    info.add_text("Software", "Paint.NET v5.0")
+    Image.fromarray(_rgb()).save(buffer, format="PNG", pnginfo=info)
+
+    report = analyze(buffer.getvalue(), filename="text.png")
+
+    assert report.editor_markers == ["Paint.NET"]
+    assert report.findings[0].evidence["marker_locations"]["Paint.NET"] == ["png:tEXt"]
+    assert report.metadata_state is MetadataState.EDITED
+
+
+def test_metadata_regions_exclude_scan_and_idat_and_keep_trailing() -> None:
+    jpeg = _jpeg_bytes()
+    jpeg_labels = [label for label, _payload in _metadata_regions(jpeg)]
+    assert jpeg_labels
+    assert all(label.startswith("jpeg:app") or label == "jpeg:com" for label in jpeg_labels)
+    assert "jpeg:trailing" not in jpeg_labels
+
+    jpeg_trailing = jpeg + b"Adobe Photoshop trailing"
+    trailing = [
+        payload
+        for label, payload in _metadata_regions(jpeg_trailing)
+        if label == "jpeg:trailing"
+    ]
+    assert trailing == [b"Adobe Photoshop trailing"]
+
+    png = _png_bytes()
+    assert _metadata_regions(png) == []
+    assert _metadata_regions(png + b"GIMP 2.10") == [("png:trailing", b"GIMP 2.10")]
+    assert _metadata_regions(b"not-an-image") == [("whole_file", b"not-an-image")]
+
+
+def test_exif_dimension_mismatch_is_medium_finding() -> None:
+    exif = _camera_exif(**{"40962": 64, "40963": 64})
+
+    report = analyze(_jpeg_bytes(exif=exif), filename="resized.jpg")
+
+    assert report.metadata_state is MetadataState.INTACT
+    assert [f.code for f in report.findings] == ["L1_DIMENSION_MISMATCH"]
+    finding = report.findings[0]
+    assert finding.severity is Severity.MEDIUM
+    assert finding.layer == 1
+    assert finding.evidence == {
+        "declared_width": 64,
+        "declared_height": 64,
+        "actual_width": 32,
+        "actual_height": 32,
+        "orientation": "unknown",
+    }
+    assert "هماهنگ نیست" in finding.detail_fa
+    assert report.status is LayerStatus.WARNING
+
+
+def test_exif_dimension_match_has_no_finding() -> None:
+    exif = _camera_exif(**{"40962": 32, "40963": 32})
+
+    report = analyze(_jpeg_bytes(exif=exif), filename="same.jpg")
+
+    assert report.metadata_state is MetadataState.INTACT
+    assert report.findings == []
+
+
+def test_exif_dimension_orientation_swap_is_not_mismatch() -> None:
+    exif = _camera_exif(**{"274": 6, "40962": 64, "40963": 32})
+    buffer = io.BytesIO()
+    Image.fromarray(np.full((64, 32, 3), 120, dtype=np.uint8)).save(
+        buffer, format="JPEG", quality=90, exif=exif
+    )
+
+    report = analyze(buffer.getvalue(), filename="rotated.jpg")
+
+    assert report.metadata_state is MetadataState.INTACT
+    assert report.findings == []
+
+
+def test_exif_invalid_dimension_is_ignored() -> None:
+    exif = _camera_exif(**{"40962": "not-a-number", "40963": "32"})
+
+    report = analyze(_jpeg_bytes(exif=exif), filename="invalid.jpg")
+
+    assert report.metadata_state is MetadataState.INTACT
+    assert report.findings == []

@@ -120,14 +120,16 @@ _HISTORY_FIELDS: dict[str, str] = {
     "when": "when",
     "instanceid": "instance_id",
 }
+_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 
 def analyze(raw: bytes, *, filename: str | None = None) -> Layer1Report:
-    exif, xmp, xmp_raw = _read_exif_and_xmp(raw)
+    exif, xmp, xmp_raw, image_size = _read_exif_and_xmp(raw)
     xmp_history = _parse_xmp_history(xmp_raw)
     edit_events = _edit_history_events(xmp_history)
-    editor_markers = _editor_markers(raw)
-    messenger_markers = _messenger_markers(raw, filename)
+    regions = _metadata_regions(raw)
+    editor_markers, marker_locations = _editor_markers(regions)
+    messenger_markers = _messenger_markers(raw, filename, regions=regions)
     state = _metadata_state(
         exif,
         editor_markers,
@@ -135,6 +137,7 @@ def analyze(raw: bytes, *, filename: str | None = None) -> Layer1Report:
         history_edited=bool(edit_events),
     )
     anomalies = _timestamp_anomalies(exif)
+    dimension_mismatch = _dimension_mismatch(exif, image_size)
 
     findings: list[Finding] = []
     if editor_markers:
@@ -144,7 +147,28 @@ def analyze(raw: bytes, *, filename: str | None = None) -> Layer1Report:
                 severity=Severity.HIGH,
                 title_fa="نشانه نرم‌افزار ویرایش در فایل",
                 detail_fa="نشانه‌های نرم‌افزار ویرایش تصویر پیدا شد: " + "، ".join(editor_markers),
-                evidence={"markers": editor_markers},
+                evidence={
+                    "markers": editor_markers,
+                    "marker_locations": marker_locations,
+                },
+                layer=1,
+            )
+        )
+    if dimension_mismatch is not None:
+        findings.append(
+            Finding(
+                code="L1_DIMENSION_MISMATCH",
+                severity=Severity.MEDIUM,
+                title_fa="ناهمخوانی ابعاد اعلام‌شده در EXIF با تصویر",
+                detail_fa=(
+                    "ابعاد ثبت‌شده در EXIF (عرض "
+                    f"{dimension_mismatch['declared_width']} × ارتفاع "
+                    f"{dimension_mismatch['declared_height']}) با ابعاد واقعی تصویر (عرض "
+                    f"{dimension_mismatch['actual_width']} × ارتفاع "
+                    f"{dimension_mismatch['actual_height']}) هماهنگ نیست؛ این می‌تواند "
+                    "نشانهٔ تغییر اندازه یا به‌روزنشدن متادیتا باشد."
+                ),
+                evidence=dimension_mismatch,
                 layer=1,
             )
         )
@@ -265,7 +289,7 @@ def _to_text(value: object) -> str:
 
 def _read_exif_and_xmp(
     raw: bytes,
-) -> tuple[dict[str, str], dict[str, str], object | None]:
+) -> tuple[dict[str, str], dict[str, str], object | None, tuple[int, int]]:
     try:
         with Image.open(io.BytesIO(raw)) as img:
             root_exif = img.getexif()
@@ -281,9 +305,10 @@ def _read_exif_and_xmp(
                     if "xmp" in key.lower():
                         xmp_raw = value
                         break
+            image_size = (int(img.width), int(img.height))
     except (UnidentifiedImageError, Image.DecompressionBombError, OSError) as exc:
         raise UnreadableImageError(f"cannot read image metadata: {exc}") from exc
-    return exif, _parse_xmp(xmp_raw), xmp_raw
+    return exif, _parse_xmp(xmp_raw), xmp_raw, image_size
 
 
 def _thumbnail_mismatch(raw: bytes) -> tuple[str, str, int] | None:
@@ -420,20 +445,175 @@ def _edit_history_events(history: list[dict[str, str]]) -> list[dict[str, str]]:
     return events
 
 
-def _editor_markers(raw: bytes) -> list[str]:
-    lowered = raw.lower()
-    return [name for name in _EDITOR_MARKERS if name.lower().encode() in lowered]
+def _jpeg_segment_label(marker: int, payload: bytes) -> str:
+    if marker == 0xFE:
+        return "jpeg:com"
+    if marker == 0xE1:
+        if payload.startswith(b"Exif\x00\x00"):
+            return "jpeg:app1:exif"
+        if (
+            payload.startswith(b"http://ns.adobe.com/xap/1.0/")
+            or payload.startswith(b"http://ns.adobe.com/xmp/extension/")
+            or b"<x:xmpmeta" in payload[:128]
+        ):
+            return "jpeg:app1:xmp"
+    if marker == 0xED and payload.startswith(b"Photoshop 3.0\x00"):
+        return "jpeg:app13:photoshop"
+    return f"jpeg:app{marker - 0xE0}"
 
 
-def _messenger_markers(raw: bytes, filename: str | None) -> list[str]:
-    lowered = raw.lower()
-    markers = [name for name in _MESSENGER_BINARY_MARKERS if name.lower().encode() in lowered]
+def _jpeg_metadata_regions(raw: bytes) -> list[tuple[str, bytes]] | None:
+    """Return marker segments, comments and trailing bytes (not scan data)."""
+    if len(raw) < 4 or raw[:2] != b"\xff\xd8":
+        return None
+    regions: list[tuple[str, bytes]] = []
+    position = 2
+    length = len(raw)
+    while position + 1 < length:
+        if raw[position] != 0xFF:
+            return None
+        while position < length and raw[position] == 0xFF:
+            position += 1
+        if position >= length:
+            return None
+        marker = raw[position]
+        position += 1
+        if marker in (0x00, 0xD8):
+            return None
+        if marker == 0xD9:
+            break
+        if marker == 0x01 or 0xD0 <= marker <= 0xD7:
+            continue
+        if position + 2 > length:
+            return None
+        segment_length = int.from_bytes(raw[position : position + 2], "big")
+        if segment_length < 2 or position + segment_length > length:
+            return None
+        payload = raw[position + 2 : position + segment_length]
+        position += segment_length
+        if marker == 0xDA:
+            break
+        if 0xE0 <= marker <= 0xEF or marker == 0xFE:
+            regions.append((_jpeg_segment_label(marker, payload), payload))
+    eoi_position = raw.rfind(b"\xff\xd9")
+    if eoi_position != -1 and eoi_position + 2 < length:
+        regions.append(("jpeg:trailing", raw[eoi_position + 2 :]))
+    return regions
+
+
+def _png_metadata_regions(raw: bytes) -> list[tuple[str, bytes]] | None:
+    """Return non-pixel PNG chunk payloads and trailing bytes (not IDAT)."""
+    if not raw.startswith(_PNG_SIGNATURE):
+        return None
+    header_end = len(_PNG_SIGNATURE)
+    if len(raw) < header_end + 12:
+        return None
+    regions: list[tuple[str, bytes]] = []
+    position = header_end
+    length = len(raw)
+    saw_iend = False
+    while position + 8 <= length:
+        chunk_length = int.from_bytes(raw[position : position + 4], "big")
+        try:
+            chunk_type = raw[position + 4 : position + 8].decode("ascii")
+        except UnicodeDecodeError:
+            return None
+        if not chunk_type.isalpha():
+            return None
+        data_start = position + 8
+        data_end = data_start + chunk_length
+        crc_end = data_end + 4
+        if crc_end > length:
+            return None
+        payload = raw[data_start:data_end]
+        position = crc_end
+        if chunk_type == "IEND":
+            saw_iend = True
+            break
+        if chunk_type not in {"IHDR", "IDAT"}:
+            regions.append((f"png:{chunk_type}", payload))
+    if not saw_iend:
+        return None
+    if position < length:
+        regions.append(("png:trailing", raw[position:]))
+    return regions
+
+
+def _metadata_regions(raw: bytes) -> list[tuple[str, bytes]]:
+    """Locate metadata containers safely; fall back to whole-file scan on parse failure."""
+    if raw[:2] == b"\xff\xd8":
+        regions = _jpeg_metadata_regions(raw)
+        if regions is not None:
+            return regions
+    if raw.startswith(_PNG_SIGNATURE):
+        regions = _png_metadata_regions(raw)
+        if regions is not None:
+            return regions
+    return [("whole_file", raw)]
+
+
+def _editor_markers(
+    regions: list[tuple[str, bytes]],
+) -> tuple[list[str], dict[str, list[str]]]:
+    locations: dict[str, list[str]] = {}
+    for label, payload in regions:
+        lowered = payload.lower()
+        for name in _EDITOR_MARKERS:
+            if name.lower().encode() in lowered:
+                marker_locations = locations.setdefault(name, [])
+                if label not in marker_locations:
+                    marker_locations.append(label)
+    ordered = [name for name in _EDITOR_MARKERS if name in locations]
+    return ordered, {name: locations[name] for name in ordered}
+
+
+def _messenger_markers(
+    raw: bytes,
+    filename: str | None,
+    *,
+    regions: list[tuple[str, bytes]] | None = None,
+) -> list[str]:
+    active_regions = regions if regions is not None else _metadata_regions(raw)
+    markers: list[str] = []
+    for _label, payload in active_regions:
+        lowered = payload.lower()
+        for name in _MESSENGER_BINARY_MARKERS:
+            if name.lower().encode() in lowered:
+                markers.append(name)
     if filename:
         base = Path(filename).name
         for name, pattern in _MESSENGER_FILENAME_PATTERNS:
             if pattern.search(base):
                 markers.append(name)
     return sorted(set(markers))
+
+
+def _dimension_mismatch(
+    exif: dict[str, str], image_size: tuple[int, int]
+) -> dict[str, int | str] | None:
+    try:
+        declared_width = int(exif.get("PixelXDimension", "").strip())
+        declared_height = int(exif.get("PixelYDimension", "").strip())
+    except (TypeError, ValueError):
+        return None
+    if declared_width <= 0 or declared_height <= 0:
+        return None
+    actual_width, actual_height = image_size
+    orientation = exif.get("Orientation", "").strip()
+    if (declared_width, declared_height) == (actual_width, actual_height):
+        return None
+    if orientation in {"5", "6", "7", "8"} and (declared_width, declared_height) == (
+        actual_height,
+        actual_width,
+    ):
+        return None
+    return {
+        "declared_width": declared_width,
+        "declared_height": declared_height,
+        "actual_width": actual_width,
+        "actual_height": actual_height,
+        "orientation": orientation or "unknown",
+    }
 
 
 def _metadata_state(
