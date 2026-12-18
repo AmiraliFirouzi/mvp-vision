@@ -56,6 +56,7 @@ def test_no_vlm_stylesheet_matches_main_design_tokens() -> None:
     assert "white-space: pre-wrap" in css
     assert ".fg-offline-banner" in css
     assert ".fg-offline-chip" in css
+    assert "vlm" not in css.lower()
 
     for slop in (
         "linear-gradient(",

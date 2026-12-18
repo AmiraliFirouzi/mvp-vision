@@ -53,7 +53,7 @@ logger = logging.getLogger("fraudguard.app_no_vlm")
 APP_TITLE = "سامانه کلاسیک تشخیص جعل و ممیزی فاکتور بیمه"
 DECISION_SUPPORT_LABEL = "ابزار کمک‌تصمیم"
 APP_TAGLINE = "ثبت فاکتور، پیگیری وضعیت و بررسی شواهد برای کارشناس خسارت."
-OFFLINE_BADGE_LABEL = "نسخهٔ کلاسیک/آفلاین بدون VLM"
+OFFLINE_BADGE_LABEL = "نسخهٔ کلاسیک و آفلاین"
 TAB_UPLOAD = "ثبت و پیگیری سند"
 TAB_REVIEW = "بررسی کارشناس"
 TAB_TECHNICAL = "جزئیات فنی و لاگ‌ها"
@@ -444,7 +444,7 @@ def render_result_bar_html(report: OfflineAnalysisReport) -> str:
         '<div class="fg-result-bar" dir="rtl">'
         '<span class="fg-mini-chip fg-mini-chip-accent">نتیجه آخرین تحلیل</span>'
         f'<span class="fg-mini-chip">شناسه اجرا: <b dir="ltr">{analysis_id}</b></span>'
-        '<span class="fg-mini-chip">حالت: <b>کلاسیک/آفلاین بدون VLM</b></span>'
+        '<span class="fg-mini-chip">حالت: <b>کلاسیک و آفلاین</b></span>'
         f'<span class="fg-mini-chip">زمان ثبت: <bdi class="fg-ltr" dir="ltr">{created}</bdi></span>'
         "</div>"
     )
@@ -1098,7 +1098,7 @@ def render_technical_tab(settings: OfflineSettings) -> None:
     artifacts_dir = settings.artifacts_dir
     st.markdown(render_result_bar_html(report), unsafe_allow_html=True)
     st.markdown(
-        '<div class="fg-section-title">خط لوله تحلیل (کلاسیک/آفلاین بدون VLM)</div>',
+        '<div class="fg-section-title">خط لوله تحلیل (کلاسیک و آفلاین)</div>',
         unsafe_allow_html=True,
     )
     st.markdown(render_pipeline_overview_html(report), unsafe_allow_html=True)

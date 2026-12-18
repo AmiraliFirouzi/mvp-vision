@@ -13,7 +13,7 @@ from fraudguard.persian import to_persian_digits
 from fraudguard.report import finding_location_fa, humanize_identifiers_fa
 from fraudguard.schemas import LayerStatus, MetadataState, Severity
 
-_TITLE = "گزارش غربالگری کلاسیک سند (نسخهٔ آفلاین بدون VLM)"
+_TITLE = "گزارش غربالگری کلاسیک سند (نسخهٔ آفلاین)"
 
 _PUBLIC_STATUS_LABELS: dict[OfflinePublicStatus, str] = {
     OfflinePublicStatus.CLASSICAL_REVIEW_SUGGESTED: "در حال بررسی",

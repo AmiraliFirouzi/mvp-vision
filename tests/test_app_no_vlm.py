@@ -108,7 +108,7 @@ def _json_code(at: AppTest) -> tuple[str, dict[str, object]]:
 
 
 def _assert_no_forbidden_ui_text(text: str) -> None:
-    sanitized = text.replace("بدون VLM", "")
+    sanitized = text
     for forbidden in (
         "VLM",
         "Mock",
@@ -232,7 +232,7 @@ def test_upload_analyzes_and_renders_offline_cards_evidence_and_tabs(
     assert "fg-internal-strip" in joined
     assert "خلاصهٔ تحلیل" in joined
     assert "دلایل و یافته‌ها" in joined
-    assert "خط لوله تحلیل (کلاسیک/آفلاین بدون VLM)" in joined
+    assert "خط لوله تحلیل (کلاسیک و آفلاین)" in joined
     assert "امتیاز تحلیل‌گرهای پیکسلی" in joined
     assert "نقشه حرارتی تلفیقی" in joined
     assert "متادیتا (EXIF / XMP)" in joined

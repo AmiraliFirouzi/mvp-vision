@@ -1536,13 +1536,6 @@ h1, h2, h3, h4, h5, h6 {
   white-space: pre-line;
 }
 
-.fg-vlm-box {
-  margin: 0;
-  padding: 18px 22px;
-  border: 1px solid var(--fg-border);
-  border-radius: 14px;
-  background: var(--fg-surface);
-}
 
 .fg-concerns-grid {
   display: grid;
@@ -1551,10 +1544,6 @@ h1, h2, h3, h4, h5, h6 {
   margin: 0;
 }
 
-.fg-concerns-grid .fg-vlm-box {
-  margin: 0;
-  padding: 14px 16px;
-}
 
 .fg-plain-list {
   margin: 8px 0 0;
@@ -1646,10 +1635,6 @@ h1, h2, h3, h4, h5, h6 {
   background: var(--fg-surface);
 }
 
-.fg-pipeline-card.fg-pipeline-vlm {
-  background: var(--fg-surface);
-  border-color: var(--fg-border);
-}
 
 .fg-pipeline-head {
   display: flex;
