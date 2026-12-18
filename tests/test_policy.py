@@ -283,6 +283,57 @@ def test_policy_blurry_with_amount_anomaly_preserves_suspicion() -> None:
     assert internal_fallback.analysis_status is AnalysisStatus.PARTIAL
 
 
+def test_policy_groups_duplicate_script_findings_and_audit_backed_l4_items() -> None:
+    script_l3 = _item(
+        "ev-l3-script",
+        source="digit_scripts",
+        code="L3_NUMERAL_SCRIPT_INCONSISTENCY",
+    )
+    script_l4 = _item(
+        "ev-l4-script",
+        source="audit",
+        code="L4_NUMERAL_SCRIPT_MISMATCH",
+    )
+    l4_total = EvidenceItem(
+        evidence_id="ev-l4-total",
+        source="audit",
+        code="L4_TOTAL_MISMATCH",
+        status=CheckStatus.FOUND,
+        severity=Severity.HIGH,
+        summary_fa="ناسازگاری جمع",
+        raw_metrics={"source": "extraction.subtotal_split"},
+    )
+    script_package = _package(items=[script_l3, script_l4])
+    review_scripts_only = _suspicious_review(evidence_ids=["ev-l3-script"])
+    assert validate_vlm_review(review_scripts_only, script_package) == []
+    _, single_script = evaluate_policy(script_package, vlm_review=review_scripts_only)
+    assert single_script.verdict is InternalVerdict.SUSPICIOUS
+
+    audit_package = _package(
+        items=[l4_total],
+        checks=[_check("subtotal_split")],
+    )
+    review_audit_only = _suspicious_review(evidence_ids=["subtotal_split"])
+    assert validate_vlm_review(review_audit_only, audit_package) == []
+    _, single_audit = evaluate_policy(audit_package, vlm_review=review_audit_only)
+    assert single_audit.verdict is InternalVerdict.SUSPICIOUS
+
+    combined_package = _package(
+        items=[script_l3, script_l4, l4_total],
+        checks=[_check("subtotal_split")],
+    )
+    _, two_groups = evaluate_policy(combined_package, vlm_review=_suspicious_review(
+        evidence_ids=["ev-l3-script", "subtotal_split"]
+    ))
+    assert two_groups.verdict is InternalVerdict.HIGH_SUSPICION
+
+    missing_script = validate_vlm_review(
+        _suspicious_review(evidence_ids=["subtotal_split"]),
+        _package(items=[script_l3], checks=[_check("subtotal_split")]),
+    )
+    assert any("ev-l3-script" in error for error in missing_script)
+
+
 def test_policy_multiple_independent_strong_evidence_yields_high_suspicion() -> None:
     package = _package(items=[_item("ev-strong")], checks=[_check()])
     review = _suspicious_review(

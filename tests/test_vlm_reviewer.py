@@ -109,6 +109,9 @@ def test_review_system_prompt_contains_ten_rules_and_contract() -> None:
     assert "خطا در یک بررسی" in VLM_B_SYSTEM_PROMPT
     assert "شواهد مستقل و هم‌مکان" in VLM_B_SYSTEM_PROMPT
     assert "key_evidence_ids" in VLM_B_SYSTEM_PROMPT
+    assert "یافته‌های لایه‌های ۰ تا ۴" in VLM_B_SYSTEM_PROMPT
+    assert "location_hint" in VLM_B_SYSTEM_PROMPT
+    assert "همهٔ محورهای اصلی شواهد" in VLM_B_SYSTEM_PROMPT
     assert "آستانه‌ها" in VLM_B_SYSTEM_PROMPT
     assert "دور زدن" in VLM_B_SYSTEM_PROMPT
     for value in (

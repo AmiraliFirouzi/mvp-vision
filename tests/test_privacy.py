@@ -103,7 +103,8 @@ def test_sanitize_report_payload_masks_narrative_section_and_finding_ids() -> No
         ],
         "plain_report_fa": (
             "گزارش ساده تحلیل فاکتور بیمه\n\nنتیجه کلی\n- تصمیم پیشنهادی: تأیید"
-            "\n\nروایت مشاهدات سند (توصیفی):\nبیمار سارا محمدی داروی خاصی مصرف کرده است."
+            "\n\nمشاهدات بصری اولیهٔ VLM-A (توصیفی؛ فهرست کامل یافته‌ها در بخش «یافته‌ها» است):\n"
+            "بیمار سارا محمدی داروی خاصی مصرف کرده است."
             "\n\nتوجه: این بررسی‌ها با خطا مواجه شدند: استخراج VLM"
         ),
     }
@@ -119,7 +120,7 @@ def test_sanitize_report_payload_masks_narrative_section_and_finding_ids() -> No
     assert sanitized["findings"][0]["evidence"]["raw"] == "049*****99"
     assert sanitized["findings"][0]["evidence"]["normalized"] == "049*****99"
     assert sanitized["plain_report_fa"].endswith(
-        "روایت مشاهدات سند (توصیفی):\n***\n\n"
+        "مشاهدات بصری اولیهٔ VLM-A (توصیفی؛ فهرست کامل یافته‌ها در بخش «یافته‌ها» است):\n***\n\n"
         "توجه: این بررسی‌ها با خطا مواجه شدند: استخراج VLM"
     )
 

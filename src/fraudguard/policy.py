@@ -44,6 +44,11 @@ PUBLIC_MESSAGES_FA: dict[PublicStatus, str] = {
 
 _STRONG_SEVERITIES = (Severity.HIGH, Severity.CRITICAL)
 _ESSENTIAL_CHECKS = frozenset({"extraction", "math_audit"})
+_SHARED_EVIDENCE_GROUPS = {
+    "L3_NUMERAL_SCRIPT_INCONSISTENCY": "numeral_script",
+    "L4_NUMERAL_SCRIPT_MISMATCH": "numeral_script",
+}
+
 
 
 def _valid_evidence_ids(package: EvidencePackage) -> set[str]:
@@ -52,21 +57,74 @@ def _valid_evidence_ids(package: EvidencePackage) -> set[str]:
     return ids
 
 
+def _audit_group_key(
+    item: Any, found_audit_checks: set[str]
+) -> str | None:
+    """Map a layer-4 finding item to its backing audit check group when possible."""
+    if item.code == "L4_CLAIM_TOTAL_MISMATCH":
+        if "claim_document" in found_audit_checks:
+            return "audit:claim_document"
+        return None
+    if item.code == "L4_TOTAL_MISMATCH":
+        source = item.raw_metrics.get("source")
+        if source == "extraction.subtotal_split":
+            candidates = ("subtotal_split",)
+        elif source == "extraction.payable_total":
+            candidates = ("subtotal_payable", "split_payable", "items_total")
+        elif source == "extraction.subtotal":
+            candidates = ("items_subtotal", "items_total")
+        else:
+            candidates = (
+                "claim_document",
+                "subtotal_split",
+                "subtotal_payable",
+                "split_payable",
+                "items_subtotal",
+                "items_total",
+            )
+        for candidate in candidates:
+            if candidate in found_audit_checks:
+                return f"audit:{candidate}"
+        return None
+    if item.code == "L4_LINE_TOTAL_MISMATCH":
+        for prefix in ("item_line_total", "item_shares_total"):
+            matches = sorted(
+                name for name in found_audit_checks if name.startswith(prefix)
+            )
+            if matches:
+                return f"audit:{matches[0]}"
+        return None
+    return None
+
+
 def _strong_evidence_groups(package: EvidencePackage) -> dict[str, list[str]]:
     """Group strong deterministic evidence into independent signal units.
 
     Multiple representations of the same pixel hotspot (detector scores, layer-2
     finding) share one ``bbox`` group so repeating one signal is not counted as
-    multiple independent pieces of evidence. Each found audit check is its own
-    group.
+    multiple independent pieces of evidence. Layer-4 findings that mirror an
+    audit check, and the two numeral-script findings from layers 3/4, share the
+    same group instead of double-counting one issue. Each independent found audit
+    check remains its own group.
     """
     groups: dict[str, list[str]] = {}
+    found_audit_checks = {
+        check.check_name
+        for check in package.audit_checks
+        if check.status is CheckStatus.FOUND
+    }
     for item in package.classical_evidence:
         if (
             item.status is CheckStatus.FOUND
             and item.severity in _STRONG_SEVERITIES
         ):
-            if item.source.startswith("pixel"):
+            shared = _SHARED_EVIDENCE_GROUPS.get(item.code)
+            audit_key = _audit_group_key(item, found_audit_checks)
+            if shared is not None:
+                key = f"shared:{shared}"
+            elif audit_key is not None:
+                key = audit_key
+            elif item.source.startswith("pixel"):
                 key = f"pixel:{item.bbox}" if item.bbox is not None else f"pixel:{item.evidence_id}"
             else:
                 key = f"classical:{item.evidence_id}"

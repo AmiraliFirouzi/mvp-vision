@@ -237,6 +237,44 @@ def test_layer2_uses_configured_ela_qualities_and_normalizes_format(
     )
 
 
+def test_layer2_auxiliary_summaries_are_distinct_and_explain_high_srm_score(
+    tmp_path: Path,
+) -> None:
+    from PIL import ImageDraw
+
+    settings = Settings(_env_file=None, artifacts_dir=tmp_path / "artifacts")
+    image = Image.new("RGB", (160, 128), "white")
+    draw = ImageDraw.Draw(image)
+    for index in range(4):
+        y = 12 + index * 28
+        draw.rectangle([10, y, 120, y + 5], fill=(25, 25, 25))
+        draw.rectangle([130, y, 150, y + 5], fill=(25, 25, 25))
+    rgb = np.asarray(image, dtype=np.uint8)
+
+    report = analyze(rgb, settings, run_id="aux-summary", image_format="JPEG")
+
+    items = {item.source: item for item in report.detector_evidence}
+    assert "رنگ جوهر" in items["pixel_color_channels"].summary_fa
+    assert "بلوک رنگی/مهر حذف شد" in items["pixel_color_channels"].summary_fa
+    assert "شکل توزیع باقی‌مانده" not in items["pixel_color_channels"].summary_fa
+    assert "شکل توزیع باقی‌مانده" in items["pixel_residual_stats"].summary_fa
+
+    zeros = np.zeros(rgb.shape[:2], dtype=np.float32)
+    high_srm = analyze(
+        rgb,
+        settings,
+        run_id="srm-high",
+        detectors=[
+            _FixedDetector("ela", zeros, score=21.0),
+            _FixedDetector("srm", zeros, score=98.5),
+        ],
+    )
+    srm_item = next(item for item in high_srm.detector_evidence if item.source == "pixel_srm")
+    assert srm_item.status is CheckStatus.PASSED
+    assert "امتیاز خام توزیع detector بالا بود (98.50)" in srm_item.summary_fa
+    assert "آستانهٔ hotspot پیدا نشد" in srm_item.summary_fa
+
+
 def test_layer2_found_detector_evidence_carries_hotspot_bbox(tmp_path: Path) -> None:
     settings = Settings(artifacts_dir=tmp_path / "artifacts")
 

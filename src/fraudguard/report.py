@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from fraudguard.persian import format_money_fa
+from fraudguard.persian import format_money_fa, to_persian_digits
 from fraudguard.schemas import (
     CheckStatus,
     Decision,
@@ -86,6 +86,106 @@ _DIFF_LINES: tuple[tuple[str, str], ...] = (
     ("subtotal_payable_diff", "اختلاف مبلغ قابل پرداخت"),
     ("claim_document_diff", "اختلاف جمع سند با مبلغ ادعاشده"),
 )
+_IDENTIFIER_LABELS_FA: tuple[tuple[str, str], ...] = (
+    ("non_covered_total", "مبلغ غیر بیمه‌ای"),
+    ("item_shares_total", "جمع سهم‌های ردیف"),
+    ("item_line_total", "جمع ردیف"),
+    ("subtotal_payable", "مبلغ قابل پرداخت"),
+    ("split_payable", "مبلغ قابل پرداخت سهم‌ها"),
+    ("subtotal_split", "تجمیع سهم‌ها/جمع اقلام"),
+    ("items_subtotal", "جمع اقلام"),
+    ("claim_document", "جمع سند/ادعا"),
+    ("items_total", "جمع کل اقلام"),
+    ("insurance_share", "سهم بیمه‌گر"),
+    ("patient_copay", "سهم بیمار"),
+    ("payable_total", "مبلغ قابل پرداخت"),
+    ("declared_total", "جمع کل اعلام‌شده"),
+    ("national_id_raw", "کد ملی"),
+    ("invoice_number", "شماره فاکتور"),
+    ("issue_date_raw", "تاریخ سند"),
+    ("holder_name", "نام صاحب سند"),
+    ("vendor_name", "نام فروشنده"),
+    ("document_type", "نوع سند"),
+    ("unit_price", "قیمت واحد"),
+    ("line_total", "جمع ردیف"),
+    ("quantity", "تعداد"),
+    ("subtotal", "جمع اقلام"),
+)
+_LOCATION_NOTES_FA: dict[str, str] = {
+    "L4_TOTAL_MISMATCH": "بخش جمع‌بندی مالی سند (جمع اقلام/سهم بیمه/سهم بیمار/مبلغ قابل پرداخت)",
+    "L4_LINE_TOTAL_MISMATCH": "ردیف‌های جدول اقلام سند",
+    "L4_CLAIM_TOTAL_MISMATCH": "جمع کل سند در برابر مبلغ ادعاشده",
+    "L4_PAYMENT_ROLE_SWAP_SUSPECTED": "سهم بیمه‌گر و سهم بیمار در بخش جمع‌بندی سند",
+    "L3_AMOUNT_DISAGREEMENT": "مبالغ و نقش‌های پرداخت در بخش جمع‌بندی سند",
+    "L4_NATIONAL_ID_INVALID": "کد ملی در بخش مشخصات بیمار",
+    "L3_NUMERAL_SCRIPT_INCONSISTENCY": "کد ملی، شماره فاکتور و تاریخ در بخش مشخصات سند",
+    "L4_NUMERAL_SCRIPT_MISMATCH": "کد ملی، شماره فاکتور و تاریخ در بخش مشخصات سند",
+    "L3_NAME_FONT_MISMATCH": (
+        "نام بیمار در نیمهٔ بالای سند (خط ۷ در برابر خط ۸ کانتکت‌شیت تایپوگرافی)"
+    ),
+    "L1_METADATA_MISSING": "متادیتای فایل (EXIF/XMP)",
+    "L0_DUPLICATE_CANDIDATE": "کل تصویر در مقایسه با آرشیو",
+}
+_AUDIT_CHECK_LABELS_FA: dict[str, str] = {
+    "items_subtotal": "جمع اقلام در برابر جمع ردیف‌ها",
+    "subtotal_split": "جمع اقلام در برابر مجموع سهم بیمه/بیمار/غیر بیمه‌ای",
+    "subtotal_payable": "مبلغ قابل پرداخت در برابر جمع اقلام/کسورات/سهم‌ها",
+    "items_total": "جمع ردیف‌ها در برابر جمع کل سند",
+    "split_payable": "مبلغ قابل پرداخت در برابر سهم بیمار + غیر بیمه‌ای + مالیات",
+    "claim_document": "جمع کل سند در برابر مبلغ ادعاشده",
+    "item_line_total": "جمع ردیف در برابر تعداد × قیمت واحد",
+    "item_shares_total": "جمع ردیف در برابر سهم بیمه + سهم بیمار",
+}
+
+
+def humanize_identifiers_fa(text: str) -> str:
+    """Replace raw field/audit identifiers in display text with Persian labels."""
+    result = text
+    for identifier, label in _IDENTIFIER_LABELS_FA:
+        result = result.replace(identifier, label)
+    return result
+
+
+def finding_location_fa(finding: Finding) -> str | None:
+    """Return a human-readable approximate location for one finding."""
+    location_hint = finding.evidence.get("location_hint")
+    if isinstance(location_hint, str) and location_hint.strip():
+        hint = location_hint.strip()
+        if finding.code == "L3_NAME_FONT_MISMATCH":
+            return f"نیمهٔ بالای سند ({hint})"
+        return hint
+    return _LOCATION_NOTES_FA.get(finding.code)
+
+
+def _audit_check_label(check_name: str) -> str:
+    base, _, remainder = check_name.partition("[")
+    label = _AUDIT_CHECK_LABELS_FA.get(base)
+    if label is None:
+        return humanize_identifiers_fa(check_name)
+    if remainder:
+        row = remainder.rstrip("]")
+        return f"{label} (ردیف {to_persian_digits(row)})"
+    return label
+
+
+def _audit_check_lines(layer4: Layer4Report) -> list[str]:
+    lines: list[str] = []
+    for check in layer4.audit_checks:
+        if check.status is not CheckStatus.FOUND:
+            continue
+        parts: list[str] = []
+        if check.actual_value is not None:
+            parts.append(f"مقدار سند {_decimal_fa(check.actual_value)}")
+        if check.expected_value is not None:
+            parts.append(f"مقدار مورد انتظار {_decimal_fa(check.expected_value)}")
+        if check.difference is not None:
+            parts.append(f"اختلاف {_decimal_fa(check.difference)}")
+        if parts:
+            lines.append(
+                f"- بررسی «{_audit_check_label(check.check_name)}»: "
+                + "، ".join(parts)
+            )
+    return lines
 
 
 def _mismatch_diffs(layer4: Layer4Report) -> list[str]:
@@ -120,7 +220,12 @@ def _date_status(date_valid: bool | None) -> str:
 
 def _finding_line(finding: Finding) -> str:
     label = _SEVERITY_LABELS[finding.severity]
-    return f"- [{label}] {finding.title_fa}: {finding.detail_fa}"
+    detail = humanize_identifiers_fa(finding.detail_fa)
+    location = finding_location_fa(finding)
+    suffix = ""
+    if location and location not in detail:
+        suffix = f" — محل تقریبی: {location}"
+    return f"- [{label}] {finding.title_fa}: {detail}{suffix}"
 
 
 class ReportComposer:
@@ -153,6 +258,7 @@ class ReportComposer:
             ]
         )
         lines.extend(_mismatch_diffs(layer4))
+        lines.extend(_audit_check_lines(layer4))
         metadata_label = (
             "نامشخص (خطا در بررسی متادیتا)"
             if layer1.status is LayerStatus.ERROR
@@ -172,13 +278,28 @@ class ReportComposer:
         )
         lines.extend(["", "یافته‌ها"])
         if findings:
+            high_count = sum(
+                1
+                for finding in findings
+                if finding.severity in (Severity.HIGH, Severity.CRITICAL)
+            )
+            lines.append(
+                f"- جمع‌بندی: {to_persian_digits(str(len(findings)))} یافته ثبت شد "
+                f"(شدت بالا/بحرانی: {to_persian_digits(str(high_count))})."
+            )
             lines.extend(_finding_line(finding) for finding in findings)
         else:
             lines.append("یافته‌ای ثبت نشد.")
 
         narrative = layer3.narrative_fa.strip() if layer3.narrative_fa else ""
         if narrative:
-            lines.extend(["", "روایت مشاهدات سند (توصیفی):", narrative])
+            lines.extend(
+                [
+                    "",
+                    "مشاهدات بصری اولیهٔ VLM-A (توصیفی؛ فهرست کامل یافته‌ها در بخش «یافته‌ها» است):",
+                    narrative,
+                ]
+            )
 
         failed = [
             _LAYER_LABELS[index]

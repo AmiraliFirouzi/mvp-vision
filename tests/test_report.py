@@ -4,8 +4,9 @@ from decimal import Decimal
 
 import pytest
 
-from fraudguard.report import ReportComposer
+from fraudguard.report import ReportComposer, finding_location_fa, humanize_identifiers_fa
 from fraudguard.schemas import (
+    AuditCheck,
     CheckStatus,
     Decision,
     Finding,
@@ -102,6 +103,7 @@ def _layer4(
     risk_level: RiskLevel = RiskLevel.LOW,
     decision: Decision = Decision.APPROVE,
     findings: list[Finding] | None = None,
+    audit_checks: list[AuditCheck] | None = None,
 ) -> Layer4Report:
     return Layer4Report(
         status=status,
@@ -115,6 +117,7 @@ def _layer4(
         risk_level=risk_level,
         decision=decision,
         findings=findings or [],
+        audit_checks=audit_checks or [],
     )
 
 
@@ -339,13 +342,86 @@ def test_failed_subchecks_are_reported_and_not_treated_as_clean() -> None:
     assert "بازبینی خط ارقام" not in error_line
 
 
+def test_finding_lines_include_humanized_labels_location_and_audit_details() -> None:
+    typography = Finding(
+        code="L3_NAME_FONT_MISMATCH",
+        severity=Severity.HIGH,
+        title_fa="ناهمگونی فونت یا اندازه نام/کد ملی",
+        detail_fa="فونت نام در خط 7 با خط مرجع متفاوت است.",
+        evidence={
+            "source": "typography_pass",
+            "location_hint": "خط 7 در برابر خط 8",
+        },
+        layer=3,
+    )
+    role_swap = Finding(
+        code="L4_PAYMENT_ROLE_SWAP_SUSPECTED",
+        severity=Severity.MEDIUM,
+        title_fa="احتمال جابه‌جایی سهم بیمه‌گر و سهم بیمار",
+        detail_fa=(
+            "مقادیر insurance_share و patient_copay با payable_total فقط با جابه‌جایی "
+            "می‌خوانند."
+        ),
+        evidence={"insurance_share": "12031447", "patient_copay": "43559400"},
+        layer=4,
+    )
+    check = AuditCheck(
+        check_name="subtotal_payable",
+        actual_value=Decimal("55926847"),
+        expected_value=Decimal("74283853"),
+        difference=Decimal("-18357006"),
+        tolerance=Decimal("371419"),
+        source_fields=["extraction.payable_total", "extraction.subtotal"],
+        status=CheckStatus.FOUND,
+    )
+    report = _compose(
+        layer3=_layer3(findings=[typography]),
+        layer4=_layer4(
+            math_ok=False,
+            subtotal_payable_diff=Decimal("-18357006"),
+            findings=[role_swap],
+            audit_checks=[check],
+            risk_score=61.2,
+            risk_level=RiskLevel.HIGH,
+            decision=Decision.REJECT,
+        ),
+    )
+
+    typography_line = next(
+        line for line in report.splitlines() if "ناهمگونی فونت" in line
+    )
+    assert "محل تقریبی: نیمهٔ بالای سند (خط 7 در برابر خط 8)" in typography_line
+    role_line = next(
+        line for line in report.splitlines() if "جابه‌جایی سهم بیمه‌گر" in line
+    )
+    assert "سهم بیمه‌گر" in role_line
+    assert "سهم بیمار" in role_line
+    assert "insurance_share" not in role_line
+    assert "محل تقریبی: سهم بیمه‌گر و سهم بیمار در بخش جمع‌بندی سند" in role_line
+    audit_line = next(
+        line
+        for line in report.splitlines()
+        if line.startswith("- بررسی «مبلغ قابل پرداخت")
+    )
+    assert "مقدار سند ۵۵٬۹۲۶٬۸۴۷" in audit_line
+    assert "مقدار مورد انتظار ۷۴٬۲۸۳٬۸۵۳" in audit_line
+    assert "اختلاف -۱۸٬۳۵۷٬۰۰۶" in audit_line
+    assert "- جمع‌بندی: ۲ یافته ثبت شد (شدت بالا/بحرانی: ۱)." in report
+    assert finding_location_fa(typography) == "نیمهٔ بالای سند (خط 7 در برابر خط 8)"
+    assert humanize_identifiers_fa("insurance_share") == "سهم بیمه‌گر"
+
+
 def test_narrative_section_only_when_present() -> None:
     narrative = "مهر فروشنده کج چاپ شده و تاریخ دست‌نویس به نظر می‌رسد."
     report = _compose(layer3=_layer3(narrative_fa=narrative))
-    assert "روایت مشاهدات سند (توصیفی):\n" + narrative in report
+    assert (
+        "مشاهدات بصری اولیهٔ VLM-A (توصیفی؛ فهرست کامل یافته‌ها در بخش «یافته‌ها» است):\n"
+        + narrative
+        in report
+    )
 
     blank = _compose(layer3=_layer3(narrative_fa="  \n  "))
-    assert "روایت مشاهدات سند" not in blank
+    assert "مشاهدات بصری اولیهٔ VLM-A" not in blank
 
 
 @pytest.mark.parametrize(

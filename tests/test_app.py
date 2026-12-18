@@ -465,6 +465,62 @@ def test_finding_card_escapes_text_and_marks_severity() -> None:
     assert "جزئیات &amp; بیشتر" in card
 
 
+def test_finding_card_shows_humanized_labels_and_location() -> None:
+    card = app.render_finding_card_html(
+        Finding(
+            code="L4_PAYMENT_ROLE_SWAP_SUSPECTED",
+            severity=Severity.MEDIUM,
+            title_fa="احتمال جابه‌جایی",
+            detail_fa="مقادیر insurance_share و patient_copay بررسی شود.",
+            evidence={},
+            layer=4,
+        )
+    )
+    assert "سهم بیمه‌گر" in card
+    assert "سهم بیمار" in card
+    assert "insurance_share" not in card
+    assert "محل تقریبی: سهم بیمه‌گر و سهم بیمار در بخش جمع‌بندی سند" in card
+
+    escaped = app.render_finding_card_html(
+        Finding(
+            code="L3_NAME_FONT_MISMATCH",
+            severity=Severity.HIGH,
+            title_fa="ناهمگونی فونت",
+            detail_fa="فونت نام متفاوت است.",
+            evidence={"location_hint": "<b>خط 7</b>"},
+            layer=3,
+        )
+    )
+    assert "&lt;b&gt;خط 7&lt;/b&gt;" in escaped
+    assert "<b>خط 7</b>" not in escaped
+
+
+def test_resolve_typography_artifact_paths(tmp_path: Path) -> None:
+    artifacts = tmp_path / "artifacts"
+    typography_dir = artifacts / "run-typography" / "typography"
+    typography_dir.mkdir(parents=True)
+    pair = typography_dir / "pair.png"
+    contact = typography_dir / "contact_sheet.png"
+    pair.write_bytes(b"png")
+    contact.write_bytes(b"png")
+    finding = Finding(
+        code="L3_NAME_FONT_MISMATCH",
+        severity=Severity.HIGH,
+        title_fa="ناهمگونی فونت",
+        detail_fa="فونت نام متفاوت است.",
+        layer=3,
+    )
+    report = _make_report(run_id="run-typography", findings=[finding])
+
+    assert app.resolve_typography_artifact_paths(report, artifacts) == (pair, contact)
+    assert app.resolve_typography_artifact_paths(
+        _make_report(run_id="run-typography", findings=[]), artifacts
+    ) == (None, None)
+    assert app.resolve_typography_artifact_paths(
+        _make_report(run_id="missing-run", findings=[finding]), artifacts
+    ) == (None, None)
+
+
 def test_resolve_artifact_path_prefers_artifacts_dir_and_handles_missing(
     tmp_path: Path,
 ) -> None:

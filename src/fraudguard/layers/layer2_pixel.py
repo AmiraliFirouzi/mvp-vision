@@ -181,17 +181,31 @@ def _detector_evidence_item(
     if auxiliary:
         valid_blocks = result.raw_metrics.get("blocks_valid", 0)
         total_blocks = result.raw_metrics.get("blocks_total", 0)
+        if method == "color_channels":
+            excluded = result.raw_metrics.get("blocks_excluded")
+            colored = (
+                excluded.get("colored_region", 0)
+                if isinstance(excluded, dict)
+                else 0
+            )
+            summary_fa = (
+                f"روش {method} آمار کمکی رنگ جوهر را روی {valid_blocks} ناحیهٔ "
+                f"متنی/جوهری معتبر از {total_blocks} بلوک ثبت کرد "
+                f"({colored} بلوک رنگی/مهر حذف شد)؛ این ویژگی آستانهٔ جعل نیست."
+            )
+        else:
+            summary_fa = (
+                f"روش {method} آمار کمکی شکل توزیع باقی‌مانده را ثبت کرد "
+                f"(بلوک‌های معتبر: {valid_blocks} از {total_blocks})؛ "
+                "این ویژگی آستانهٔ جعل نیست."
+            )
         return EvidenceItem(
             evidence_id=f"ev-pixel-{method}",
             source=f"pixel_{method}",
             code=f"L2_DETECTOR_{method.upper()}",
             status=CheckStatus.PASSED,
             severity=Severity.INFO,
-            summary_fa=(
-                f"روش {method} آمار کمکی شکل توزیع باقی‌مانده را ثبت کرد "
-                f"(بلوک‌های معتبر: {valid_blocks} از {total_blocks})؛ "
-                "این ویژگی آستانهٔ جعل نیست."
-            ),
+            summary_fa=summary_fa,
             raw_metrics=raw_metrics,
             image_artifact_path=None,
             applicable=True,
@@ -223,16 +237,20 @@ def _detector_evidence_item(
             applicability_reason_fa=None,
             limitations_fa=limitations,
         )
+    if score >= _HIGH_SCORE:
+        score_note = (
+            f"امتیاز خام توزیع detector بالا بود ({score:.2f}) ولی ناحیهٔ موضعی "
+            "واجد آستانهٔ hotspot پیدا نشد"
+        )
+    else:
+        score_note = f"امتیاز خام detector: {score:.2f}"
     return EvidenceItem(
         evidence_id=f"ev-pixel-{method}",
         source=f"pixel_{method}",
         code=f"L2_DETECTOR_{method.upper()}",
         status=CheckStatus.PASSED,
         severity=Severity.INFO,
-        summary_fa=(
-            f"روش {method} ناحیه مشکوکی پیدا نکرد "
-            f"(امتیاز خام detector: {score:.2f})."
-        ),
+        summary_fa=f"روش {method} ناحیهٔ مشکوک موضعی پیدا نکرد ({score_note}).",
         raw_metrics=raw_metrics,
         image_artifact_path=overlay_path,
         applicable=True,

@@ -17,6 +17,7 @@ from fraudguard.imaging import UnreadableImageError
 from fraudguard.logs import LOG_FILE_NAME, configure_logging, read_log_tail, register_secret
 from fraudguard.persian import format_money_fa, parse_money, to_persian_digits
 from fraudguard.pipeline import run_analysis
+from fraudguard.report import finding_location_fa, humanize_identifiers_fa
 from fraudguard.schemas import (
     AnalysisReport,
     AnalysisRequest,
@@ -665,6 +666,13 @@ code, pre {
     line-height: 1.95;
 }
 
+.fg-finding-location {
+    color: #94a3b8;
+    font-size: 0.8rem;
+    line-height: 1.8;
+    margin-top: 0.25rem;
+}
+
 .fg-table-wrap {
     border: 1px solid var(--fg-border);
     border-radius: 14px;
@@ -1060,12 +1068,33 @@ def render_decision_card_html(report: AnalysisReport) -> str:
     )
 
 
+def resolve_typography_artifact_paths(
+    report: AnalysisReport, artifacts_dir: Path
+) -> tuple[Path | None, Path | None]:
+    """Return (pair.png, contact_sheet.png) when a typography mismatch was found."""
+    if not any(finding.code == "L3_NAME_FONT_MISMATCH" for finding in report.findings):
+        return None, None
+    base = Path(artifacts_dir) / report.run_id / "typography"
+    pair = base / "pair.png"
+    contact_sheet = base / "contact_sheet.png"
+    return (
+        pair if pair.is_file() else None,
+        contact_sheet if contact_sheet.is_file() else None,
+    )
+
+
 def render_finding_card_html(finding: Finding) -> str:
     severity = html.escape(severity_label(finding.severity))
     layer = html.escape(_LAYER_LABELS[finding.layer])
     title = html.escape(finding.title_fa)
-    detail = html.escape(finding.detail_fa)
+    detail = html.escape(humanize_identifiers_fa(finding.detail_fa))
     code = html.escape(finding.code)
+    location = finding_location_fa(finding)
+    location_html = (
+        f'<div class="fg-finding-location">محل تقریبی: {html.escape(location)}</div>'
+        if location
+        else ""
+    )
     return (
         f'<div class="fg-finding fg-sev-{finding.severity.value}" dir="rtl">'
         '<div class="fg-finding-meta">'
@@ -1075,6 +1104,7 @@ def render_finding_card_html(finding: Finding) -> str:
         "</div>"
         f'<div class="fg-finding-title">{title}</div>'
         f'<div class="fg-finding-detail">{detail}</div>'
+        f"{location_html}"
         "</div>"
     )
 
@@ -1377,6 +1407,27 @@ def render_report(report: AnalysisReport, *, artifacts_dir: Path) -> None:
             )
         else:
             st.info("تصویر overlay در دسترس نیست (تحلیل پیکسلی انجام نشد).")
+
+    pair_path, contact_sheet_path = resolve_typography_artifact_paths(
+        report, artifacts_dir
+    )
+    if pair_path is not None or contact_sheet_path is not None:
+        with st.expander(
+            "شواهد تایپوگرافی نام (نوار A = نام، نوارهای B/C = خطوط مرجع)",
+            expanded=False,
+        ):
+            if pair_path is not None:
+                st.image(
+                    str(pair_path),
+                    caption="نوار A: مقدار نام — نوارهای B/C: متن‌های مرجع همان سند",
+                    width="stretch",
+                )
+            if contact_sheet_path is not None:
+                st.image(
+                    str(contact_sheet_path),
+                    caption="کانتکت‌شیت خطوط شماره‌گذاری‌شده (L1، L2، ...)",
+                    width="stretch",
+                )
 
 
 def render_expert_tab(settings: Settings) -> None:

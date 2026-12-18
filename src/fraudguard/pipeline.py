@@ -327,18 +327,34 @@ _CORE_CHECK_NAMES = (
     "math_audit",
     "date_audit",
 )
-_LAYER_EVIDENCE_SOURCES = {0: "quality", 1: "metadata", 2: "pixel"}
+_LAYER_EVIDENCE_SOURCES = {0: "quality", 1: "metadata", 2: "pixel", 3: "vlm", 4: "audit"}
 _UNAVAILABLE_STATUSES = (LayerStatus.ERROR, LayerStatus.SKIPPED)
+
+
+def _finding_source(finding: Finding) -> str:
+    if finding.layer == 2:
+        method = finding.evidence.get("method")
+        if isinstance(method, str) and method:
+            return f"pixel_{method}"
+    if finding.layer == 3:
+        evidence_source = finding.evidence.get("source")
+        if evidence_source == "typography_pass":
+            return "typography"
+        if evidence_source == "digit_script_pass":
+            return "digit_scripts"
+        if "anomaly_code" in finding.evidence:
+            return "vlm_visual"
+        if "issues" in finding.evidence:
+            return "vlm_extraction"
+    if finding.layer == 4:
+        return "audit"
+    return _LAYER_EVIDENCE_SOURCES.get(finding.layer, f"layer{finding.layer}")
 
 
 def _evidence_item_from_finding(
     finding: Finding, index: int, *, layer2: Layer2Report | None = None
 ) -> EvidenceItem:
-    source = _LAYER_EVIDENCE_SOURCES.get(finding.layer, f"layer{finding.layer}")
-    if finding.layer == 2:
-        method = finding.evidence.get("method")
-        if isinstance(method, str) and method:
-            source = f"pixel_{method}"
+    source = _finding_source(finding)
     raw_bbox = finding.evidence.get("bbox")
     bbox: tuple[int, int, int, int] | None = None
     if isinstance(raw_bbox, (list, tuple)) and len(raw_bbox) == 4:
@@ -381,7 +397,7 @@ def build_evidence_package(
     """Assemble the standard EvidencePackage consumed by VLM-B/policy (plan §5.5)."""
     classical_evidence: list[EvidenceItem] = list(layer2.detector_evidence)
     index = 0
-    for layer_report in (layer0, layer1, layer2):
+    for layer_report in (layer0, layer1, layer2, layer3, layer4):
         for finding in layer_report.findings:
             index += 1
             classical_evidence.append(

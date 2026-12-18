@@ -23,6 +23,7 @@ from fraudguard.privacy import sanitize_artifact_payload
 from fraudguard.schemas import (
     AnalysisReport,
     AnalysisRequest,
+    AuditCheck,
     CheckStatus,
     Decision,
     Finding,
@@ -217,7 +218,7 @@ def test_full_pipeline_with_scripted_vlm_approves_clean_invoice(tmp_path: Path) 
     assert report.plain_report_fa.splitlines()[0] == "گزارش ساده تحلیل فاکتور بیمه"
     assert "شناسه ادعا: CLM-100" in report.plain_report_fa
     assert "- تصمیم پیشنهادی: تأیید" in report.plain_report_fa
-    assert "روایت مشاهدات سند (توصیفی):" in report.plain_report_fa
+    assert "مشاهدات بصری اولیهٔ VLM-A" in report.plain_report_fa
 
     entries = PhashArchive(settings.archive_path).entries()
     assert [entry.doc_id for entry in entries] == ["run-clean-1"]
@@ -397,6 +398,133 @@ def test_evidence_package_archive_matches_include_claim_context(tmp_path: Path) 
     ]
     assert duplicate_items
     assert duplicate_items[0].status is CheckStatus.FOUND
+
+
+def test_evidence_package_includes_layer3_and_layer4_findings_for_vlm_b() -> None:
+    from fraudguard.vlm.review_input import build_review_text
+
+    stamp = Finding(
+        code="L3_STAMP_SIGNATURE_SUSPICIOUS",
+        severity=Severity.HIGH,
+        title_fa="مهر مشکوک",
+        detail_fa="مهر حاشیه مستطیلی دارد.",
+        evidence={
+            "anomaly_code": "STAMP_SIGNATURE_SUSPICIOUS",
+            "location_hint": "روی ردیف 5 و 6",
+        },
+        layer=3,
+    )
+    typography = Finding(
+        code="L3_NAME_FONT_MISMATCH",
+        severity=Severity.HIGH,
+        title_fa="ناهمگونی فونت نام",
+        detail_fa="فونت نام متفاوت است.",
+        evidence={
+            "source": "typography_pass",
+            "anomaly_code": "NAME_FONT_MISMATCH",
+            "location_hint": "خط 7 در برابر خط 8",
+        },
+        layer=3,
+    )
+    digit_scripts = Finding(
+        code="L3_NUMERAL_SCRIPT_INCONSISTENCY",
+        severity=Severity.HIGH,
+        title_fa="ناهمگونی خط ارقام",
+        detail_fa="کد ملی فارسی و شماره فاکتور لاتین است.",
+        evidence={"source": "digit_script_pass", "scripts": ["latin", "persian"]},
+        layer=3,
+    )
+    amount = Finding(
+        code="L3_AMOUNT_DISAGREEMENT",
+        severity=Severity.MEDIUM,
+        title_fa="ابهام استخراج مبالغ",
+        detail_fa="نقش‌های پرداخت نیازمند بازبینی است.",
+        evidence={"issues": [{"code": "PAYMENT_ROLE_SWAP_SUSPECTED"}]},
+        layer=3,
+    )
+    total = Finding(
+        code="L4_TOTAL_MISMATCH",
+        severity=Severity.HIGH,
+        title_fa="ناسازگاری جمع",
+        detail_fa="جمع اقلام با اجزا نمی‌خواند.",
+        evidence={
+            "computed": "100",
+            "declared": "90",
+            "diff": "10",
+            "source": "extraction.subtotal_split",
+        },
+        layer=4,
+    )
+    national_id = Finding(
+        code="L4_NATIONAL_ID_INVALID",
+        severity=Severity.MEDIUM,
+        title_fa="کد ملی نامعتبر",
+        detail_fa="کد ملی نامعتبر است.",
+        evidence={"field": "national_id_raw", "raw": "123", "normalized": "123"},
+        layer=4,
+    )
+    audit_check = AuditCheck(
+        check_name="subtotal_split",
+        actual_value=Decimal("100"),
+        expected_value=Decimal("90"),
+        difference=Decimal("10"),
+        tolerance=Decimal("1"),
+        source_fields=["extraction.subtotal", "extraction.insurance_share"],
+        status=CheckStatus.FOUND,
+    )
+
+    package = build_evidence_package(
+        analysis_id="run-findings",
+        layer0=Layer0Report(blur_score=200.0, is_blurry=False, phash_hex="0" * 16),
+        layer1=Layer1Report(metadata_state=MetadataState.INTACT),
+        layer2=Layer2Report(),
+        layer3=Layer3Report(
+            model="m",
+            mock=True,
+            findings=[stamp, typography, digit_scripts, amount],
+        ),
+        layer4=Layer4Report(findings=[total, national_id], audit_checks=[audit_check]),
+        image_size=(100, 100),
+    )
+
+    items = {item.code: item for item in package.classical_evidence}
+    assert items["L3_STAMP_SIGNATURE_SUSPICIOUS"].source == "vlm_visual"
+    assert items["L3_NAME_FONT_MISMATCH"].source == "typography"
+    assert items["L3_NUMERAL_SCRIPT_INCONSISTENCY"].source == "digit_scripts"
+    assert items["L3_AMOUNT_DISAGREEMENT"].source == "vlm_extraction"
+    assert items["L4_TOTAL_MISMATCH"].source == "audit"
+    assert items["L4_NATIONAL_ID_INVALID"].source == "audit"
+    assert (
+        items["L3_STAMP_SIGNATURE_SUSPICIOUS"].raw_metrics["location_hint"]
+        == "روی ردیف 5 و 6"
+    )
+    assert items["L4_TOTAL_MISMATCH"].raw_metrics["source"] == "extraction.subtotal_split"
+    ids = [item.evidence_id for item in package.classical_evidence]
+    assert len(ids) == len(set(ids))
+    l3_ids = [
+        item.evidence_id
+        for item in package.classical_evidence
+        if item.code.startswith("L3_")
+    ]
+    l4_ids = [
+        item.evidence_id
+        for item in package.classical_evidence
+        if item.code.startswith("L4_")
+    ]
+    assert l3_ids == ["ev-l3-1", "ev-l3-2", "ev-l3-3", "ev-l3-4"]
+    assert l4_ids == ["ev-l4-5", "ev-l4-6"]
+    review_text = build_review_text(package)
+    for code in (
+        "L3_STAMP_SIGNATURE_SUSPICIOUS",
+        "L3_NAME_FONT_MISMATCH",
+        "L3_NUMERAL_SCRIPT_INCONSISTENCY",
+        "L3_AMOUNT_DISAGREEMENT",
+        "L4_TOTAL_MISMATCH",
+        "L4_NATIONAL_ID_INVALID",
+    ):
+        assert code in review_text
+    assert "روی ردیف 5 و 6" in review_text
+    assert "خط 7 در برابر خط 8" in review_text
 
 
 def test_evidence_package_converts_pixel_hotspot_with_bbox_and_artifact() -> None:
@@ -1576,7 +1704,7 @@ def test_mock_mode_default_uses_mock_vlm_without_network(
     assert report.layer3.model == "mock-vlm"
     assert report.layer3.narrative_fa
     assert not any(ch.isdigit() for ch in report.layer3.narrative_fa)
-    assert "روایت مشاهدات سند (توصیفی):" in report.plain_report_fa
+    assert "مشاهدات بصری اولیهٔ VLM-A" in report.plain_report_fa
     assert report.plain_report_fa.splitlines()[1] == "شناسه ادعا: CLM-MOCK"
     assert AnalysisReport.model_validate_json(report.model_dump_json()) == report
 

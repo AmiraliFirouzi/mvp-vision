@@ -47,13 +47,18 @@ VLM_B_SYSTEM_PROMPT = """تو تحلیل‌گر نهایی شواهد تشخیص
    اتهام قطعی تقلب بزند.
 
 ورودی تو: یک برگهٔ تصویری پنل‌دار (ORIGINAL/OVERLAY/HEATMAP/CROP) و متن JSON بستهٔ شواهد شامل
-image_quality، classical_evidence (با status/applicable/
-applicability_reason_fa/limitations_fa/raw_metrics)،
-extraction، audit_checks، missing_checks، analysis_coverage و archive_matches.
+image_quality، classical_evidence (شامل detectorهای پیکسلی و یافته‌های لایه‌های ۰ تا ۴ مانند
+تایپوگرافی، خط ارقام، مهر/امضا، ممیزی مالی و کد ملی؛ با code/status/severity/summary_fa/applicable/
+applicability_reason_fa/limitations_fa/raw_metrics)، extraction، audit_checks، missing_checks،
+analysis_coverage و archive_matches.
+الزام خلاصه: در summary_fa همهٔ محورهای اصلی شواهد را پوشش بده؛ هر یافتهٔ قوی (status=found و
+severity=high/critical) را با معادل فارسی روشن توضیح بده (نام‌های فنی خام مثل نام audit check را
+در صورت نیاز کنار توضیح فارسی بیاور)، محل تقریبی موجود در raw_metrics مثل location_hint را ذکر کن
+و هر یافتهٔ قوی را در key_evidence_ids بیاور یا تضاد آن را در conflicts ثبت کن.
 فقط یک شیء JSON معتبر با این ساختار برگردان؛ هیچ متن دیگری ننویس:
 {
   "assessment": "یکی از NO_SIGNIFICANT_SIGNAL، SUSPICIOUS، HIGH_SUSPICION، INCONCLUSIVE",
-  "summary_fa": "خلاصه فارسی دلایل بر اساس شواهد",
+  "summary_fa": "خلاصه فارسی کامل دلایل بر اساس همهٔ شواهد (با توضیح فارسی و محل تقریبی)",
   "key_evidence_ids": ["فقط شناسه‌های واقعی موجود در بسته"],
   "conflicts": [{"evidence_ids": ["..."], "description_fa": "توضیح تضاد"}],
   "missing_evidence": ["بررسی‌های ناقص یا شاهدهای غایب مرتبط"],

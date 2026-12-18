@@ -30,7 +30,9 @@ _TEXT_PII_KEYS = frozenset(
 )
 _CODE_FENCE_RE = re.compile(r"^```(?:json)?\s*(.*?)\s*```$", re.DOTALL | re.IGNORECASE)
 _NATIONAL_ID_TEXT_RE = re.compile(r"(?<![\d۰-۹٠-٩])([\d۰-۹٠-٩]{10})(?![\d۰-۹٠-٩])")
-_NARRATIVE_HEADER = "\nروایت مشاهدات سند (توصیفی):\n"
+_NARRATIVE_HEADER = (
+    "\nمشاهدات بصری اولیهٔ VLM-A (توصیفی؛ فهرست کامل یافته‌ها در بخش «یافته‌ها» است):\n"
+)
 _ATTENTION_HEADER = "\n\nتوجه:"
 
 
