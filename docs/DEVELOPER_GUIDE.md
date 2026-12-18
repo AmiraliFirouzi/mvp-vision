@@ -5,7 +5,7 @@
 | آخرین به‌روزرسانی | 2026-12-18 |
 | وضعیت | مراحل قدیمی ۱ تا ۶ + `UI-1` + `DOC-1` تاریخی (ADR-050..081)؛ **مرحله‌های ۱ (ADR-082)، ۲ (ADR-083)، ۳ (ADR-084)، تکمیل ۳ (ADR-085: پاس بصری تایپوگرافی A/B در VLM-B، padding و `L3_FIELD_REREAD_INCONCLUSIVE`) و ۵ (ADR-086: Job غیرهم‌زمان 202 + SQLite برای Job/آرشیو/Review/Rate Limit با Migration از JSON، Docs خاموش پیش‌فرض و Failover نقش‌محور VLM-A/B) کامل؛ ۷۶۶ تست سبز** (+۱ integration deselected)؛ **مرحلهٔ ۴ (حریم خصوصی) به‌درخواست کاربر برای نسخهٔ پایه/دمو به‌تعویق افتاد**؛ مرحلهٔ ۶ (ارزیابی واقعی) باقی است |
 | مخاطب | توسعه‌دهنده/نگهدارندهٔ پروژه که می‌خواهد ساختار لایه‌ها، فیلترها و قراردادها را سریع بفهمد |
-| مرجع معماری | [`ARCHITECTURE.md`](ARCHITECTURE.md) · تاریخ تصمیم‌ها: [`DECISIONS.md`](DECISIONS.md) (ADR-050 تا ADR-086 مربوط به معماری جدید) |
+| مرجع معماری | [`ARCHITECTURE.md`](ARCHITECTURE.md) · تاریخ تصمیم‌ها: [`DECISIONS.md`](DECISIONS.md) (ADR-050 تا ADR-088 مربوط به معماری جدید؛ ADR-087 نقشهٔ تقویت VLM-first و ADR-088 گام اول لایهٔ ۱) |
 
 این راهنما نقطهٔ شروع خواندن کد است: جریان داده، قراردادها، وظیفهٔ هر لایه، همهٔ فیلترها/آنالیزورها (اصلی و کمکی)، پارامترها و محدودیت‌ها، API/داشبورد، پیکربندی و روش تست. اسناد دیگر مکمل‌اند: `PROGRESS.md` تاریخچهٔ اجرای گام‌ها و نتایج تست‌های دستی، `HANDOFF.md` خلاصهٔ تحویل سشن، `PENDING_FIXES.md` سند تاریخی برنامهٔ قدیمی (قبل از معماری بدون‌آموزش) است و مبنای وضعیت فعلی نیست.
 
@@ -108,7 +108,7 @@ AnalysisReport → داشبورد Streamlit (ابزار تست) یا API عمو�
 
 - **`AnalysisRequest`:** دقیقاً یکی از `file_path` یا `file_bytes`، به‌همراه `declared_total: Decimal|None`، `declared_date: str|None`، `claim_id: str|None`.
 - **`Layer0Report`:** `status`, `blur_score`, `is_blurry`, `phash_hex`, `duplicate_candidates`, `findings`.
-- **`Layer1Report`:** `status`, `metadata_state` (`intact/edited/stripped_messenger/stripped_unknown`), `exif`, `xmp`, `editor_markers`, `messenger_markers`, `timestamp_anomalies`, `findings`.
+- **`Layer1Report`:** `status`, `metadata_state` (`intact/edited/stripped_messenger/stripped_unknown`), `exif`, `xmp`, `xmp_history`, `editor_markers`, `messenger_markers`, `timestamp_anomalies`, `findings`.
 - **`Layer2Report`:** `status`, `image_format`, `heatmap_path`, `overlay_path`, `hotspots`, `pixel_risk`, `detector_scores`, `detector_evidence` (`list[EvidenceItem]`), `findings`.
 - **`Layer3Report`:** `status`, `extraction` (`InvoiceExtraction|None`), `model`, `mock`, `latency_ms`, `findings`, `subcheck_status` (`dict[str, CheckStatus]`), `field_rereads` (`dict[str, ExtractedField]`، پیش‌فرض `{}`). فیلد `narrative_fa` با ADR-083 حذف شد؛ در جریان استخراج‌محور `findings` فقط می‌تواند هشدار کیفیت استخراج `L3_AMOUNT_DISAGREEMENT` داشته باشد و `subcheck_status` خالی است. `field_rereads` نتیجهٔ بازخوانی مشروط برش فیلدها با تبار `vlm-a-crop-reread` را نگه می‌دارد و استخراج اصلی را بازنویسی نمی‌کند (ADR-084).
 - **`ExtractedField` / `ReadStatus`:** `value_raw`, `value_normalized`, `bbox_normalized`, `read_status` (`READABLE/UNREADABLE/MISSING/AMBIGUOUS`), `lineage_id`؛ `InvoiceExtraction.field_metadata: dict[str, ExtractedField]` برای فیلدهای مهم. `bbox_normalized` باید متناهی، `x,y>=0`, `w,h>0`, در `[0,1]` با `x+w<=1` و `y+h<=1` باشد؛ `None` مجاز است. `clamp_bbox_pixels(width, height)` (ADR-084) با گردکردن ۹ رقمی و `floor/ceil` bbox نرمال را به bbox پیکسلی clamp‌شده در ابعاد تصویر تبدیل می‌کند. `padded_bbox_pixels(width, height, *, padding_ratio=0.3, min_padding=16)` (ADR-085) از bbox clamp‌شده شروع می‌کند و با نسبت/حداقل padding هر طرف را گسترش و به ابعاد تصویر clamp می‌کند (ورودی منفی/نامعتبر خطا؛ `bbox=None → None`). `lineage_id` توسط سرور تنظیم می‌شود (`vlm-a-extraction`/`vlm-a-schema-repair`/`vlm-a-quality-repair`/`vlm-a-crop-reread`).
@@ -159,16 +159,17 @@ AnalysisReport → داشبورد Streamlit (ابزار تست) یا API عمو�
 ### لایه ۱ — جرم‌شناسی فایل و متادیتا (`layers/layer1_metadata.py`)
 
 - **ورودی:** بایت‌های خام فایل (`raw: bytes`) و نام فایل اختیاری.
-- **خروجی‌ها:** EXIF (تگ‌های مهم مثل Make/Model/Software/DateTime*)، XMP (با namespaceهای rdf/dc/xmp/photoshop)، `metadata_state`:
-  - اگر نشانهٔ ویرایشگر پیدا شود → `edited`
+- **خروجی‌ها:** EXIF (تگ‌های مهم مثل Make/Model/Software/DateTime* به‌علاوهٔ Orientation/XResolution/YResolution/ResolutionUnit/ExifVersion/ColorSpace/PixelXDimension/PixelYDimension/LensMake/LensModel؛ ADR-088)، XMP (با namespaceهای rdf/dc/xmp/photoshop/stRef و…)، `xmp_history` (رویدادهای ساختاری `xmpMM:History` با action/software_agent/when/instance_id؛ ADR-088)، `metadata_state`:
+  - اگر نشانهٔ ویرایشگر یا رویداد ویرایشی XMP History پیدا شود → `edited`
   - اگر Make و Model نباشد → `stripped_messenger` (با نشانگر پیام‌رسان) یا `stripped_unknown`
   - وگرنه `intact`.
-- **نشانه‌های ویرایشگر:** جست‌وجوی رشته‌ای در بایت‌ها (`_EDITOR_MARKERS` مثل Photoshop، GIMP، Snapseed، Lightroom، PicsArt و…) → `L1_EDITOR_MARKERS` (`HIGH`).
+- **نشانه‌های ویرایشگر:** جست‌وجوی رشته‌ای در بایت‌ها (`_EDITOR_MARKERS` مثل Photoshop، GIMP، Snapseed، Lightroom، PicsArt، Affinity Photo، Krita، Inkscape و…؛ ۲۵ نشانه) → `L1_EDITOR_MARKERS` (`HIGH`).
+- **تاریخچهٔ ویرایش XMP:** رویداد `xmpMM:History` با action ویرایشی (`saved`/`edited`/`converted`/`derived`/`cropped`/`resized`/... ) → `L1_EDIT_HISTORY` (`MEDIUM`، شاهد کمکی غیرقوی؛ رویداد فقط-`created` یافته نمی‌سازد؛ ADR-088).
 - **پیام‌رسان:** نشانگر باینری `WhatsApp` یا الگوهای نام فایل → نشانه‌های پیام‌رسان؛ حذف متادیتا در اثر پیام‌رسان `L1_METADATA_STRIPPED_MESSENGER` (`LOW`).
 - **نبود متادیتای دوربین:** `L1_METADATA_MISSING` (`MEDIUM`).
 - **ناهنجاری زمانی:** تاریخ‌های آینده، سال `< 2000`، اختلاف بیش از `24h` بین `DateTimeOriginal` و `DateTime` (یا فیلدهای مشابه) → `L1_TIMESTAMP_ANOMALY` (`MEDIUM`).
 - **EXIF thumbnail mismatch:** اگر thumbnail داخلی EXIF pHash متفاوتی داشته باشد (فاصله همینگ `> 12` طبق `THUMBNAIL_MISMATCH_DISTANCE`) → `L1_THUMBNAIL_MISMATCH` (`HIGH`، شاهد قوی ویرایش).
-- **محدودیت:** متادیتای پاک‌شده به‌تنهایی جعل نیست (سیگنال کم‌وزن)؛ پیام‌رسان‌ها فشرده‌سازی مجدد انجام می‌دهند و ممکن است نشانه‌ها را پاک کنند.
+- **محدودیت:** متادیتای پاک‌شده به‌تنهایی جعل نیست (سیگنال کم‌وزن)؛ پیام‌رسان‌ها فشرده‌سازی مجدد انجام می‌دهند و ممکن است نشانه‌ها را پاک کنند؛ جستجوی خام نشانه‌ها ممکن است در محتوای متنی مثبت کاذب بدهد و Parse ساختاری/consistency در گام بعدی A2 است.
 
 ### لایه ۲ — جرم‌شناسی پیکسلی (`layers/layer2_pixel.py` + `pixel/`)
 

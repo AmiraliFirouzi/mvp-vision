@@ -32,12 +32,22 @@ _EXIF_TAGS: dict[int, str] = {
     270: "ImageDescription",
     271: "Make",
     272: "Model",
+    274: "Orientation",
+    282: "XResolution",
+    283: "YResolution",
+    296: "ResolutionUnit",
     305: "Software",
     306: "DateTime",
     315: "Artist",
     316: "HostComputer",
+    36864: "ExifVersion",
     36867: "DateTimeOriginal",
     36868: "DateTimeDigitized",
+    40961: "ColorSpace",
+    40962: "PixelXDimension",
+    40963: "PixelYDimension",
+    42035: "LensMake",
+    42036: "LensModel",
 }
 _TIMESTAMP_FIELDS = ("DateTimeOriginal", "DateTimeDigitized", "DateTime")
 _EXIF_IFD = 0x8769
@@ -47,16 +57,47 @@ _EDITOR_MARKERS: tuple[str, ...] = (
     "Photoshop 3.0",
     "8BIM",
     "Adobe_CM",
+    "Adobe Illustrator",
+    "Affinity Photo",
+    "Affinity Designer",
+    "Affinity Publisher",
     "GIMP",
+    "Krita",
+    "Inkscape",
+    "CorelDRAW",
+    "Corel PHOTO-PAINT",
     "Canva",
     "Photopea",
     "Pixlr",
     "Snapseed",
     "PicsArt",
     "Lightroom",
+    "PhotoScape",
+    "Luminar",
+    "Topaz",
     "Windows Photo",
     "Paint.NET",
     "com.microsoft.invismark.1",
+)
+_EDIT_ACTIONS: frozenset[str] = frozenset(
+    {
+        "saved",
+        "edited",
+        "converted",
+        "derived",
+        "cropped",
+        "resized",
+        "rotated",
+        "flipped",
+        "filtered",
+        "formatted",
+        "retouched",
+        "updated",
+        "version updated",
+        "orientation changed",
+        "color mode changed",
+        "composited",
+    }
 )
 _MESSENGER_BINARY_MARKERS: tuple[str, ...] = ("WhatsApp",)
 _MESSENGER_FILENAME_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -68,16 +109,31 @@ _XMP_NAMESPACES: dict[str, str] = {
     "http://ns.adobe.com/xap/1.0/": "xmp",
     "http://ns.adobe.com/xap/1.0/mm/": "xmpMM",
     "http://ns.adobe.com/xap/1.0/sType/ResourceEvent#": "stEvt",
+    "http://ns.adobe.com/xap/1.0/sType/ResourceRef#": "stRef",
     "http://ns.adobe.com/photoshop/1.0/": "photoshop",
     "http://ns.adobe.com/camera-raw-settings/1.0/": "crs",
+    "http://purl.org/dc/elements/1.1/": "dc",
+}
+_HISTORY_FIELDS: dict[str, str] = {
+    "action": "action",
+    "softwareagent": "software_agent",
+    "when": "when",
+    "instanceid": "instance_id",
 }
 
 
 def analyze(raw: bytes, *, filename: str | None = None) -> Layer1Report:
-    exif, xmp = _read_exif_and_xmp(raw)
+    exif, xmp, xmp_raw = _read_exif_and_xmp(raw)
+    xmp_history = _parse_xmp_history(xmp_raw)
+    edit_events = _edit_history_events(xmp_history)
     editor_markers = _editor_markers(raw)
     messenger_markers = _messenger_markers(raw, filename)
-    state = _metadata_state(exif, editor_markers, messenger_markers)
+    state = _metadata_state(
+        exif,
+        editor_markers,
+        messenger_markers,
+        history_edited=bool(edit_events),
+    )
     anomalies = _timestamp_anomalies(exif)
 
     findings: list[Finding] = []
@@ -89,6 +145,40 @@ def analyze(raw: bytes, *, filename: str | None = None) -> Layer1Report:
                 title_fa="نشانه نرم‌افزار ویرایش در فایل",
                 detail_fa="نشانه‌های نرم‌افزار ویرایش تصویر پیدا شد: " + "، ".join(editor_markers),
                 evidence={"markers": editor_markers},
+                layer=1,
+            )
+        )
+    if edit_events:
+        agents = sorted(
+            {
+                event.get("software_agent", "").strip()
+                for event in edit_events
+                if event.get("software_agent", "").strip()
+            }
+        )
+        actions = sorted(
+            {
+                event.get("action", "").strip()
+                for event in edit_events
+                if event.get("action", "").strip()
+            }
+        )
+        agent_text = f" (نرم‌افزار: {'، '.join(agents)})" if agents else ""
+        findings.append(
+            Finding(
+                code="L1_EDIT_HISTORY",
+                severity=Severity.MEDIUM,
+                title_fa="تاریخچهٔ ویرایش/ذخیرهٔ مجدد در متادیتای XMP",
+                detail_fa=(
+                    f"تاریخچهٔ XMP شامل {len(edit_events)} رویداد ویرایش یا ذخیرهٔ مجدد است"
+                    f"{agent_text}؛ این شاهد کمکی است و به‌تنهایی جعل را ثابت نمی‌کند."
+                ),
+                evidence={
+                    "event_count": len(edit_events),
+                    "actions": actions,
+                    "software_agents": agents,
+                    "events": edit_events[:5],
+                },
                 layer=1,
             )
         )
@@ -157,6 +247,7 @@ def analyze(raw: bytes, *, filename: str | None = None) -> Layer1Report:
         metadata_state=state,
         exif=exif,
         xmp=xmp,
+        xmp_history=xmp_history,
         editor_markers=editor_markers,
         messenger_markers=messenger_markers,
         timestamp_anomalies=anomalies,
@@ -172,7 +263,9 @@ def _to_text(value: object) -> str:
     return text.strip("\x00 ")
 
 
-def _read_exif_and_xmp(raw: bytes) -> tuple[dict[str, str], dict[str, str]]:
+def _read_exif_and_xmp(
+    raw: bytes,
+) -> tuple[dict[str, str], dict[str, str], object | None]:
     try:
         with Image.open(io.BytesIO(raw)) as img:
             root_exif = img.getexif()
@@ -190,7 +283,7 @@ def _read_exif_and_xmp(raw: bytes) -> tuple[dict[str, str], dict[str, str]]:
                         break
     except (UnidentifiedImageError, Image.DecompressionBombError, OSError) as exc:
         raise UnreadableImageError(f"cannot read image metadata: {exc}") from exc
-    return exif, _parse_xmp(xmp_raw)
+    return exif, _parse_xmp(xmp_raw), xmp_raw
 
 
 def _thumbnail_mismatch(raw: bytes) -> tuple[str, str, int] | None:
@@ -264,6 +357,69 @@ def _parse_xmp(xmp_raw: object) -> dict[str, str]:
     return result
 
 
+def _xml_local_name(tag: object) -> str:
+    if not isinstance(tag, str):
+        return ""
+    return tag.rsplit("}", 1)[-1].rsplit(":", 1)[-1]
+
+
+def _xmp_raw_text(xmp_raw: object) -> str:
+    if isinstance(xmp_raw, bytes | bytearray):
+        return bytes(xmp_raw).decode("utf-8", errors="replace")
+    return str(xmp_raw)
+
+
+def _parse_xmp_history(xmp_raw: object) -> list[dict[str, str]]:
+    """Extract structured ``xmpMM:History`` events (saved/edited/etc.)."""
+    if not xmp_raw:
+        return []
+    text = _xmp_raw_text(xmp_raw)
+    try:
+        root = ET.fromstring(text)
+    except ET.ParseError:
+        return []
+    events: list[dict[str, str]] = []
+    for element in root.iter():
+        if _xml_local_name(element.tag).lower() != "history":
+            continue
+        for item in element.iter():
+            if item is element or _xml_local_name(item.tag).lower() != "li":
+                continue
+            event: dict[str, str] = {}
+            for raw_key, raw_value in item.attrib.items():
+                field = _HISTORY_FIELDS.get(_xml_local_name(raw_key).lower())
+                if field is not None and field not in event:
+                    value = _to_text(raw_value)
+                    if value:
+                        event[field] = value
+            for child in item.iter():
+                if child is item:
+                    continue
+                field = _HISTORY_FIELDS.get(_xml_local_name(child.tag).lower())
+                if field is None or field in event:
+                    continue
+                value = _to_text(child.text or "")
+                if not value:
+                    for raw_key, raw_value in child.attrib.items():
+                        if _xml_local_name(raw_key).lower() == field.replace("_", ""):
+                            value = _to_text(raw_value)
+                            break
+                if value:
+                    event[field] = value
+            if event:
+                events.append(event)
+    return events
+
+
+def _edit_history_events(history: list[dict[str, str]]) -> list[dict[str, str]]:
+    events: list[dict[str, str]] = []
+    for event in history:
+        action = " ".join(event.get("action", "").lower().split())
+        if action in _EDIT_ACTIONS:
+            events.append(event)
+    return events
+
+
 def _editor_markers(raw: bytes) -> list[str]:
     lowered = raw.lower()
     return [name for name in _EDITOR_MARKERS if name.lower().encode() in lowered]
@@ -281,9 +437,13 @@ def _messenger_markers(raw: bytes, filename: str | None) -> list[str]:
 
 
 def _metadata_state(
-    exif: dict[str, str], editor_markers: list[str], messenger_markers: list[str]
+    exif: dict[str, str],
+    editor_markers: list[str],
+    messenger_markers: list[str],
+    *,
+    history_edited: bool = False,
 ) -> MetadataState:
-    if editor_markers:
+    if editor_markers or history_edited:
         return MetadataState.EDITED
     if not exif.get("Make") and not exif.get("Model"):
         if messenger_markers:

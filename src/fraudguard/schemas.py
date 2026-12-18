@@ -326,6 +326,7 @@ class Layer1Report(StrictModel):
     metadata_state: MetadataState
     exif: dict[str, str] = Field(default_factory=dict)
     xmp: dict[str, str] = Field(default_factory=dict)
+    xmp_history: list[dict[str, str]] = Field(default_factory=list)
     editor_markers: list[str] = Field(default_factory=list)
     messenger_markers: list[str] = Field(default_factory=list)
     timestamp_anomalies: list[TimestampAnomaly] = Field(default_factory=list)

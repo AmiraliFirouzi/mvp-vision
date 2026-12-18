@@ -5,7 +5,7 @@ import struct
 
 import numpy as np
 import pytest
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, PngImagePlugin
 
 from fraudguard.imaging import UnreadableImageError
 from fraudguard.layers.layer1_metadata import analyze
@@ -40,7 +40,7 @@ def _png_bytes() -> bytes:
     return buffer.getvalue()
 
 
-def _camera_exif(**extra: str) -> Image.Exif:
+def _camera_exif(**extra: object) -> Image.Exif:
     exif = Image.Exif()
     exif[271] = "Canon"
     exif[272] = "EOS R6"
@@ -299,3 +299,159 @@ def test_exif_thumbnail_matching_main_image_has_no_finding() -> None:
     assert report.metadata_state is MetadataState.INTACT
     assert report.findings == []
     assert report.status is LayerStatus.OK
+
+
+XMP_EDIT_HISTORY = (
+    b'<x:xmpmeta xmlns:x="adobe:ns:meta/">'
+    b'<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+    b'<rdf:Description rdf:about="" xmlns:xmpMM="http://ns.adobe.com/xap/1.0/mm/" '
+    b'xmlns:stEvt="http://ns.adobe.com/xap/1.0/sType/ResourceEvent#">'
+    b"<xmpMM:History><rdf:Seq>"
+    b'<rdf:li rdf:parseType="Resource">'
+    b"<stEvt:action>saved</stEvt:action>"
+    b"<stEvt:softwareAgent>AcmeDoc Retouch 1.0</stEvt:softwareAgent>"
+    b"<stEvt:when>2025-01-02T10:00:00Z</stEvt:when>"
+    b"<stEvt:instanceID>xmp.iid:abc</stEvt:instanceID>"
+    b"</rdf:li>"
+    b'<rdf:li rdf:parseType="Resource">'
+    b"<stEvt:action>created</stEvt:action>"
+    b"<stEvt:softwareAgent>Camera App</stEvt:softwareAgent>"
+    b"</rdf:li>"
+    b"</rdf:Seq></xmpMM:History>"
+    b"</rdf:Description></rdf:RDF></x:xmpmeta>"
+)
+XMP_CREATED_ONLY = (
+    b'<x:xmpmeta xmlns:x="adobe:ns:meta/">'
+    b'<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+    b'<rdf:Description rdf:about="" xmlns:xmpMM="http://ns.adobe.com/xap/1.0/mm/" '
+    b'xmlns:stEvt="http://ns.adobe.com/xap/1.0/sType/ResourceEvent#">'
+    b"<xmpMM:History><rdf:Seq>"
+    b'<rdf:li rdf:parseType="Resource">'
+    b"<stEvt:action>created</stEvt:action>"
+    b"<stEvt:softwareAgent>Camera App</stEvt:softwareAgent>"
+    b"</rdf:li>"
+    b"</rdf:Seq></xmpMM:History>"
+    b"</rdf:Description></rdf:RDF></x:xmpmeta>"
+)
+
+
+def _png_with_xmp(xmp: bytes) -> bytes:
+    buffer = io.BytesIO()
+    info = PngImagePlugin.PngInfo()
+    info.add_text("XML:com.adobe.xmp", xmp.decode("utf-8"))
+    Image.fromarray(_rgb()).save(buffer, format="PNG", pnginfo=info)
+    return buffer.getvalue()
+
+
+def test_extended_exif_technical_tags_are_extracted() -> None:
+    exif = _camera_exif(
+        **{
+            "274": 1,
+            "282": 72.0,
+            "283": 72.0,
+            "296": 2,
+            "36864": b"0232",
+            "40961": 1,
+            "40962": 64,
+            "40963": 64,
+            "42035": "Canon",
+            "42036": "RF 24-70",
+        }
+    )
+
+    report = analyze(_jpeg_bytes(exif=exif), filename="lens.jpg")
+
+    assert report.metadata_state is MetadataState.INTACT
+    assert report.exif["Orientation"] == "1"
+    assert report.exif["XResolution"] == "72.0"
+    assert report.exif["ResolutionUnit"] == "2"
+    assert report.exif["ExifVersion"] == "0232"
+    assert report.exif["ColorSpace"] == "1"
+    assert report.exif["PixelXDimension"] == "64"
+    assert report.exif["PixelYDimension"] == "64"
+    assert report.exif["LensMake"] == "Canon"
+    assert report.exif["LensModel"] == "RF 24-70"
+    assert report.findings == []
+    assert report.xmp_history == []
+
+
+def test_xmp_history_edit_event_creates_medium_finding() -> None:
+    report = analyze(
+        _jpeg_bytes(exif=_camera_exif(), xmp=XMP_EDIT_HISTORY),
+        filename="history.jpg",
+    )
+
+    assert report.metadata_state is MetadataState.EDITED
+    assert report.xmp_history == [
+        {
+            "action": "saved",
+            "software_agent": "AcmeDoc Retouch 1.0",
+            "when": "2025-01-02T10:00:00Z",
+            "instance_id": "xmp.iid:abc",
+        },
+        {"action": "created", "software_agent": "Camera App"},
+    ]
+    assert [f.code for f in report.findings] == ["L1_EDIT_HISTORY"]
+    finding = report.findings[0]
+    assert finding.severity is Severity.MEDIUM
+    assert finding.layer == 1
+    assert finding.evidence["event_count"] == 1
+    assert finding.evidence["actions"] == ["saved"]
+    assert finding.evidence["software_agents"] == ["AcmeDoc Retouch 1.0"]
+    assert finding.evidence["events"][0]["instance_id"] == "xmp.iid:abc"
+    assert "جعل را ثابت نمی‌کند" in finding.detail_fa
+    assert report.status is LayerStatus.WARNING
+    assert type(report).model_validate_json(report.model_dump_json()) == report
+
+
+def test_xmp_history_created_only_has_no_edit_finding() -> None:
+    report = analyze(
+        _jpeg_bytes(exif=_camera_exif(), xmp=XMP_CREATED_ONLY),
+        filename="created.jpg",
+    )
+
+    assert report.metadata_state is MetadataState.INTACT
+    assert [event.get("action") for event in report.xmp_history] == ["created"]
+    assert report.findings == []
+    assert report.status is LayerStatus.OK
+
+
+def test_png_xmp_history_edit_event_is_detected() -> None:
+    report = analyze(_png_with_xmp(XMP_EDIT_HISTORY), filename="history.png")
+
+    assert report.exif == {}
+    assert report.metadata_state is MetadataState.EDITED
+    assert [event.get("action") for event in report.xmp_history] == ["saved", "created"]
+    assert [f.code for f in report.findings] == ["L1_EDIT_HISTORY"]
+    assert report.findings[0].severity is Severity.MEDIUM
+
+
+def test_malformed_xmp_history_does_not_crash() -> None:
+    report = analyze(_jpeg_bytes(xmp=b"<broken"), filename="broken.jpg")
+
+    assert report.xmp_history == []
+    assert report.metadata_state is MetadataState.STRIPPED_UNKNOWN
+    assert [f.code for f in report.findings] == ["L1_METADATA_MISSING"]
+
+
+@pytest.mark.parametrize(
+    ("software", "marker"),
+    [
+        ("Krita 5.2", "Krita"),
+        ("Affinity Photo 2.4", "Affinity Photo"),
+        ("Inkscape 1.4", "Inkscape"),
+        ("CorelDRAW 2024", "CorelDRAW"),
+        ("Adobe Illustrator 29", "Adobe Illustrator"),
+        ("PhotoScape X", "PhotoScape"),
+    ],
+)
+def test_extended_editor_markers_are_detected(software: str, marker: str) -> None:
+    report = analyze(
+        _jpeg_bytes(exif=_camera_exif(**{"305": software})),
+        filename="edited.jpg",
+    )
+
+    assert marker in report.editor_markers
+    assert [f.code for f in report.findings] == ["L1_EDITOR_MARKERS"]
+    assert report.findings[0].severity is Severity.HIGH
+    assert report.metadata_state is MetadataState.EDITED
