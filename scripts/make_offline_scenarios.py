@@ -247,6 +247,34 @@ def _scanned_paper_bytes(*, extra_noise_patch: bool) -> bytes:
     return _jpeg_bytes(photo, quality=92, exif=_camera_exif())
 
 
+def _national_id_edit_bytes(*, different_style: bool) -> bytes:
+    image = _clean_invoice_image()
+    draw = ImageDraw.Draw(image)
+    body = _font(21)
+    label = "National ID: "
+    old = "0000000000"
+    new = "0013370000"
+    x0, y0 = 900 - 300, 178
+    label_width = draw.textlength(label, font=body)
+    old_width = int(draw.textlength(old, font=body)) + 4
+    x = x0 + label_width
+    if not different_style:
+        draw.rectangle([x - 1, y0 - 2, x + old_width, y0 + 28], fill=(252, 252, 250))
+        draw.text((x, y0), new, font=body, fill=(25, 25, 25))
+    else:
+        draw.rectangle([x - 3, y0 - 8, x + old_width + 45, y0 + 32], fill=(252, 252, 250))
+        draw.text((x - 2, y0 - 6), new, font=_font(28), fill=(15, 30, 80))
+    return _jpeg_bytes(image, quality=92, exif=_camera_exif())
+
+
+def build_national_id_same_style_edit() -> bytes:
+    return _national_id_edit_bytes(different_style=False)
+
+
+def build_national_id_different_style_edit() -> bytes:
+    return _national_id_edit_bytes(different_style=True)
+
+
 def build_scanned_clean_paper() -> bytes:
     return _scanned_paper_bytes(extra_noise_patch=False)
 
@@ -309,6 +337,8 @@ SCENARIO_BUILDERS = (
     ("paint_erased_patch.jpg", build_paint_erased_patch),
     ("scanned_clean_paper.jpg", build_scanned_clean_paper),
     ("scanned_noisy_patch.jpg", build_scanned_noisy_patch),
+    ("national_id_same_style_edit.jpg", build_national_id_same_style_edit),
+    ("national_id_different_style_edit.jpg", build_national_id_different_style_edit),
 )
 
 

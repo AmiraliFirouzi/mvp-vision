@@ -273,6 +273,40 @@ def test_scanned_noisy_patch_scenario(
     assert report.content_checked is False
 
 
+def test_national_id_same_style_edit_scenario_is_conservative(
+    scenario_files: dict[str, Path], tmp_path: Path
+) -> None:
+    report, _ = _run_scenario(
+        scenario_files["national_id_same_style_edit.jpg"], tmp_path
+    )
+
+    assert report.layer1.metadata_state is MetadataState.INTACT
+    assert report.findings == []
+    assert report.line_consistency_candidates == []
+    assert report.hotspots == []
+    assert report.internal_result.strong_evidence_groups == []
+    assert report.internal_result.priority.value == "LOW"
+    assert report.public_result.status.value == "CONTENT_REVIEW_REQUIRED"
+    assert report.content_checked is False
+
+
+def test_national_id_different_style_edit_scenario_stays_conservative(
+    scenario_files: dict[str, Path], tmp_path: Path
+) -> None:
+    report, _ = _run_scenario(
+        scenario_files["national_id_different_style_edit.jpg"], tmp_path
+    )
+
+    assert report.layer1.metadata_state is MetadataState.INTACT
+    assert report.findings == []
+    assert report.line_consistency_candidates == []
+    assert report.hotspots == []
+    assert report.internal_result.strong_evidence_groups == []
+    assert report.internal_result.priority.value == "LOW"
+    assert report.public_result.status.value == "CONTENT_REVIEW_REQUIRED"
+    assert report.content_checked is False
+
+
 def test_scenario_samples_directory_contains_all_scenarios() -> None:
     script = _load_script()
     expected = [name for name, _builder in script.SCENARIO_BUILDERS]
