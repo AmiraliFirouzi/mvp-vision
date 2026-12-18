@@ -100,13 +100,13 @@ _LAYER_LABELS: dict[int, str] = {
     0: "کیفیت تصویر",
     1: "متادیتا",
     2: "تحلیل پیکسلی",
-    3: "استخراج VLM",
+    3: "VLM-A (استخراج)",
     4: "ممیزی ریاضی/تاریخ",
 }
 _WEIGHT_LABELS: dict[str, str] = {
     "l1": "متادیتا",
     "l2": "تحلیل پیکسلی",
-    "l3": "استخراج VLM",
+    "l3": "VLM-A (استخراج)",
     "l4": "ممیزی ریاضی/تاریخ",
 }
 _STATUS_LABELS: dict[LayerStatus, str] = {
@@ -348,6 +348,16 @@ code, pre {
 
 .fg-mode-warn .fg-mode-dot {
     background: var(--fg-warn);
+}
+
+.fg-ltr {
+    direction: ltr;
+    unicode-bidi: embed;
+    white-space: nowrap;
+}
+
+.fg-mode-note {
+    flex-wrap: wrap;
 }
 
 /* Tabs */
@@ -1003,6 +1013,64 @@ code, pre {
     margin-bottom: 0.8rem;
 }
 
+.fg-pipeline-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.65rem;
+    margin-bottom: 0.9rem;
+}
+
+.fg-pipeline-card {
+    border: 1px solid var(--fg-border);
+    border-radius: 13px;
+    background: var(--fg-surface);
+    padding: 0.75rem 0.85rem;
+}
+
+.fg-pipeline-card.fg-pipeline-vlm {
+    border-color: rgba(56, 189, 248, 0.28);
+    background: linear-gradient(180deg, rgba(17, 31, 54, 0.95), rgba(12, 22, 40, 0.95));
+}
+
+.fg-pipeline-head {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    flex-wrap: wrap;
+}
+
+.fg-pipeline-title {
+    font-weight: 800;
+    color: #f1f5f9;
+    font-size: 0.88rem;
+}
+
+.fg-pipeline-head .fg-status {
+    margin-right: auto;
+}
+
+.fg-pipeline-desc {
+    color: var(--fg-muted);
+    font-size: 0.76rem;
+    line-height: 1.75;
+    margin-top: 0.35rem;
+}
+
+.fg-pipeline-meta {
+    color: #cbd7e8;
+    font-size: 0.75rem;
+    line-height: 1.8;
+    margin-top: 0.4rem;
+    padding-top: 0.4rem;
+    border-top: 1px solid var(--fg-border);
+}
+
+.fg-pipeline-meta .fg-chip {
+    margin: 0.15rem 0.2rem 0 0;
+    padding: 0.1rem 0.45rem;
+    font-size: 0.68rem;
+}
+
 .fg-fact-item {
     border: 1px solid var(--fg-border);
     border-radius: 12px;
@@ -1120,11 +1188,18 @@ code, pre {
     .fg-result-card,
     .fg-stats-grid,
     .fg-internal-strip,
-    .fg-facts-grid {
+    .fg-facts-grid,
+    .fg-pipeline-grid {
         grid-template-columns: 1fr;
     }
     .fg-score-box {
         max-width: none;
+    }
+}
+
+@media (min-width: 861px) and (max-width: 1120px) {
+    .fg-pipeline-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 }
 """
@@ -1190,9 +1265,10 @@ def render_mode_notice_html(settings: Settings) -> str:
     return (
         '<div class="fg-mode-note" dir="rtl">'
         '<span class="fg-mode-dot"></span>'
-        f"حالت واقعی فعال است؛ مدل VLM-A (استخراج/تایپوگرافی): <b>{model_a}</b>، "
-        f"مدل VLM-B (تحلیل نهایی): <b>{model_b}</b> "
-        "(کلید API از .env خوانده می‌شود و نمایش داده نمی‌شود)."
+        f"حالت واقعی فعال است؛ مدل VLM-A (استخراج/تایپوگرافی): "
+        f'<span class="fg-ltr"><b>{model_a}</b></span> · '
+        f"مدل VLM-B (تحلیل نهایی): "
+        f'<span class="fg-ltr"><b>{model_b}</b></span>'
         "</div>"
     )
 
@@ -1469,6 +1545,154 @@ def layer_overview_rows(
             )
         rows.append((index, status, duration, note))
     return rows
+
+
+def _pipeline_meta(
+    *,
+    status: LayerStatus,
+    duration_ms: int | None,
+    model: str | None = None,
+    mode: str | None = None,
+    extra_html: str = "",
+) -> str:
+    parts: list[str] = []
+    if duration_ms is not None:
+        parts.append(f"زمان: {format_number_fa(duration_ms)} میلی‌ثانیه")
+    if model:
+        model_part = f"مدل: <span class=\"fg-ltr\">{html.escape(model)}</span>"
+        if mode:
+            model_part += f" ({html.escape(mode)})"
+        parts.append(model_part)
+    if extra_html:
+        parts.append(extra_html)
+    meta = " · ".join(parts) if parts else "—"
+    return f'<div class="fg-pipeline-meta">{meta}</div>'
+
+
+def render_pipeline_overview_html(report: AnalysisReport) -> str:
+    """Render the full pipeline including VLM-A and VLM-B as ordered step cards."""
+    layer3_mode = "شبیه‌سازی" if report.layer3.mock else "واقعی"
+    subchecks: list[str] = []
+    for key, status in report.layer3.subcheck_status.items():
+        label = {"typography": "تایپوگرافی", "digit_scripts": "خط ارقام"}.get(
+            key, humanize_identifiers_fa(key)
+        )
+        subchecks.append(
+            f'<span class="fg-chip">{html.escape(label)}: '
+            f"{html.escape(_CHECK_STATUS_LABELS.get(status, status.value))}</span>"
+        )
+    vlm_a_duration = report.durations_ms.get("layer3")
+    if report.vlm_review is not None:
+        vlm_b_status = LayerStatus.OK
+        vlm_b_note = (
+            "ارزیابی: "
+            f"{html.escape(_REVIEW_ASSESSMENT_LABELS[report.vlm_review.assessment])}"
+        )
+    elif report.vlm_review_model:
+        vlm_b_status = LayerStatus.ERROR
+        vlm_b_note = "خروجی معتبر ثبت نشد؛ سیاست جایگزین اعمال شد"
+    else:
+        vlm_b_status = LayerStatus.SKIPPED
+        vlm_b_note = "برای این اجرا فعال/ثبت نشده است"
+    vlm_b_mode = (
+        "شبیه‌سازی"
+        if report.vlm_review_mock is True
+        else "واقعی"
+        if report.vlm_review_mock is False
+        else None
+    )
+    steps: list[dict[str, object]] = [
+        {
+            "num": "۱",
+            "title": "کیفیت تصویر",
+            "desc": "کنترل تاری و جست‌وجوی سند تکراری در آرشیو",
+            "status": report.layer0.status,
+            "meta": _pipeline_meta(
+                status=report.layer0.status,
+                duration_ms=report.durations_ms.get("layer0"),
+            ),
+        },
+        {
+            "num": "۲",
+            "title": "متادیتا",
+            "desc": "بررسی EXIF/XMP، نشانه‌های ویرایش و ناهنجاری زمانی",
+            "status": report.layer1.status,
+            "meta": _pipeline_meta(
+                status=report.layer1.status,
+                duration_ms=report.durations_ms.get("layer1"),
+            ),
+        },
+        {
+            "num": "۳",
+            "title": "تحلیل پیکسلی کلاسیک",
+            "desc": "ELA، SRM، پاک‌کن سند، رنگ جوهر، Copy-Move و Resampling",
+            "status": report.layer2.status,
+            "meta": _pipeline_meta(
+                status=report.layer2.status,
+                duration_ms=report.durations_ms.get("layer2"),
+            ),
+        },
+        {
+            "num": "۴",
+            "title": "VLM-A — استخراج و بازرسی",
+            "desc": "خواندن اقلام و مبالغ، بازرسی بصری، تایپوگرافی نام و خط ارقام",
+            "status": report.layer3.status,
+            "vlm": True,
+            "meta": _pipeline_meta(
+                status=report.layer3.status,
+                duration_ms=vlm_a_duration,
+                model=report.layer3.model,
+                mode=layer3_mode,
+                extra_html="".join(subchecks),
+            ),
+        },
+        {
+            "num": "۵",
+            "title": "ممیزی قطعی پایتون",
+            "desc": "ممیزی عددی مبالغ، تاریخ و نقش‌های پرداخت با Decimal",
+            "status": report.layer4.status,
+            "meta": _pipeline_meta(
+                status=report.layer4.status,
+                duration_ms=report.durations_ms.get("layer4"),
+            ),
+        },
+        {
+            "num": "۶",
+            "title": "VLM-B — تحلیل نهایی شواهد",
+            "desc": "بررسی جامع شواهد، تضادها و پیشنهاد اولویت برای بازبین",
+            "status": vlm_b_status,
+            "vlm": True,
+            "meta": _pipeline_meta(
+                status=vlm_b_status,
+                duration_ms=None,
+                model=report.vlm_review_model,
+                mode=vlm_b_mode,
+                extra_html=f'<span class="fg-chip">{vlm_b_note}</span>',
+            ),
+        },
+    ]
+    cards: list[str] = []
+    for step in steps:
+        status = step["status"]
+        if step.get("title") == "VLM-B — تحلیل نهایی شواهد" and status is LayerStatus.SKIPPED:
+            status_label = "اجرا نشده"
+        else:
+            status_label = layer_status_label(status)  # type: ignore[arg-type]
+        status_class = html.escape(status.value)  # type: ignore[union-attr]
+        vlm_class = " fg-pipeline-vlm" if step.get("vlm") else ""
+        cards.append(
+            f'<div class="fg-pipeline-card{vlm_class}">'
+            '<div class="fg-pipeline-head">'
+            f'<span class="fg-step-num">{step["num"]}</span>'
+            f'<span class="fg-pipeline-title">{html.escape(str(step["title"]))}</span>'
+            f'<span class="fg-status fg-status-{status_class}">'
+            f"{html.escape(status_label)}</span>"
+            "</div>"
+            f'<div class="fg-pipeline-desc">{html.escape(str(step["desc"]))}</div>'
+            f'{step["meta"]}'
+            "</div>"
+        )
+    return f'<div class="fg-pipeline-grid" dir="rtl">{"".join(cards)}</div>'
 
 
 def render_layers_table_html(report: AnalysisReport) -> str:
@@ -1938,18 +2162,28 @@ def render_audit_checks_table_html(report: AnalysisReport) -> str:
     rows = [
         (
             humanize_identifiers_fa(check.check_name),
-            _CHECK_STATUS_LABELS.get(check.status, check.status.value),
+            "قبول"
+            if check.status is CheckStatus.PASSED
+            else _CHECK_STATUS_LABELS.get(check.status, check.status.value),
             format_number_fa(check.actual_value) if check.actual_value is not None else "—",
             format_number_fa(check.expected_value) if check.expected_value is not None else "—",
             format_number_fa(check.difference) if check.difference is not None else "—",
+            format_number_fa(check.tolerance) if check.tolerance is not None else "—",
         )
         for check in checks
     ]
     return render_table_html(
-        headers=("بررسی", "نتیجه", "مقدار سند", "مقدار مورد انتظار", "اختلاف"),
+        headers=("بررسی", "نتیجه", "مقدار سند", "مقدار مورد انتظار", "اختلاف", "تحمل"),
         rows=rows,
         empty_text="ممیزی عددی ثبت نشد.",
     )
+
+
+def _humanize_summary_text(report: AnalysisReport, text: str) -> str:
+    rendered = humanize_identifiers_fa(text)
+    for finding in sorted(report.findings, key=lambda item: len(item.code), reverse=True):
+        rendered = rendered.replace(finding.code, finding.title_fa)
+    return rendered
 
 
 def _render_customer_result_preview(
@@ -2136,11 +2370,12 @@ def render_review_tab(settings: Settings) -> None:
             '<div class="fg-section-title">خلاصهٔ تحلیل</div>',
             unsafe_allow_html=True,
         )
-        summary_text = (
+        raw_summary = (
             report.vlm_review.summary_fa
             if report.vlm_review is not None
             else report.plain_report_fa
         )
+        summary_text = _humanize_summary_text(report, raw_summary)
         st.markdown(
             f'<div class="fg-report" dir="rtl">{html.escape(summary_text)}</div>',
             unsafe_allow_html=True,
@@ -2225,6 +2460,7 @@ def render_log_expander(settings: Settings) -> None:
 def render_technical_tab(settings: Settings) -> None:
     stored = st.session_state.get(STATE_REPORT)
     if not isinstance(stored, AnalysisReport):
+        st.markdown(render_mode_notice_html(settings), unsafe_allow_html=True)
         st.markdown(
             render_empty_state_html(
                 icon="🔬",
@@ -2242,11 +2478,12 @@ def render_technical_tab(settings: Settings) -> None:
     artifacts_dir = settings.artifacts_dir
     st.markdown(render_result_bar_html(report), unsafe_allow_html=True)
 
+    st.markdown(render_mode_notice_html(settings), unsafe_allow_html=True)
     st.markdown(
-        '<div class="fg-section-title">خط لوله تحلیل و زمان لایه‌ها</div>',
+        '<div class="fg-section-title">خط لوله تحلیل (از کیفیت تصویر تا VLM-B)</div>',
         unsafe_allow_html=True,
     )
-    st.markdown(render_layers_table_html(report), unsafe_allow_html=True)
+    st.markdown(render_pipeline_overview_html(report), unsafe_allow_html=True)
 
     st.markdown(
         '<div class="fg-section-title">امتیاز تحلیل‌گرهای پیکسلی</div>',
@@ -2378,7 +2615,6 @@ def main() -> None:
     )
     inject_global_styles()
     render_header()
-    st.markdown(render_mode_notice_html(settings), unsafe_allow_html=True)
     upload_tab, review_tab, technical_tab = st.tabs(
         [TAB_UPLOAD, TAB_REVIEW, TAB_TECHNICAL]
     )

@@ -582,7 +582,7 @@ def test_layer_overview_rows_and_table_include_model_status_and_durations() -> N
     assert [row[2] for row in rows] == [12, 3, 45, 250, 1]
 
     html = app.render_layers_table_html(report)
-    assert "لایه ۳ — استخراج VLM" in html
+    assert "لایه ۳ — VLM-A (استخراج)" in html
     assert "مدل scripted-vlm (شبیه‌سازی) · پاسخ VLM: ۱۸۰ میلی‌ثانیه" in html
     assert "۲۵۰ میلی‌ثانیه" in html
     assert "fg-status-ok" in html
@@ -602,7 +602,7 @@ def test_weights_and_hotspots_helpers() -> None:
     for label, value in (
         ("متادیتا", "۰٫۰۶"),
         ("تحلیل پیکسلی", "۰٫۳۲"),
-        ("استخراج VLM", "۰٫۲۶"),
+        ("VLM-A (استخراج)", "۰٫۲۶"),
         ("ممیزی ریاضی/تاریخ", "۰٫۳۶"),
     ):
         assert label in weights_html
@@ -802,7 +802,10 @@ def test_upload_mock_analyzes_and_renders_verdict_all_reasons_and_lab(
     assert "دلایل و یافته‌ها" in joined
 
     for section in (
-        "خط لوله تحلیل و زمان لایه‌ها",
+        "خط لوله تحلیل (از کیفیت تصویر تا VLM-B)",
+        "VLM-A — استخراج و بازرسی",
+        "ممیزی قطعی پایتون",
+        "VLM-B — تحلیل نهایی شواهد",
         "وزن‌های استفاده‌شده",
         "نواحی مشکوک (hotspots)",
         "نقشه حرارتی تلفیقی",
@@ -1179,10 +1182,12 @@ def test_lab_tab_renders_injected_report_details_images_and_log(
     assert len(at.error) == 0
     joined = _markdown(at)
     for expected in (
-        "خط لوله تحلیل و زمان لایه‌ها",
-        "لایه ۳ — استخراج VLM",
-        "مدل scripted-vlm (شبیه‌سازی) · پاسخ VLM: ۱۸۰ میلی‌ثانیه",
+        "خط لوله تحلیل (از کیفیت تصویر تا VLM-B)",
+        "VLM-A — استخراج و بازرسی",
+        "VLM-B — تحلیل نهایی شواهد",
+        "مدل: <span class=\"fg-ltr\">scripted-vlm</span> (شبیه‌سازی)",
         "۲۵۰ میلی‌ثانیه",
+        "اجرا نشده",
         "وزن‌های استفاده‌شده",
         "۰٫۳۶",
         "نواحی مشکوک (hotspots)",
@@ -1414,6 +1419,33 @@ def test_document_facts_items_and_audit_checks_helpers() -> None:
     assert "قلمی استخراج نشد." in app.render_items_table_html(_make_report())
 
     checks = app.render_audit_checks_table_html(report)
-    assert "بدون یافته" in checks
+    assert "قبول" in checks
     assert "مقدار مورد انتظار" in checks
+    assert "تحمل" in checks
+    assert "۱۰۰" in checks
     assert "ممیزی عددی ثبت نشد." in app.render_audit_checks_table_html(_make_report())
+
+
+def test_pipeline_overview_includes_vlm_a_and_vlm_b_models() -> None:
+    report = _rich_report()
+
+    html = app.render_pipeline_overview_html(report)
+
+    assert "خط لوله" not in html  # cards only; the section title is rendered outside
+    assert "VLM-A — استخراج و بازرسی" in html
+    assert "VLM-B — تحلیل نهایی شواهد" in html
+    assert "scripted-vlm" in html
+    assert "gemini-x" in html
+    assert "ارزیابی: مشکوک شدید" in html
+    assert "ممیزی قطعی پایتون" in html
+    humanized = app._humanize_summary_text(
+        _rich_report_with_code_summary(),
+        "خلاصه دربارهٔ L3_NAME_FONT_MISMATCH و subtotal_payable",
+    )
+    assert "L3_NAME_FONT_MISMATCH" not in humanized
+    assert "عنوان یافته" in humanized
+    assert "مبلغ قابل پرداخت" in humanized
+
+
+def _rich_report_with_code_summary() -> AnalysisReport:
+    return _rich_report()
