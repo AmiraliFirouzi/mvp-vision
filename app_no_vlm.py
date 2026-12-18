@@ -726,6 +726,11 @@ def render_metadata_summary_html(report: OfflineAnalysisReport) -> str:
             '<span class="fg-chip fg-chip-warn">'
             "ناهمخوانی ابعاد اعلام‌شدهٔ EXIF با تصویر</span>"
         )
+    if summary.metadata_conflicts_count:
+        chips.append(
+            '<span class="fg-chip fg-chip-warn">ناهم‌خوانی EXIF/XMP: '
+            f"{format_number_fa(summary.metadata_conflicts_count)}</span>"
+        )
     if layer1.editor_markers:
         for marker in layer1.editor_markers:
             chips.append(

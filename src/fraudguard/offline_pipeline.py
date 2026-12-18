@@ -22,7 +22,10 @@ from fraudguard.archive import PhashArchive
 from fraudguard.imaging import load_image
 from fraudguard.layers import layer0_quality, layer1_metadata, layer2_pixel
 from fraudguard.offline_config import OfflineSettings
-from fraudguard.offline_metadata import inspect_file_structure
+from fraudguard.offline_metadata import (
+    detect_metadata_conflicts,
+    inspect_file_structure,
+)
 from fraudguard.offline_overlay import annotate_overlay
 from fraudguard.offline_policy import POLICY_VERSION, evaluate_offline_policy
 from fraudguard.offline_report import compose_offline_report
@@ -401,6 +404,24 @@ def run_offline_analysis(
     started = time.perf_counter()
     try:
         layer1 = layer1_metadata.analyze(raw, filename=filename)
+        try:
+            conflict_findings = detect_metadata_conflicts(layer1)
+        except Exception:
+            logger.exception(
+                "offline metadata consistency failed run_id=%s; continuing", run_id
+            )
+            conflict_findings = []
+        if conflict_findings:
+            layer1 = layer1.model_copy(
+                update={
+                    "findings": [*layer1.findings, *conflict_findings],
+                    "status": (
+                        LayerStatus.WARNING
+                        if layer1.status is LayerStatus.OK
+                        else layer1.status
+                    ),
+                }
+            )
     except Exception:
         logger.exception("offline layer1 failed run_id=%s; using error fallback", run_id)
         errors.append("layer1_failed")
@@ -545,6 +566,11 @@ def run_offline_analysis(
         timestamp_anomalies_count=len(layer1.timestamp_anomalies),
         dimension_mismatch_detected=any(
             finding.code == "L1_DIMENSION_MISMATCH" for finding in findings
+        ),
+        metadata_conflicts_count=sum(
+            1
+            for finding in findings
+            if finding.code == "L1_METADATA_CONFLICT"
         ),
         file_structure=file_structure,
     )

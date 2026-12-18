@@ -34,7 +34,7 @@
 |---|---|---|---|---|
 | **M1** | بازرسی ساختاری کانتینر JPEG/PNG | حقایق عینی بخش‌ها/کوانتیزاسیون/trailing bytes به بازبینی قانون ۱ کمک می‌کند | `offline_metadata.py`، `OfflineMetadataSummary.file_structure`، جدول UI، تست‌های واحد/pipeline/داشبورد/isolation | ✅ انجام‌شده (ADR-101، `f9a8804`) |
 | **M2** | نمایش رویدادهای XMP History و شفافیت متادیتا در UI | تاریخچهٔ ویرایش XMP در داده هست ولی در نمای فنی فقط شمارنده‌اش دیده می‌شود | جدول `render_xmp_history_table_html` (عملیات/نرم‌افزار/زمان/شناسه نمونه) در تب فنی + تست AppTest؛ بدون یافته/آستانهٔ جدید | ✅ انجام‌شده (ADR-104، `877 passed`) |
-| **M3** | ناهم‌خوانی بین‌منبعی EXIF/XMP | اختلاف فاحش `Software`/`CreatorTool` یا زمان EXIF با XMP می‌تواند نشانهٔ ویرایش ناهمگام باشد (شاهد ضعیف نه قوی) | ابتدا تست روی فیکسچرهای ساختگی (XMP+sEXIF) و کنترل مثبت کاذب؛ در صورت عبور، کاندید `MEDIUM`/ضعیف با `evidence_kind=FILE_METADATA`؛ هرگز strong | ⬜ نیازمند تست/تصمیم |
+| **M3** | ناهم‌خوانی بین‌منبعی EXIF/XMP | اختلاف فاحش `Software`/`CreatorTool` یا زمان EXIF با XMP می‌تواند نشانهٔ ویرایش ناهمگام باشد (شاهد ضعیف نه قوی) | ابتدا تست روی فیکسچرهای ساختگی (XMP+EXIF) و کنترل مثبت کاذب؛ در صورت عبور، کاندید `MEDIUM`/ضعیف با `evidence_kind=FILE_METADATA`؛ هرگز strong | ✅ انجام‌شده (ADR-107: `detect_metadata_conflicts` فقط آفلاین، `L1_METADATA_CONFLICT` `MEDIUM`/غیرقوی، شاهد `metadata` در `weak_evidence_ids`، چیپ UI؛ تست‌های واحد/پایپ‌لاین/UI؛ `884 passed`) |
 | **M4** | عیب‌یابی فشرده‌سازی مضاعف JPEG | الگوی double quantization در هیستوگرام DCT/جدول کوانتیزاسیون (Popescu & Farid 2005) بدون‌آموزش است | ابتدا اسکریپت/تست تشخیصی روی دموها: orig در برابر `jpeg_q60` و double(q85→q60)؛ فقط در صورت جداسازی قابل‌تکرار و کنترل FP، به‌صورت «واقعیت/امتیاز تشخیصی» نه ادعای دقت | ⬜ تحقیق و تست |
 | **M5** | مقاومت متادیتا/ساختار در برابر variantها | `jpeg_q60`/`downscale_half`/شبیه‌پیام‌رسان بخشی از متادیتا/ساختار را حذف می‌کنند؛ باید اثر آن در eval دیده شود | افزودن خلاصهٔ `metadata_state`/`file_structure` به `offline_eval` و گزارش variantها؛ بدون تغییر سیاست | ✅ انجام‌شده (ADR-105: `metadata_summary`/`file_structure` در هر رکورد و `metadata_states`/`files_with_trailing_bytes` در `by_variant`) |
 
@@ -54,7 +54,7 @@
 2. ✅ **M2** — جدول XMP History در UI و تکمیل شفافیت قانون ۱ (ADR-104).
 3. ✅ **P5 / M5** — ارتقای eval/robustness واقعی با `run_offline_analysis`، ۷ variant و `by_variant` (ADR-105).
 4. **بعدی: P3 / P4 / P2 / M4** — ابتدا محلی‌سازی زیرخطی/P3 (با توجه به مشاهدهٔ کد ملی فارسی شناسایی‌نشده و رقیق‌شدن ناحیهٔ رقم در خط) و شفاف‌سازی Resampling/P4؛ سپس تحقیق/تست double-JPEG (M4) و نویز/کرومای محلی (P2)؛ همه فقط در صورت عبور از کنترل مثبت کاذب و بدون ادعای دقت.
-5. **M3** — ناهم‌خوانی EXIF/XMP بر اساس تصمیم مستند (WIP=1).
+5. ✅ **M3** — ناهم‌خوانی EXIF/XMP در مسیر آفلاین (ADR-107)؛ گام‌های باقی‌مانده: M4 (تحقیق double-JPEG/DQT)، P2 (نویز/کرومای محلی) و بازطراحی P3 (زیرخطی مقاوم/OCR در آینده).
 
 ### چرخهٔ ثابت هر واحد
 - ثبت ADR جدید در `docs/DECISIONS.md` + به‌روزرسانی `PROGRESS.md`/`HANDOFF.md`/`DEVELOPER_GUIDE.md`/`NEXT_STEPS.md`/`ARCHITECTURE.md` (در حد مرتبط).

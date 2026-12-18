@@ -163,6 +163,7 @@ class OfflineMetadataSummary(StrictModel):
     messenger_markers: list[str] = Field(default_factory=list)
     timestamp_anomalies_count: int = Field(ge=0)
     dimension_mismatch_detected: bool = False
+    metadata_conflicts_count: int = Field(default=0, ge=0)
     file_structure: dict[str, Any] = Field(default_factory=dict)
 
 

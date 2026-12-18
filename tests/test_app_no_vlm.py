@@ -425,6 +425,43 @@ def test_xmp_history_table_appears_in_technical_tab(
     _assert_no_forbidden_ui_text(_page_text(at))
 
 
+def test_metadata_conflict_chip_renders(tmp_path: Path) -> None:
+    from fraudguard.offline_config import OfflineSettings
+    from fraudguard.offline_pipeline import run_offline_analysis
+    from fraudguard.offline_schemas import OfflineAnalysisRequest
+
+    xmp = (
+        b'<x:xmpmeta xmlns:x="adobe:ns:meta/">'
+        b'<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+        b'<rdf:Description rdf:about="" '
+        b'xmlns:xmp="http://ns.adobe.com/xap/1.0/" '
+        b'xmp:CreatorTool="Retouch Studio 2.5"/>'
+        b"</rdf:RDF></x:xmpmeta>"
+    )
+    exif = Image.Exif()
+    exif[271] = "Canon"
+    exif[272] = "EOS R6"
+    exif[305] = "Camera Firmware 1.0"
+    buffer = io.BytesIO()
+    Image.new("RGB", (320, 240), "white").save(
+        buffer, format="JPEG", quality=90, exif=exif, xmp=xmp
+    )
+    settings = OfflineSettings(
+        artifacts_dir=tmp_path / "artifacts",
+        archive_path=tmp_path / "data" / "archive.json",
+        log_dir=tmp_path / "logs",
+    )
+    report = run_offline_analysis(
+        OfflineAnalysisRequest(file_bytes=buffer.getvalue()),
+        settings=settings,
+        run_id="dash-meta-conflict",
+    )
+
+    metadata_html = app.render_metadata_summary_html(report)
+    assert "ناهم‌خوانی EXIF/XMP" in metadata_html
+    _assert_no_forbidden_ui_text(metadata_html)
+
+
 def test_evidence_table_marks_auxiliary_found_as_uncalibrated() -> None:
     from fraudguard.offline_schemas import OfflineEvidencePackage
     from fraudguard.schemas import (

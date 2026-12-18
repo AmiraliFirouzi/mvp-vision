@@ -9,11 +9,18 @@ metadata-key names and numbers only; no pixel content or PII is added.
 from __future__ import annotations
 
 import io
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from PIL import Image
 
+from fraudguard.schemas import Finding, Layer1Report, Severity
+
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+_MAX_PRIMARY_DATE_DELTA = timedelta(hours=24)
+_EXIF_DATE_FIELDS = ("DateTimeOriginal", "DateTimeDigitized", "DateTime")
+_XMP_DATE_FIELDS = ("photoshop:DateCreated", "xmp:CreateDate")
+_XMP_CREATOR_FIELDS = ("xmp:CreatorTool", "photoshop:CreatorTool")
 
 
 def _jpeg_label(marker: int, payload: bytes) -> str:
@@ -132,6 +139,133 @@ def _png_structure(raw: bytes) -> dict[str, Any]:
         "iend_found": saw_iend,
         "trailing_bytes": trailing_bytes,
     }
+
+
+def _first_nonempty(mapping: dict[str, str], keys: tuple[str, ...]) -> tuple[str, str]:
+    for key in keys:
+        value = str(mapping.get(key, "")).strip()
+        if value:
+            return key, value
+    return "", ""
+
+
+def _parse_exif_datetime(value: str) -> datetime | None:
+    try:
+        return datetime.strptime(value.strip(), "%Y:%m:%d %H:%M:%S")
+    except (TypeError, ValueError):
+        return None
+
+
+def _parse_xmp_datetime(value: str) -> datetime | None:
+    text = value.strip()
+    if not text:
+        return None
+    normalized = text[:-1] + "+00:00" if text.endswith(("Z", "z")) else text
+    try:
+        parsed = datetime.fromisoformat(normalized)
+    except ValueError:
+        for fmt in ("%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
+            try:
+                return datetime.strptime(text, fmt)
+            except ValueError:
+                continue
+        return None
+    if parsed.tzinfo is not None:
+        return parsed.astimezone(UTC).replace(tzinfo=None)
+    return parsed
+
+
+def _shorten(value: str, limit: int = 120) -> str:
+    collapsed = " ".join(value.split())
+    if len(collapsed) <= limit:
+        return collapsed
+    return collapsed[: limit - 1] + "…"
+
+
+def _normalized_software(value: str) -> str:
+    return " ".join(value.strip().casefold().split())
+
+
+def detect_metadata_conflicts(layer1: Layer1Report) -> list[Finding]:
+    """Offline-only EXIF/XMP cross-source conflict facts (weak, uncalibrated).
+
+    Compares EXIF ``Software`` against XMP ``CreatorTool`` and primary EXIF
+    creation time against XMP ``CreateDate``/``DateCreated`` when both sides
+    exist. Returns at most one ``L1_METADATA_CONFLICT`` MEDIUM finding with
+    objective values; never strong evidence and never a fraud/health verdict.
+    """
+    exif = layer1.exif if isinstance(layer1.exif, dict) else {}
+    xmp = layer1.xmp if isinstance(layer1.xmp, dict) else {}
+    conflicts: list[dict[str, str]] = []
+    detail_parts: list[str] = []
+
+    exif_software = str(exif.get("Software", "")).strip()
+    xmp_key, xmp_creator = _first_nonempty(xmp, _XMP_CREATOR_FIELDS)
+    if exif_software and xmp_creator:
+        left = _normalized_software(exif_software)
+        right = _normalized_software(xmp_creator)
+        if left and right and left not in right and right not in left:
+            exif_short = _shorten(exif_software)
+            xmp_short = _shorten(xmp_creator)
+            conflicts.append(
+                {
+                    "type": "software_mismatch",
+                    "exif_field": "Software",
+                    "exif_value": exif_short,
+                    "xmp_field": xmp_key,
+                    "xmp_value": xmp_short,
+                }
+            )
+            detail_parts.append(
+                f"نرم‌افزار EXIF («{exif_short}») با ابزار سازندهٔ XMP «{xmp_key}» "
+                f"(«{xmp_short}») هم‌خوان نیست."
+            )
+
+    exif_date_key, exif_date_value = _first_nonempty(exif, _EXIF_DATE_FIELDS)
+    xmp_date_key, xmp_date_value = _first_nonempty(xmp, _XMP_DATE_FIELDS)
+    if exif_date_value and xmp_date_value:
+        exif_dt = _parse_exif_datetime(exif_date_value)
+        xmp_dt = _parse_xmp_datetime(xmp_date_value)
+        if exif_dt is not None and xmp_dt is not None:
+            delta = abs(exif_dt - xmp_dt)
+            if delta > _MAX_PRIMARY_DATE_DELTA:
+                hours = round(delta.total_seconds() / 3600.0, 1)
+                conflicts.append(
+                    {
+                        "type": "date_mismatch",
+                        "exif_field": exif_date_key,
+                        "exif_value": _shorten(exif_date_value),
+                        "xmp_field": xmp_date_key,
+                        "xmp_value": _shorten(xmp_date_value),
+                        "delta_hours": str(hours),
+                    }
+                )
+                detail_parts.append(
+                    f"زمان {exif_date_key} («{_shorten(exif_date_value)}») با "
+                    f"{xmp_date_key} («{_shorten(xmp_date_value)}») حدود {hours} "
+                    "ساعت اختلاف دارد."
+                )
+
+    if not conflicts:
+        return []
+    detail_fa = (
+        "؛ ".join(detail_parts)
+        + " این شاهد کمکی و کالیبره‌نشده است؛ متادیتا می‌تواند توسط ابزارها "
+        "بازنویسی یا با منطقهٔ زمانی متفاوت ثبت شود و به‌تنهایی نشانهٔ جعل نیست."
+    )
+    return [
+        Finding(
+            code="L1_METADATA_CONFLICT",
+            severity=Severity.MEDIUM,
+            title_fa="ناهم‌خوانی متادیتای EXIF و XMP",
+            detail_fa=detail_fa,
+            evidence={
+                "method": "offline_metadata_consistency",
+                "conflicts": conflicts,
+            },
+            layer=1,
+        )
+    ]
 
 
 def inspect_file_structure(raw: bytes, image_format: str | None = None) -> dict[str, Any]:

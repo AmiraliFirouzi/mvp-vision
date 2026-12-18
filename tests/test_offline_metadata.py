@@ -8,7 +8,19 @@ import zlib
 
 from PIL import Image
 
-from fraudguard.offline_metadata import inspect_file_structure
+from fraudguard.offline_config import OfflineSettings
+from fraudguard.offline_metadata import (
+    detect_metadata_conflicts,
+    inspect_file_structure,
+)
+from fraudguard.offline_pipeline import run_offline_analysis
+from fraudguard.offline_schemas import OfflineAnalysisRequest
+from fraudguard.schemas import (
+    Layer1Report,
+    LayerStatus,
+    MetadataState,
+    Severity,
+)
 
 
 def _jpeg_bytes() -> bytes:
@@ -113,3 +125,116 @@ def test_unknown_and_malformed_inputs_are_handled_without_crashing() -> None:
     assert truncated_jpeg["trailing_bytes"] == 0
     assert truncated_jpeg["jpeg"]["eoi_found"] is False
     assert truncated_jpeg["jpeg"]["quantization_table_count"] == 0
+
+
+def test_metadata_conflicts_detect_software_and_date_mismatch() -> None:
+    layer1 = Layer1Report(
+        metadata_state=MetadataState.INTACT,
+        exif={
+            "Software": "Camera Firmware 1.0",
+            "DateTimeOriginal": "2025:01:02 10:00:00",
+        },
+        xmp={
+            "xmp:CreatorTool": "Retouch Studio 2.5",
+            "photoshop:DateCreated": "2025-01-05T10:00:00Z",
+        },
+    )
+
+    findings = detect_metadata_conflicts(layer1)
+
+    assert len(findings) == 1
+    finding = findings[0]
+    assert finding.code == "L1_METADATA_CONFLICT"
+    assert finding.severity is Severity.MEDIUM
+    assert finding.layer == 1
+    conflicts = finding.evidence["conflicts"]
+    assert {item["type"] for item in conflicts} == {
+        "software_mismatch",
+        "date_mismatch",
+    }
+    date_conflict = next(
+        item for item in conflicts if item["type"] == "date_mismatch"
+    )
+    assert date_conflict["delta_hours"] == "72.0"
+    assert "کالیبره‌نشده" in finding.detail_fa
+    assert "جعل قطعی" not in finding.detail_fa
+
+
+def test_metadata_conflicts_ignore_matching_or_small_date_delta() -> None:
+    matching = Layer1Report(
+        metadata_state=MetadataState.INTACT,
+        exif={
+            "Software": "Adobe Photoshop 2024",
+            "DateTimeOriginal": "2025:01:02 10:00:00",
+        },
+        xmp={
+            "xmp:CreatorTool": "Adobe Photoshop",
+            "xmp:CreateDate": "2025-01-03T09:00:00Z",
+        },
+    )
+    assert detect_metadata_conflicts(matching) == []
+
+    empty = Layer1Report(metadata_state=MetadataState.STRIPPED_UNKNOWN)
+    assert detect_metadata_conflicts(empty) == []
+
+
+def test_offline_pipeline_adds_metadata_conflict_as_weak_evidence(
+    tmp_path,
+) -> None:
+    xmp = (
+        b'<x:xmpmeta xmlns:x="adobe:ns:meta/">'
+        b'<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+        b'<rdf:Description rdf:about="" '
+        b'xmlns:xmp="http://ns.adobe.com/xap/1.0/" '
+        b'xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/" '
+        b'xmp:CreatorTool="Retouch Studio 2.5" '
+        b'photoshop:DateCreated="2025-01-05T10:00:00Z"/>'
+        b"</rdf:RDF></x:xmpmeta>"
+    )
+    exif = Image.Exif()
+    exif[271] = "Canon"
+    exif[272] = "EOS R6"
+    exif[305] = "Camera Firmware 1.0"
+    exif[306] = "2025:01:02 10:00:00"
+    exif[36867] = "2025:01:02 10:00:00"
+    buffer = io.BytesIO()
+    Image.new("RGB", (320, 240), "white").save(
+        buffer, format="JPEG", quality=90, exif=exif, xmp=xmp
+    )
+    settings = OfflineSettings(
+        artifacts_dir=tmp_path / "artifacts",
+        archive_path=tmp_path / "data" / "archive.json",
+        log_dir=tmp_path / "logs",
+    )
+
+    report = run_offline_analysis(
+        OfflineAnalysisRequest(file_bytes=buffer.getvalue()),
+        settings=settings,
+        run_id="off-meta-conflict",
+    )
+
+    conflict_findings = [
+        finding
+        for finding in report.findings
+        if finding.code == "L1_METADATA_CONFLICT"
+    ]
+    assert len(conflict_findings) == 1
+    assert conflict_findings[0].severity is Severity.MEDIUM
+    assert report.layer1.status is LayerStatus.WARNING
+    assert report.layer1.metadata_state is MetadataState.INTACT
+    assert report.metadata_summary.metadata_conflicts_count == 1
+    evidence = next(
+        item
+        for item in report.evidence_package.classical_evidence
+        if item.code == "L1_METADATA_CONFLICT"
+    )
+    assert evidence.status.value == "found"
+    assert evidence.severity is Severity.MEDIUM
+    assert evidence.evidence_id in report.internal_result.weak_evidence_ids
+    strong_ids = {
+        evidence_id
+        for group in report.internal_result.strong_evidence_groups
+        for evidence_id in group
+    }
+    assert evidence.evidence_id not in strong_ids
+    assert report.content_checked is False
