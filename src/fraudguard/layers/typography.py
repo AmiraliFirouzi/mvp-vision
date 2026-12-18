@@ -14,6 +14,7 @@ mismatch (ADR-054).
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import logging
@@ -72,6 +73,10 @@ COMPARATOR_PROMPT = (
     '"difference": "none|font|size|weight|multiple", "differing_lines": [], '
     '"evidence_fa": "توضیح کوتاه"}'
 )
+LOCATOR_PROMPT_VERSION = hashlib.sha256(LOCATOR_PROMPT.encode("utf-8")).hexdigest()[:12]
+COMPARATOR_PROMPT_VERSION = hashlib.sha256(
+    COMPARATOR_PROMPT.encode("utf-8")
+).hexdigest()[:12]
 
 
 class _LocatorResponse(StrictModel):

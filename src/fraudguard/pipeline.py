@@ -28,8 +28,12 @@ from fraudguard.layers import (
     layer3_vlm,
     layer4_audit,
 )
+from fraudguard.layers.typography import (
+    COMPARATOR_PROMPT_VERSION,
+    LOCATOR_PROMPT_VERSION,
+)
 from fraudguard.logs import redact_secrets, register_secret
-from fraudguard.policy import evaluate_policy, validate_vlm_review
+from fraudguard.policy import POLICY_VERSION, evaluate_policy, validate_vlm_review
 from fraudguard.privacy import sanitize_artifact_payload, sanitize_vlm_response_text
 from fraudguard.report import ReportComposer
 from fraudguard.retention import prune_old_artifacts
@@ -55,13 +59,14 @@ from fraudguard.schemas import (
 from fraudguard.vlm.base import VLMClient
 from fraudguard.vlm.factory import build_vlm_clients
 from fraudguard.vlm.review_input import prepare_vlm_review_input
-from fraudguard.vlm.reviewer import review_evidence
+from fraudguard.vlm.reviewer import VLM_B_SYSTEM_PROMPT_VERSION, review_evidence
 
 logger = logging.getLogger(__name__)
 
 _RUN_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
 _PLACEHOLDER_PHASH = "0" * 16
 _MIME_TYPES = {"JPEG": "image/jpeg", "PNG": "image/png"}
+_SOURCE_DOCUMENT_EXTENSIONS = {"JPEG": "jpg", "PNG": "png"}
 _SEVERITY_RANK: dict[Severity, int] = {
     Severity.INFO: 0,
     Severity.LOW: 1,
@@ -667,6 +672,8 @@ def run_analysis(
             len(review_input.review_text),
         )
     vlm_review = None
+    vlm_review_model: str | None = None
+    vlm_review_mock: bool | None = None
     review_errors: tuple[str, ...] = ()
     if settings.vlm_review_enabled and review_input is not None:
         try:
@@ -685,6 +692,8 @@ def run_analysis(
             review_errors = ("vlm_review_exception",)
         else:
             vlm_review = review_outcome.review
+            vlm_review_model = review_outcome.model
+            vlm_review_mock = review_outcome.mock
             review_errors = review_outcome.validation_errors
             logger.info(
                 "vlm review done run_id=%s status=%s model=%s mock=%s latency_ms=%d assessment=%s",
@@ -734,6 +743,17 @@ def run_analysis(
         vlm_review=vlm_review,
         public_result=public_result,
         internal_result=internal_result,
+        source_document_id=info.sha256,
+        vlm_review_model=vlm_review_model,
+        vlm_review_mock=vlm_review_mock,
+        prompt_versions={
+            "vlm_a_extraction": layer3_vlm.SYSTEM_PROMPT_VERSION,
+            "vlm_a_digit_scripts": layer3_vlm.SCRIPT_PROMPT_VERSION,
+            "typography_locator": LOCATOR_PROMPT_VERSION,
+            "typography_comparator": COMPARATOR_PROMPT_VERSION,
+            "vlm_b_review": VLM_B_SYSTEM_PROMPT_VERSION,
+        },
+        policy_version=POLICY_VERSION,
     )
     analysis_ok = (
         layer0.status is not LayerStatus.ERROR
@@ -766,6 +786,21 @@ def run_analysis(
         logger.exception("report artifact write failed run_id=%s path=%s", run_id, report_path)
     else:
         logger.info("report artifact saved run_id=%s path=%s", run_id, report_path.as_posix())
+    if settings.store_source_document:
+        extension = _SOURCE_DOCUMENT_EXTENSIONS.get(info.format, "bin")
+        source_path = settings.artifacts_dir / run_id / f"document.{extension}"
+        try:
+            source_path.parent.mkdir(parents=True, exist_ok=True)
+            source_path.write_bytes(raw)
+        except OSError:
+            logger.exception("source document artifact write failed run_id=%s", run_id)
+        else:
+            logger.info(
+                "source document artifact saved run_id=%s format=%s bytes=%d",
+                run_id,
+                info.format,
+                len(raw),
+            )
     raw_path = settings.artifacts_dir / run_id / "vlm_raw.json"
     if settings.store_raw_vlm:
         try:

@@ -221,3 +221,66 @@ def test_streamlit_dependency_is_declared() -> None:
 
     assert "streamlit>=1.40" in requirements
     assert '"streamlit>=1.40"' in pyproject_text
+
+
+def test_api_settings_defaults_env_overrides_and_cors_validation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    defaults = Settings(_env_file=None)
+    assert defaults.reviews_path == Path("data/reviews.json")
+    assert defaults.store_source_document is True
+    assert defaults.internal_api_token is None
+    assert defaults.cors_allowed_origins == ()
+    assert defaults.max_upload_bytes == 15_000_000
+    assert defaults.rate_limit_requests == 10
+    assert defaults.rate_limit_window_seconds == 60
+
+    monkeypatch.setenv("FRAUDGUARD_INTERNAL_API_TOKEN", "internal-token")
+    monkeypatch.setenv("FRAUDGUARD_REVIEWS_PATH", "tmp/reviews.json")
+    monkeypatch.setenv("FRAUDGUARD_STORE_SOURCE_DOCUMENT", "false")
+    monkeypatch.setenv("FRAUDGUARD_MAX_UPLOAD_BYTES", "2048")
+    monkeypatch.setenv("FRAUDGUARD_RATE_LIMIT_REQUESTS", "3")
+    monkeypatch.setenv("FRAUDGUARD_RATE_LIMIT_WINDOW_SECONDS", "30")
+    monkeypatch.setenv(
+        "FRAUDGUARD_CORS_ALLOWED_ORIGINS",
+        '["https://app.example/", "https://app.example", "http://localhost:3000"]',
+    )
+
+    configured = Settings(_env_file=None)
+    assert configured.internal_api_token == "internal-token"
+    assert configured.reviews_path == Path("tmp/reviews.json")
+    assert configured.store_source_document is False
+    assert configured.max_upload_bytes == 2048
+    assert configured.rate_limit_requests == 3
+    assert configured.rate_limit_window_seconds == 30
+    assert configured.cors_allowed_origins == (
+        "https://app.example",
+        "http://localhost:3000",
+    )
+
+    with pytest.raises(ValueError):
+        Settings(_env_file=None, cors_allowed_origins=("*",))
+    with pytest.raises(ValueError):
+        Settings(_env_file=None, cors_allowed_origins=("app.example",))
+    with pytest.raises(ValueError):
+        Settings(_env_file=None, max_upload_bytes=10)
+    with pytest.raises(ValueError):
+        Settings(_env_file=None, rate_limit_requests=0)
+
+
+def test_api_dependencies_are_declared() -> None:
+    root = Path(__file__).resolve().parents[1]
+    pyproject_text = (root / "pyproject.toml").read_text(encoding="utf-8")
+    requirements = {
+        line.strip()
+        for line in (root / "requirements.txt").read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    }
+    for dependency in (
+        "fastapi>=0.115",
+        "uvicorn>=0.30",
+        "python-multipart>=0.0.9",
+    ):
+        assert dependency in requirements
+        assert f'"{dependency}"' in pyproject_text
+    assert '"httpx>=0.27"' in pyproject_text

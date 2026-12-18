@@ -577,6 +577,11 @@ class AnalysisReport(StrictModel):
     vlm_review: VLMReviewResult | None = None
     public_result: PublicResult | None = None
     internal_result: InternalResult | None = None
+    source_document_id: str | None = None
+    vlm_review_model: str | None = None
+    vlm_review_mock: bool | None = None
+    prompt_versions: dict[str, str] = Field(default_factory=dict)
+    policy_version: str | None = None
 
     @field_validator("durations_ms")
     @classmethod

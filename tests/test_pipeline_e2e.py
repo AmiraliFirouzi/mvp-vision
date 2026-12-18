@@ -2178,3 +2178,48 @@ def test_injected_archive_instance_is_used(tmp_path: Path) -> None:
     assert [entry.doc_id for entry in archive.entries()] == ["run-archive"]
     assert not settings.archive_path.exists()
     assert report.layer0.duplicate_candidates == []
+
+
+def test_pipeline_saves_source_document_metadata_and_can_opt_out(tmp_path: Path) -> None:
+    settings = _settings(tmp_path, vlm_typography_check=False)
+    source_bytes = _invoice_image()
+
+    report = run_analysis(
+        _request(),
+        settings=settings,
+        client=_ScriptedClient(_payload()),
+        run_id="run-doc-keep",
+        today=TODAY,
+    )
+
+    saved = settings.artifacts_dir / "run-doc-keep" / "document.jpg"
+    assert saved.read_bytes() == source_bytes
+    assert report.source_document_id == hashlib.sha256(source_bytes).hexdigest()
+    assert report.policy_version == "policy-v1"
+    assert set(report.prompt_versions) == {
+        "vlm_a_extraction",
+        "vlm_a_digit_scripts",
+        "typography_locator",
+        "typography_comparator",
+        "vlm_b_review",
+    }
+    assert all(len(value) == 12 for value in report.prompt_versions.values())
+    assert report.vlm_review_model is None
+    assert report.vlm_review_mock is None
+
+    off_settings = _settings(
+        tmp_path,
+        artifacts_dir=tmp_path / "artifacts-off",
+        archive_path=tmp_path / "archive-off.json",
+        store_source_document=False,
+        vlm_typography_check=False,
+    )
+    run_analysis(
+        _request(),
+        settings=off_settings,
+        client=_ScriptedClient(_payload()),
+        run_id="run-doc-off",
+        today=TODAY,
+    )
+    assert not (off_settings.artifacts_dir / "run-doc-off" / "document.jpg").exists()
+    assert (off_settings.artifacts_dir / "run-doc-off" / "report.json").is_file()

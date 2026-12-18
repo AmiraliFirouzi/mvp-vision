@@ -7,6 +7,7 @@ parsing failures degrade to ``LayerStatus.ERROR`` instead of raising.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
@@ -216,6 +217,10 @@ _SCRIPT_CHECK_PROMPT = """روی تصویر سند، این سه فیلد را �
   "invoice_number": "عین رشته چاپ‌شده یا null",
   "issue_date_raw": "عین رشته چاپ‌شده یا null"
 }"""
+SYSTEM_PROMPT_VERSION = hashlib.sha256(SYSTEM_PROMPT.encode("utf-8")).hexdigest()[:12]
+SCRIPT_PROMPT_VERSION = hashlib.sha256(
+    (_SCRIPT_SYSTEM_PROMPT + "\n" + _SCRIPT_CHECK_PROMPT).encode("utf-8")
+).hexdigest()[:12]
 _SCRIPT_LABELS_FA: dict[str, str] = {
     "persian": "فارسی",
     "arabic": "عربی",

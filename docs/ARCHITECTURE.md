@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| نسخه سند | `0.52` — مهاجرت به طرح جدید بدون آموزش (ADR-050..075: … + VLM-B + موتور سیاست `policy.py` و خروجی دوگانه + تست‌های ترتیب اجرا + تایپوگرافی + کلاینت/مدل نقش‌محور VLM-A/VLM-B + ELA چندکیفیتی + SRM/نویز محلی + آمار محلی Kurtosis/Skewness/Variance + تحلیل کمکی رنگ جوهر + بستهٔ کامل شواهد/گزارش شفاف + Copy-Move + Resampling با Alternating Neighbors و EM)؛ تاریخچهٔ معماری پیاده‌شده تا گام ۱۴ (ADR-049) |
+| نسخه سند | `0.53` — مهاجرت به طرح جدید بدون آموزش (ADR-050..076: … + VLM-B + موتور سیاست `policy.py` و خروجی دوگانه + تست‌های ترتیب اجرا + تایپوگرافی + کلاینت/مدل نقش‌محور VLM-A/VLM-B + ELA چندکیفیتی + SRM/نویز محلی + آمار محلی Kurtosis/Skewness/Variance + تحلیل کمکی رنگ جوهر + بستهٔ کامل شواهد/گزارش شفاف + Copy-Move + Resampling با Alternating Neighbors و EM + API عمومی/داخلی FastAPI، ذخیرهٔ سند، متادیتای مدل/Prompt/سیاست و ثبت بازخورد تیم)؛ تاریخچهٔ معماری پیاده‌شده تا گام ۱۴ (ADR-049) |
 | آخرین به‌روزرسانی | 2026-12-18 |
 | وضعیت پیاده‌سازی | [`PROGRESS.md`](./PROGRESS.md) |
 | تصمیم‌های معماری | [`DECISIONS.md`](./DECISIONS.md) |
@@ -86,6 +86,7 @@
 ```
 insurance-fraud-mvp/
 ├── app.py                          # ✅ J1/J2/J3/J3-fix: داشبورد دوتبه بدون سایدبار (کارشناس: آپلود/نمونه، حکم صریح + تصمیم/امتیاز، خلاصه، همه دلایل، overlay؛ آزمایشگاه: JSON/EXIF/heatmap/hotspot/وزن‌ها/آرشیو/لاگ سیستم) + خواندن .env + نوار حالت فقط‌خواندنی + CSS بازطراحی‌شده
+├── api.py                          # ✅ ADR-076: entrypoint ASGI برای `uvicorn api:app` (Settings + configure_logging + create_app)
 ├── pyproject.toml                  # ✅ متادیتا، وابستگی‌ها، تنظیمات pytest/ruff
 ├── requirements.txt                # ✅ وابستگی‌های اجرا (منبع deploy)
 ├── README.md                       # ✅ راهنمای عمومی اجرا روی سیستم دیگر (عنوان MVP Vision)
@@ -94,7 +95,8 @@ insurance-fraud-mvp/
 ├── .streamlit/config.toml          # ✅ J1: تم تیره + غیرفعال‌کردن gatherUsageStats
 ├── docs/                           # ✅ ARCHITECTURE, PROGRESS, DECISIONS, HANDOFF, PENDING_FIXES (بک‌لاگ P0/P1/P2)
 ├── data/archive.json               # ✅ آرشیو pHash (runtime، gitignore)
-├── artifacts/                      # ✅ خروجی runtime: {run_id}/heatmap.png و overlay.png (L2) + {run_id}/report.json (ADR-028) + {run_id}/vlm_raw.json (پاسخ خام sanitized VLM، ADR-042؛ gitignore)
+├── data/reviews.json               # ✅ ADR-076: ذخیرهٔ اتمیک بازخورد/بررسی تیم (runtime، gitignore)
+├── artifacts/                      # ✅ خروجی runtime: {run_id}/heatmap.png و overlay.png (L2) + {run_id}/report.json (ADR-028) + {run_id}/vlm_raw.json (پاسخ خام sanitized VLM، ADR-042؛ gitignore) + {run_id}/document.{jpg|png} (سند اصلی برای بررسی داخلی، ADR-076؛ gitignore)
 ├── scripts/
 │   ├── make_demo_samples.py        # ✅ J4/ADR-034 + ADR-044/045: تولید بازتولیدپذیر ۸ نمونه دمو (انگلیسی سالم/جابه‌جایی نقش، واتساپ+دست‌کاری رقم، گواهی پزشکی+فونت ناهمگون) + sidecarهای mock
 │   ├── compare_vlm_models.py       # ✅ ADR-042: ابزار مقایسه provider/مدل روی تصاویر با آرشیو ایزوله و خلاصه sanitized
@@ -103,15 +105,17 @@ insurance-fraud-mvp/
 ├── samples/                        # ✅ J4/ADR-034 + ADR-044/045: ۸ نمونه دمو (داروخانه سالم، تعمیرگاه ویرایش‌شده، بیمارستان با وصله Paint، گزارش پلیس، فاکتور عمومی انگلیسی سالم، فاکتور انگلیسی با جابه‌جایی نقش پرداخت، واتساپ+دست‌کاری رقم، گواهی پزشکی+فونت ناهمگون) + ۸ sidecar با نام {sha256}.mock.json
 ├── src/fraudguard/
 │   ├── __init__.py                 # ✅
-│   ├── config.py                   # ✅ تنظیمات و آستانه‌ها (Pydantic Settings)
-│   ├── schemas.py                  # ✅ لایه‌های ۰ تا ۴ + AnalysisReport (Pydantic v2)
+│   ├── config.py                   # ✅ تنظیمات و آستانه‌ها (Pydantic Settings) + ADR-076: `reviews_path`، `internal_api_token`، `cors_allowed_origins`، `max_upload_bytes`، `rate_limit_requests`/`window_seconds`، `store_source_document`
+│   ├── schemas.py                  # ✅ لایه‌های ۰ تا ۴ + AnalysisReport (Pydantic v2) + ADR-076: فیلدهای `source_document_id`/`vlm_review_model`/`vlm_review_mock`/`prompt_versions`/`policy_version` در `AnalysisReport`
 │   ├── imaging.py                  # ✅ بارگذاری امن، pHash، همینگ
 │   ├── archive.py                  # ✅ آرشیو JSON با نوشتن اتمیک
 │   ├── persian.py                  # ✅ نرمال‌سازی ارقام/حروف، پارس مبلغ بین‌المللی و تاریخ شمسی/میلادی
 │   ├── scoring.py                  # ✅ I4 + ADR-028: score() وزن تطبیقی + پنالتی + سطح ریسک/تصمیم + کف REJECT برای تناقض عددی HIGH
 │   ├── report.py                   # ✅ I5: ReportComposer گزارش فارسی قطعی بدون محاسبه
-│   ├── pipeline.py                 # ✅ I6 + J3-fix + ADR-028 + 058/063/064/065: run_analysis() لایه‌های ۰ تا ۴، EvidencePackage، ورودی/VLM-B، ارزیابی سیاست و PublicResult/InternalResult، خطای نرم، آرشیو، آرتیفکت‌ها
-│   ├── policy.py                   # ✅ ADR-065: validate_vlm_review + evaluate_policy (خالص)؛ قواعد Fallback بخش ۱۱/۴.۴ و پیام‌های عمومی ثابت
+│   ├── pipeline.py                 # ✅ I6 + J3-fix + ADR-028 + 058/063/064/065: run_analysis() لایه‌های ۰ تا ۴، EvidencePackage، ورودی/VLM-B، ارزیابی سیاست و PublicResult/InternalResult، خطای نرم، آرشیو، آرتیفکت‌ها + ADR-076: ذخیرهٔ سند اصلی (`document.{jpg|png}`) و ثبت مدل/نسخه‌های Prompt/سیاست/شناسهٔ سند
+│   ├── policy.py                   # ✅ ADR-065: validate_vlm_review + evaluate_policy (خالص)؛ قواعد Fallback بخش ۱۱/۴.۴ و پیام‌های عمومی ثابت + ADR-076: `POLICY_VERSION="policy-v1"`
+│   ├── api.py                      # ✅ ADR-076: FastAPI؛ POST /v1/analyses، GET /v1/analyses/{id}/public، مسیرهای /internal/v1 (Bearer): گزارش، سند، ثبت بازخورد؛ Magic Bytes/حجم/پیکسل/Rate Limit/CORS
+│   ├── reviews.py                  # ✅ ADR-076: ReviewInput/ReviewRecord/DocumentVerdict/FraudVerdict، build_review_record، ReviewStore اتمیک (data/reviews.json)
 │   ├── logs.py                     # ✅ J3-fix: configure_logging() چرخشی UTF-8، RedactingFormatter، register_secret، read_log_tail
 │   ├── layers/
 │   │   ├── __init__.py             # ✅
@@ -162,6 +166,8 @@ insurance-fraud-mvp/
     ├── test_demo_samples.py        # ✅ J4/ADR-034 + ADR-044/045: بازتولیدپذیری اسکریپت + E2E هشت نمونه دمو با sidecar mock (شامل انگلیسی، واتساپ/رقم و گواهی پزشکی/فونت)
     ├── test_typography.py          # ✅ ADR-037: سگمنت خطوط، شیت/جفت PNG، پاس تایپوگرافی نام با client اسکریپت‌شده و pipeline
     ├── test_compare_models.py      # ✅ ADR-042: تست آفلاین ابزار مقایسه مدل‌ها (runner جعلی، آرشیو ایزوله، ماسک کلید/خطا)
+    ├── test_api.py                 # ✅ ADR-076: API عمومی/داخلی، Magic Bytes/حجم/پیکسل/Rate Limit/CORS، توکن، سند ذخیره‌شده، ثبت بازخورد
+    ├── test_reviews.py             # ✅ ADR-076: ReviewInput/ReviewRecord/ReviewStore اتمیک، اعتبارسنجی شاهد/برچسب/Data Leakage
     └── test_golden_set.py          # ✅ ADR-044..049: تست آفلاین ارزیاب Golden Set (۸/۸ پاس mock، متریک‌های precision/recall، حالت real با runner جعلی/ماسک خطا، تکرار/پایداری)
 ```
 
@@ -248,7 +254,7 @@ class BasePixelForensicsDetector(ABC):
 - **تشخیص کمکی Copy-Move (ADR-074):** ✅ `pixel/copy_move.py` → `CopyMoveDetector` (`name="copy_move"`, `auxiliary=True`, `max_features=3000`): SIFT (یا ORB fallback) + FLANN KD-tree k=3 (حذف خودی) + Lowe Ratio 0.75؛ حذف تطبیق‌های نزدیک (<۲۰px) و خوشه‌بندی بردار جابه‌جایی (تلورانس ۸px)؛ RANSAC با `estimateAffinePartial2D` (آستانه ۴px، حداقل ۸ inlier، مقیاس ۰٫۵..۲٫۰، چرخش ≤۴۵°)؛ فیلترهای اندازه/مساحت (≥۱۵۰۰px²)/نسبت ابعاد/PCA؛ `_classify_region` نوع ناحیه (`colored_stamp_or_logo`, `table_line_or_grid`, `flat_or_low_detail`, `text_like_ink`, `textured_background` + برچسب فارسی) و حذف تکرار طبیعی خط جدول/ناحیهٔ تخت؛ اعتبارسنجی شباهت پچ (`edge_f1≥0.85`, `ncc≥0.85`, `mae≤18`)؛ `cv2.setRNGSeed(12345)` برای قطعی‌بودن. `raw_metrics` شامل `keypoints`, `ratio_matches`, `matches_after_near_filter`, `suspicious_clusters` (bbox مبدأ/مقصد، translation، inlier_count، match_count، scale/rotation، patch_similarity، نوع ناحیه/برچسب فارسی) و `rejected_clusters`/`rejected_counts`. `score=0`/heatmap صفر و بدون اثر fusion/سیاست؛ در `layer2_pixel` detector پیش‌فرض ششم است و در `_detector_evidence_item` برای خوشهٔ مشکوک `status=FOUND`/`severity=MEDIUM` (کمکی) با خلاصهٔ inlier/bbox/نوع ناحیه و «آستانهٔ قطعی جعل نیست»، وگرنه `PASSED/INFO` یا `NOT_APPLICABLE` با دلیل می‌سازد؛ `detector_scores["copy_move"]=0.0`.
 - **تشخیص کمکی Resampling (ADR-075):** ✅ `pixel/resampling.py` → `ResamplingDetector` (`name="resampling"`, `auxiliary=True`, `block_size=32`≥۱۶, `scales=(1,2)`، `em_iterations=12`): gate قابلیت اجرا (ابعاد <۶۴، std<۲ یا میانهٔ std بلوک‌های کامل <۱٫۵ → `applicable=False` با دلیل تخت/دیجیتال)؛ باقی‌ماندهٔ `|center-0.5*(minus+plus)|` در چهار جهت (افقی/عمودی/قطری/ضدقطری) و دو مقیاس؛ برازش EM مخلوط گاوسی دو‌مؤلفه‌ای روی قدرمطلق باقی‌مانده (حداکثر ۶۰k نمونه، مؤلفهٔ کم‌میانگین = همبسته) و نقشهٔ احتمال posterior؛ ذخیرهٔ پارامترهای EM (`pi/mu/sigma/iterations/converged`) و آمار احتمال هر ترکیب + خلاصهٔ نقشهٔ احتمال ترکیبی؛ تحلیل تناوب بلوک‌های کامل ۳۲×۳۲ با پنجرهٔ Hann و FFT دوبعدی (حذف فرکانس‌های دورهٔ >۴٫۵px)، پذیرش بلوک با `mean_probability≥0.6`، `peak_ratio≥11`، `peak_energy_ratio≥0.042` و کیفیت `high/medium/low`؛ گروه‌بندی ۸-همسایگی بلوک‌ها به نواحی با bbox/block_count/دورهٔ غالب/کیفیت. خروجی `score=0.0`/heatmap صفر و بدون اثر fusion/سیاست؛ در `layer2_pixel` detector پیش‌فرض هفتم است و EvidenceItem کمکی `PASSED/INFO` با خلاصهٔ کاندیدها (یا نبود تناوب) و متن «کمکی و نه آستانهٔ قطعی جعل» می‌سازد؛ `detector_scores["resampling"]=0.0`.
 - **ادغام:** ✅ `fuse(ela, srm, erasure=None)` (ADR-032) — بدون erasure: `heat = clip(0.6·ELA + 0.4·SRM, 0, 1)`؛ با erasure: `heat = max(0.6·ELA + 0.4·SRM, 0.85·erasure)` clip به `[0,1]`؛ ماسک آستانه مطلق `heat > 0.40 + 1e-6` (سخت‌گیرانه تا قله صرفاً SRM با سقف ۰٫۴ رد شود؛ بدون صدک نسبی)؛ `cv2.connectedComponentsWithStats`؛ حذف مؤلفه‌های کوچک‌تر از `max(64, 0.0005·H·W)`، hotspotهای با `score < 40` و کادرهای با نسبت ابعاد `> 10`؛ هر hotspot: `bbox=(x,y,w,h)`، `score = 100·min(1, mean(heat[bbox]))`، `method` = `"erasure"` اگر سیگنال erasure غالب و میانگین آن ≥ ۰٫۵، `"fusion"` اگر میانگین ELA و SRM در bbox هر دو ≥ ۰٫۵ وگرنه بیشترین (`"ela"`/`"srm"`)؛ NMS با `IoU > 0.3` و حداکثر ۳ hotspot؛ `pixel_risk = 100·clip(0.5·(top score/100) + 0.5·mean(heat), 0, 1)` یا ۰ بدون hotspot.
-- **آرتیفکت‌ها:** ✅ `artifacts_dir/{run_id}/heatmap.png` (رنگ JET) و `overlay.png` (کادر قرمز + برچسب امتیاز)؛ `report.json` کامل گزارش نیز در همین پوشه توسط `pipeline.run_analysis` نوشته می‌شود (ADR-028). گزارش لایه ۲ فقط مسیر نسبی POSIX را نگه می‌دارد (`artifacts/{run_id}/...`؛ اگر `artifacts_dir` مطلق باشد زیر نام همان پوشه) تا JSON سبک بماند.
+- **آرتیفکت‌ها:** ✅ `artifacts_dir/{run_id}/heatmap.png` (رنگ JET) و `overlay.png` (کادر قرمز + برچسب امتیاز)؛ `report.json` کامل گزارش نیز در همین پوشه توسط `pipeline.run_analysis` نوشته می‌شود (ADR-028). گزارش لایه ۲ فقط مسیر نسبی POSIX را نگه می‌دارد (`artifacts/{run_id}/...`؛ اگر `artifacts_dir` مطلق باشد زیر نام همان پوشه) تا JSON سبک بماند.؛ ADR-076: `document.{jpg|png}` (سند اصلی برای بررسی داخلی) و `data/reviews.json` (بازخورد تیم، خارج از artifacts)
 - **یافته‌ها:** ✅ هر hotspot یک `L2_SUSPICIOUS_REGION` با `severity=HIGH` اگر `score >= 60` وگرنه `MEDIUM`، `layer=2`، `evidence={"bbox": list(bbox), "score": score, "method": method}`؛ `status=WARNING` در صورت وجود یافته وگرنه `OK`.
 - **تعویض با CNN:** کلاس آینده `CNNBackedDetector` همان `analyze` و همان `PixelForensicsResult` را برمی‌گرداند؛ انتخاب با `PIXEL_DETECTOR` در `config.py`.
 
@@ -383,9 +389,17 @@ risk = clamp( Σ wᵢ · sᵢ + penalties , 0 , 100 )      Σ wᵢ = 1 , sᵢ �
 - **جمع ردیف‌ها و سند ناقص (ADR-029/052):** در `layer4_audit`، ردیف با هر سه فیلد عددی `None` توضیحی/غیرمالی است و مانع جمع سایر ردیف‌ها نمی‌شود (ایندکس‌ها در `evidence["non_financial_indices"]` یافته `L4_TOTAL_MISMATCH`)؛ ردیف نیمه‌کاره، همه-ردیف‌های-بدون-مبلغ یا `items` خالی با `declared_total=None` → یافته `L4_EXTRACTION_INCOMPLETE` (`MEDIUM`)، `math_ok=False` و هر سه فیلد اختلاف `None`. در گزارش، «جمع‌های فاکتور ناسازگار است.» فقط با کد تناقض جمع یا وجود اختلاف غیرصفر در یکی از سه فیلد چاپ می‌شود؛ وگرنه «بررسی ریاضی نیازمند بازبینی است (مقدار غیرمثبت یا اطلاعات ناقص در اقلام).». 
 - وزن‌ها و آستانه‌ها در `config.py` متمرکزند؛ تست‌ها نرمال‌بودن وزن‌ها و یکنوایی آستانه‌ها را قفل می‌کنند.
 
+## ۷.۵ API عمومی/داخلی و بازخورد تیم (ADR-076)
+
+- **ورودی ASGI:** `src/fraudguard/api.py` → `create_app(settings=None, *, client=None, clock=None)`؛ `api.py` ریشه با `Settings()`، `configure_logging(settings.log_dir)` و `create_app` برای `uvicorn api:app --host 127.0.0.1 --port 8000`. هستهٔ `fraudguard` مستقل از Streamlit است و هیچ منطق تحلیلی در Endpointها نیست؛ همهٔ مسیرها `pipeline.run_analysis` را صدا می‌زنند.
+- **`POST /v1/analyses`:** multipart با `file` (فقط JPEG/PNG بر اساس Magic Bytes، نه پسوند) و فیلدهای اختیاری `declared_total`/`declared_date`/`claim_id`؛ محدودیت‌ها: `max_upload_bytes` (پیش‌فرض ۱۵٬۰۰۰٬۰۰۰ بایت؛ middleware `Content-Length` + سقف خواندن)، `max_image_pixels` (در `imaging.load_image`)، `SlidingWindowRateLimiter` درون‌حافظه‌ای per-client (`rate_limit_requests`/`rate_limit_window_seconds`؛ 429 + `Retry-After`)، timeout VLM از `vlm_timeout_seconds`؛ `analysis_id=uuid4().hex` به‌عنوان `run_id`؛ موفقیت → JSON فقط با سه کلید `PublicResult` (`status`، `message_fa`، `analysis_id`)؛ خطای اعتبارسنجی/تصویر → ۴۰۰/۴۱۵/۴۱۳ عمومی؛ خطای غیرمنتظرهٔ پایپ‌لاین → ۵۰۳ با `PublicResult(status=TEMPORARILY_UNAVAILABLE)` و همان `analysis_id` بدون افشای کلید/Prompt/آستانه/مسیر. `GET /v1/analyses/{analysis_id}/public` فقط `public_result` ذخیره‌شده را با `PublicResult` سخت‌گیرانه برمی‌گرداند (نبود/نامعتبر → ۵۰۳ یا ۴۰۴؛ regex شناسه + بررسی `resolve` زیر `artifacts_dir`).
+- **مسیرهای داخلی (`/internal/v1/...`):** احراز هویت Bearer با `FRAUDGUARD_INTERNAL_API_TOKEN` (مقایسهٔ `secrets.compare_digest`؛ خالی = ۵۰۳ غیرفعال؛ غلط/نبود = ۴۰۱ با `WWW-Authenticate: Bearer`؛ توکن در `register_secret` ثبت می‌شود). `GET /internal/v1/analyses/{id}`: `{analysis_id, report, reviews, latest_review, reviewed, total_duration_ms, document_url}`؛ `report` همان `report.json` ماسک‌شده شامل شواهد/آمار خام/bbox/خروجی VLM-A/نتیجهٔ VLM-B/تضادها/مدل‌ها (`layer3.model`، `vlm_review_model`/`vlm_review_mock`)/`prompt_versions`/`policy_version`/`durations_ms` است؛ `total_duration_ms` جمع زمان لایه‌هاست. `GET /internal/v1/analyses/{id}/document` سند اصلی ذخیره‌شده (`document.jpg`/`document.png`) را با `Content-Disposition: inline` برمی‌گرداند. `POST /internal/v1/analyses/{id}/reviews` ورودی `ReviewInput` را اعتبارسنجی و `ReviewRecord` را در `data/reviews.json` اتمیک ذخیره و با ۲۰۱ برمی‌گرداند.
+- **بازخورد تیم (`reviews.py`):** برچسب‌های مستقل `DocumentVerdict` (`AUTHENTIC/TAMPERED/INCONCLUSIVE`) و `FraudVerdict` (`FRAUD/NOT_FRAUD/UNKNOWN`)؛ هیچ پیش‌فرض «سالم» وجود ندارد و هر دو برچسب و `reviewer_id` اجباری‌اند؛ `UNKNOWN`/`INCONCLUSIVE` مجازند؛ `analysis_id`، `source_document_id` (SHA-256 سند برای جلوگیری از Data Leakage؛ fallback به `analysis_id`)، `review_id` و `reviewed_at` سرورساز هستند؛ `confirmed_evidence_ids`/`rejected_evidence_ids` باید در مجموعهٔ شاهدهای گزارش (`EvidenceItem.evidence_id` ∪ `AuditCheck.check_name`) باشند و هم‌پوشانی نداشته باشند؛ `corrected_fields` و `review_note` اختیاری‌اند. `ReviewStore` با قفل ماژول، `tempfile`+`fsync`+`os.replace` و ساختار `{"version": 1, "reviews": [...]}` می‌نویسد و فایل خراب/نسخهٔ نامعتبر `ReviewStoreError` می‌دهد. وضعیت بررسی‌نشده در پاسخ داخلی `reviewed=false` و `latest_review=null` است.
+- **CORS و حریم خصوصی/نگهداری:** `FRAUDGUARD_CORS_ALLOWED_ORIGINS` فقط دامنه‌های صریح `http(s)://...` را می‌پذیرد (`*` رد می‌شود؛ پیش‌فرض خالی=بدون CORS). سند اصلی فقط برای بررسی داخلی در `artifacts/<run_id>/document.{jpg|png}` ذخیره می‌شود (`store_source_document`؛ پیش‌فرض true؛ opt-out با env) و با `prune_old_artifacts` طبق `artifact_retention_days` پاک می‌شود؛ گزارش ذخیره‌شده همچنان با `privacy.sanitize_artifact_payload` ماسک می‌شود و `vlm_raw.json` پیش‌فرض نوشته نمی‌شود. `data/reviews.json` خارج از artifacts و برای آموزش آینده نگه داشته می‌شود؛ یادداشت/اصلاحات ممکن است PII داشته باشند و سیاست نگهداری آن‌ها باید پیش از استقرار واقعی تعیین شود. `app.py` Streamlit فقط ابزار تست باقی مانده است.
+
 ## ۸. رابط کاربری
 
-یک اپ Streamlit (`app.py`) با تم تیره، چیدمان راست‌به‌چپ و فونت وزیرمتن (ADR-024):
+داشبورد Streamlit (`app.py`) فقط **ابزار تست** است (ADR-076) و منطق محصول در API (`src/fraudguard/api.py`) قرار دارد؛ این اپ با تم تیره، چیدمان راست‌به‌چپ و فونت وزیرمتن (ADR-024):
 
 - **اسکلت (J1):** `.streamlit/config.toml` تم تیره (`base="dark"`، پس‌زمینه `#0f172a`، رنگ تأکید `#38bdf8`) و `gatherUsageStats=false`؛ `app.py` CSS سراسری RTL (`direction: rtl`، `text-align: right`)، فونت `"Vazirmatn", Tahoma, sans-serif` از CDN جی‌اس‌دلیور با fallback محلی (به‌جز آیکون‌های Material؛ `code/pre` مونواسپیس و LTR)، هدر HTML شامل برچسب «ابزار کمک‌تصمیم»، عنوان سامانه و یادآوری «خروجی فقط پیشنهاد است». سایدبار در سمت چپ بومی Streamlit می‌ماند و محتوایش RTL است.
 - **پیکربندی و حالت (J3-fix، ADR-027):** `build_settings()` = `Settings()` است تا `.env` (و override متغیرهای محیطی) خوانده شود؛ سایدبار و همه کنترل‌های تنظیمات (provider، مدل، کلید، آستانه‌ها) حذف شده‌اند و `initial_sidebar_state="collapsed"` است. نوار فقط‌خواندنی `render_mode_notice_html(settings)` حالت شبیه‌سازی، حالت واقعی با نام مدل، یا فهرست متغیرهای خالی `.env` را بدون افشای کلید نشان می‌دهد. تغییر provider/کلید/آستانه فقط با ویرایش `.env` یا متغیر محیطی انجام می‌شود و در rerun بعدی اعمال می‌شود. در `main()`، `configure_logging(settings.log_dir)` و `register_secret(settings.vlm_api_key)` صدا زده می‌شوند و شروع داشبورد لاگ می‌شود.
@@ -418,5 +432,5 @@ risk = clamp( Σ wᵢ · sᵢ + penalties , 0 , 100 )      Σ wᵢ = 1 , sᵢ �
 ## ۱۱. محیط و وابستگی‌ها
 
 - Python `>= 3.11`، ساختار `src layout`، پکیج `fraudguard`.
-- نصب‌شده تا J1 قدم ۵: `opencv-python-headless 5.1.0.95`, `numpy 2.4.6`, `Pillow 13.0.0`, `pydantic 2.14.4`, `pydantic-settings 2.16.4`, `openai 3.72.0`, `jdatetime 6.1.1`, `streamlit 1.68.0` + ابزار توسعه `pytest`, `pytest-cov`, `ruff`.
+- نصب‌شده تا J1 قدم ۵: `opencv-python-headless 5.1.0.95`, `numpy 2.4.6`, `Pillow 13.0.0`, `pydantic 2.14.4`, `pydantic-settings 2.16.4`, `openai 3.72.0`, `jdatetime 6.1.1`, `streamlit 1.68.0` + ابزار توسعه `pytest`, `pytest-cov`, `ruff`. + ADR-076: `fastapi 0.168.3`, `uvicorn`, `python-multipart`, `httpx 0.29.0` (تست/کلاینت API؛ نصب با timeout بلندتر روی pypi ناپایدار).
 - شبکه pypi روی این سیستم ناپایدار است؛ دستور نصب کارساز در `HANDOFF.md` §۳ ثبت شده است.

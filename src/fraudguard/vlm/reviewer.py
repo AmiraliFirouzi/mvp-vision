@@ -9,6 +9,7 @@ stays soft so the pipeline and the policy fallback (stage 3.4) can continue.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
@@ -66,6 +67,9 @@ severity=high/critical) را با معادل فارسی روشن توضیح بد
     "یکی از RESUBMIT_REQUIRED، UNDER_REVIEW، NO_SIGNIFICANT_SIGNAL، TEMPORARILY_UNAVAILABLE",
   "recommended_internal_priority": "یکی از LOW، MEDIUM، HIGH، CRITICAL"
 }"""
+VLM_B_SYSTEM_PROMPT_VERSION = hashlib.sha256(
+    VLM_B_SYSTEM_PROMPT.encode("utf-8")
+).hexdigest()[:12]
 
 
 @dataclass(frozen=True)

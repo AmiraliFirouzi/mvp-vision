@@ -26,6 +26,8 @@ from fraudguard.schemas import (
     VLMReviewResult,
 )
 
+POLICY_VERSION = "policy-v1"
+
 PUBLIC_MESSAGES_FA: dict[PublicStatus, str] = {
     PublicStatus.RESUBMIT_REQUIRED: (
         "تصویر ارسالی برای تحلیل قابل اعتماد کافی نیست؛ لطفاً تصویر واضح‌تری از سند ارسال کنید."

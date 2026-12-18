@@ -35,6 +35,13 @@ class Settings(BaseSettings):
     log_dir: Path = Path("logs")
     store_raw_vlm: bool = False
     artifact_retention_days: int = Field(default=30, ge=1)
+    store_source_document: bool = True
+    reviews_path: Path = Path("data/reviews.json")
+    internal_api_token: str | None = None
+    cors_allowed_origins: tuple[str, ...] = ()
+    max_upload_bytes: int = Field(default=15_000_000, ge=1024)
+    rate_limit_requests: int = Field(default=10, ge=1)
+    rate_limit_window_seconds: int = Field(default=60, ge=1)
     max_image_pixels: int = 50_000_000
     ela_qualities: tuple[int, ...] = (75, 85, 90, 95)
     vlm_mock_mode: bool = True
@@ -68,6 +75,22 @@ class Settings(BaseSettings):
     risk_threshold_critical: float = 75.0
     duplicate_penalty: float = 12.0
     max_invoice_age_days: int = 730
+
+    @field_validator("cors_allowed_origins")
+    @classmethod
+    def _valid_cors_origins(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        cleaned: list[str] = []
+        for origin in value:
+            normalized = origin.strip().rstrip("/")
+            if not normalized:
+                continue
+            if normalized == "*" or not normalized.startswith(("http://", "https://")):
+                raise ValueError(
+                    "cors_allowed_origins must contain explicit http(s) origins"
+                )
+            if normalized not in cleaned:
+                cleaned.append(normalized)
+        return tuple(cleaned)
 
     @field_validator("ela_qualities")
     @classmethod

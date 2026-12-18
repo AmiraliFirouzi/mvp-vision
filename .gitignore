@@ -14,6 +14,7 @@ htmlcov/
 # Runtime data (regenerated)
 data/archive.json
 data/archive.backup-*.json
+data/reviews.json
 artifacts/
 logs/
 
