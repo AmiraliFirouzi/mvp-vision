@@ -4,6 +4,7 @@ import base64
 import hashlib
 import io
 import json
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -14,6 +15,7 @@ from fraudguard.config import Settings
 from fraudguard.vlm import factory, openai_compatible
 from fraudguard.vlm.base import VLMClient, VLMError
 from fraudguard.vlm.factory import build_vlm_client, build_vlm_clients
+from fraudguard.vlm.failover import FailoverVLMClient
 from fraudguard.vlm.mock import MockVLMClient
 from fraudguard.vlm.openai_compatible import OpenAICompatibleVLMClient
 
@@ -468,8 +470,203 @@ def test_openai_client_sdk_error_raises_vlm_error() -> None:
     client = OpenAICompatibleVLMClient(
         base_url="https://example.invalid/v1", api_key="k", model="m", client=fake
     )
-    with pytest.raises(VLMError):
+    with pytest.raises(VLMError) as excinfo:
         _complete_openai(client)
+    assert excinfo.value.transient is True
+
+
+def test_openai_client_classifies_transient_and_permanent_errors() -> None:
+    class _RateLimitError(Exception):
+        status_code = 429
+
+    rate_fake, _ = _fake_sdk(error=_RateLimitError("rate limited"))
+    rate_client = OpenAICompatibleVLMClient(
+        base_url="https://example.invalid/v1",
+        api_key="k",
+        model="m",
+        client=rate_fake,
+    )
+    with pytest.raises(VLMError) as rate_exc:
+        _complete_openai(rate_client)
+    assert rate_exc.value.transient is True
+    assert rate_exc.value.status_code == 429
+
+    bad_fake, _ = _fake_sdk(error=ValueError("bad request"))
+    bad_client = OpenAICompatibleVLMClient(
+        base_url="https://example.invalid/v1",
+        api_key="k",
+        model="m",
+        client=bad_fake,
+    )
+    with pytest.raises(VLMError) as bad_exc:
+        _complete_openai(bad_client)
+    assert bad_exc.value.transient is False
+    assert bad_exc.value.status_code is None
+
+
+class _StubVLM(VLMClient):
+    is_mock = False
+
+    def __init__(self, model: str, outcomes: list[object], *, delay: float = 0.0) -> None:
+        self.model = model
+        self._outcomes = list(outcomes)
+        self._delay = delay
+        self.calls = 0
+
+    def complete(
+        self,
+        *,
+        image_bytes: bytes,
+        mime_type: str,
+        system_prompt: str,
+        user_prompt: str,
+    ) -> str:
+        self.calls += 1
+        if self._delay:
+            time.sleep(self._delay)
+        outcome = self._outcomes[min(self.calls - 1, len(self._outcomes) - 1)]
+        if isinstance(outcome, Exception):
+            raise outcome
+        return str(outcome)
+
+
+def test_failover_client_switches_only_on_transient_errors(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    transient = VLMError("temporary rate limit", transient=True, status_code=429)
+    primary = _StubVLM("primary-model", [transient])
+    fallback = _StubVLM("fallback-model", ["fallback-ok"])
+    client = FailoverVLMClient(
+        primary, fallback, role="a", max_attempts=2, overall_timeout_seconds=5.0
+    )
+
+    with caplog.at_level("INFO", logger="fraudguard.vlm.failover"):
+        text = _complete_openai(client)  # type: ignore[arg-type]
+
+    assert text == "fallback-ok"
+    assert primary.calls == 1
+    assert fallback.calls == 1
+    assert client.model == "fallback-model"
+    assert client.provider == "fallback"
+    joined = " ".join(record.getMessage() for record in caplog.records)
+    assert "role=a" in joined
+    assert "provider=fallback" in joined
+    assert "fallback-model" in joined
+    assert "secret" not in joined.lower()
+
+    permanent_primary = _StubVLM(
+        "primary-model", [VLMError("schema error", transient=False)]
+    )
+    permanent_fallback = _StubVLM("fallback-model", ["must-not-run"])
+    permanent = FailoverVLMClient(
+        permanent_primary,
+        permanent_fallback,
+        role="b",
+        max_attempts=2,
+        overall_timeout_seconds=5.0,
+    )
+    with pytest.raises(VLMError, match="schema error") as excinfo:
+        _complete_openai(permanent)  # type: ignore[arg-type]
+    assert excinfo.value.transient is False
+    assert permanent_primary.calls == 1
+    assert permanent_fallback.calls == 0
+    assert permanent.provider == "primary"
+    assert permanent.model == "primary-model"
+
+
+def test_failover_client_bounds_attempts_and_overall_timeout() -> None:
+    both_fail_primary = _StubVLM("primary-model", [VLMError("429", transient=True)])
+    both_fail_fallback = _StubVLM("fallback-model", [VLMError("503", transient=True)])
+    both = FailoverVLMClient(
+        both_fail_primary,
+        both_fail_fallback,
+        role="a",
+        max_attempts=2,
+        overall_timeout_seconds=5.0,
+    )
+    with pytest.raises(VLMError) as excinfo:
+        _complete_openai(both)  # type: ignore[arg-type]
+    assert excinfo.value.transient is True
+    assert both_fail_primary.calls == 1
+    assert both_fail_fallback.calls == 1
+    assert both.provider == "fallback"
+
+    bounded_primary = _StubVLM("primary-model", [VLMError("429", transient=True)])
+    bounded_fallback = _StubVLM("fallback-model", ["must-not-run"])
+    bounded = FailoverVLMClient(
+        bounded_primary,
+        bounded_fallback,
+        role="a",
+        max_attempts=1,
+        overall_timeout_seconds=5.0,
+    )
+    with pytest.raises(VLMError):
+        _complete_openai(bounded)  # type: ignore[arg-type]
+    assert bounded_primary.calls == 1
+    assert bounded_fallback.calls == 0
+    assert bounded.provider == "primary"
+
+    slow_primary = _StubVLM("slow-model", ["late"], delay=0.25)
+    slow_fallback = _StubVLM("fallback-model", ["must-not-run"])
+    timed = FailoverVLMClient(
+        slow_primary,
+        slow_fallback,
+        role="a",
+        max_attempts=2,
+        overall_timeout_seconds=0.05,
+    )
+    started = time.monotonic()
+    with pytest.raises(VLMError) as timeout_exc:
+        _complete_openai(timed)  # type: ignore[arg-type]
+    elapsed = time.monotonic() - started
+    assert timeout_exc.value.transient is True
+    assert elapsed < 0.2
+    assert slow_fallback.calls == 0
+    assert timed.provider == "primary"
+    assert timed.model == "slow-model"
+
+
+def test_factory_wraps_real_client_with_role_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: list[dict[str, object]] = []
+
+    def fake_client(**kwargs: object) -> object:
+        captured.append(kwargs)
+        return SimpleNamespace(model=kwargs["model"], is_mock=False)
+
+    monkeypatch.setattr(factory, "OpenAICompatibleVLMClient", fake_client)
+    settings = Settings(
+        _env_file=None,
+        vlm_mock_mode=False,
+        vlm_base_url="https://base.invalid/v1",
+        vlm_api_key="base-key",
+        vlm_model="base-model",
+        vlm_a_fallback_model="fallback-a",
+        vlm_b_fallback_base_url="https://b-fallback.invalid/v1",
+        vlm_b_fallback_api_key="fallback-key",
+        vlm_b_fallback_model="fallback-b",
+        vlm_failover_max_attempts=1,
+        vlm_failover_timeout_seconds=15.0,
+    )
+
+    client_a = build_vlm_client(settings, role="a")
+    client_b = build_vlm_client(settings, role="b")
+
+    assert isinstance(client_a, FailoverVLMClient)
+    assert isinstance(client_b, FailoverVLMClient)
+    assert client_a.model == "base-model"
+    assert client_a.max_attempts == 1
+    assert client_a.overall_timeout_seconds == 15.0
+    assert client_b.model == "base-model"
+    assert captured[0]["base_url"] == "https://base.invalid/v1"
+    assert captured[0]["model"] == "base-model"
+    assert captured[1]["model"] == "fallback-a"
+    assert captured[2]["base_url"] == "https://base.invalid/v1"
+    assert captured[2]["model"] == "base-model"
+    assert captured[3]["base_url"] == "https://b-fallback.invalid/v1"
+    assert captured[3]["model"] == "fallback-b"
+    assert "fallback-key" not in repr(client_b)
 
 
 @pytest.mark.parametrize(

@@ -1,6 +1,7 @@
-"""Tests for archive.py: atomic JSON pHash archive. Everything runs in tmp_path."""
+"""Tests for archive.py: SQLite pHash archive + legacy JSON migration (ADR-086)."""
 
 import json
+import sqlite3
 import threading
 from datetime import UTC, datetime
 from pathlib import Path
@@ -31,9 +32,11 @@ def test_missing_file_is_empty_and_not_created(tmp_path: Path) -> None:
     path = tmp_path / "nested" / "archive.json"
     archive = PhashArchive(path)
 
+    assert archive.db_path == tmp_path / "nested" / "archive.db"
     assert archive.entries() == []
     assert archive.find_similar(ZERO, 8) == []
     assert not path.exists()
+    assert not archive.db_path.exists()
 
 
 def test_archive_entry_claim_id_is_optional_and_round_trips(tmp_path: Path) -> None:
@@ -53,29 +56,44 @@ def test_archive_entry_claim_id_is_optional_and_round_trips(tmp_path: Path) -> N
     entries = PhashArchive(path).entries()
     assert entries == [entry]
     assert entries[0].claim_id == "CLM-1"
+    assert not path.exists()
 
 
-def test_old_archive_without_claim_id_still_loads(tmp_path: Path) -> None:
+def test_legacy_json_migrates_once_into_sqlite_and_is_not_deleted(tmp_path: Path) -> None:
     path = tmp_path / "archive.json"
+    legacy_entry = _entry(
+        doc_id="old-doc", phash_hex=ONE, filename="old.jpg"
+    ).model_copy(update={"source": "ui"})
     payload = {
         "version": ARCHIVE_VERSION,
         "entries": [
             {
                 "doc_id": "old-doc",
-                "phash_hex": ZERO,
+                "phash_hex": ONE,
                 "filename": "old.jpg",
                 "created_at": NOW.isoformat(),
                 "source": "ui",
             }
         ],
     }
-    path.write_text(json.dumps(payload), encoding="utf-8")
+    original_json = json.dumps(payload)
+    path.write_text(original_json, encoding="utf-8")
+    archive = PhashArchive(path)
 
-    entries = PhashArchive(path).entries()
+    entries = archive.entries()
 
     assert len(entries) == 1
     assert entries[0].doc_id == "old-doc"
     assert entries[0].claim_id is None
+    assert path.exists()
+    assert path.read_text(encoding="utf-8") == original_json
+    assert archive.db_path.is_file()
+    canonical = _entry(doc_id="new-doc", phash_hex=ZERO, filename="new.jpg")
+    archive.append(canonical)
+    reopened = PhashArchive(path)
+    assert reopened.entries() == [legacy_entry, canonical]
+    assert reopened.entries() == [legacy_entry, canonical]
+    assert path.read_text(encoding="utf-8") == original_json
 
 
 def test_find_similar_excludes_same_claim_id(tmp_path: Path) -> None:
@@ -112,17 +130,20 @@ def test_find_similar_excludes_same_claim_id(tmp_path: Path) -> None:
     ]
 
 
-def test_append_creates_versioned_json_and_round_trips(tmp_path: Path) -> None:
+def test_append_creates_sqlite_store_and_round_trips(tmp_path: Path) -> None:
     path = tmp_path / "archive.json"
     archive = PhashArchive(path)
     entry = _entry()
 
     archive.append(entry)
 
-    raw = json.loads(path.read_text(encoding="utf-8"))
-    assert raw["version"] == ARCHIVE_VERSION == 1
-    assert raw["entries"][0]["doc_id"] == "doc-1"
-    assert raw["entries"][0]["phash_hex"] == ZERO
+    assert not path.exists()
+    assert archive.db_path.is_file()
+    with sqlite3.connect(archive.db_path) as connection:
+        rows = connection.execute(
+            "SELECT doc_id, phash_hex FROM archive_entries ORDER BY seq"
+        ).fetchall()
+    assert rows == [("doc-1", ZERO)]
     assert PhashArchive(path).entries() == [entry]
 
 
@@ -173,9 +194,20 @@ def test_find_similar_rejects_invalid_inputs(tmp_path: Path) -> None:
         json.dumps(["not", "an", "object"]),
     ],
 )
-def test_corrupt_archive_raises(tmp_path: Path, content: str) -> None:
+def test_corrupt_legacy_archive_raises(tmp_path: Path, content: str) -> None:
     path = tmp_path / "archive.json"
     path.write_text(content, encoding="utf-8")
+    archive = PhashArchive(path)
+
+    with pytest.raises(ArchiveError):
+        archive.entries()
+    with pytest.raises(ArchiveError):
+        archive.append(_entry())
+
+
+def test_corrupt_sqlite_archive_raises(tmp_path: Path) -> None:
+    path = tmp_path / "archive.db"
+    path.write_bytes(b"not a sqlite database")
     archive = PhashArchive(path)
 
     with pytest.raises(ArchiveError):
@@ -190,20 +222,30 @@ def test_no_temp_files_left_behind(tmp_path: Path) -> None:
 
     archive.append(_entry())
 
-    assert [p.name for p in tmp_path.iterdir()] == ["archive.json"]
+    assert not path.exists()
+    assert [p.name for p in tmp_path.iterdir()] == ["archive.db"]
 
 
-def test_concurrent_appends_preserve_all_entries(tmp_path: Path) -> None:
-    archive = PhashArchive(tmp_path / "archive.json")
+def test_concurrent_appends_from_separate_instances_preserve_all_entries(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "archive.json"
+    errors: list[BaseException] = []
 
     def worker(index: int) -> None:
-        archive.append(_entry(doc_id=f"doc-{index}", phash_hex=ZERO, filename=f"{index}.jpg"))
+        try:
+            PhashArchive(path).append(
+                _entry(doc_id=f"doc-{index}", phash_hex=ZERO, filename=f"{index}.jpg")
+            )
+        except BaseException as exc:  # pragma: no cover - assertion helper
+            errors.append(exc)
 
-    threads = [threading.Thread(target=worker, args=(i,)) for i in range(10)]
+    threads = [threading.Thread(target=worker, args=(i,)) for i in range(16)]
     for thread in threads:
         thread.start()
     for thread in threads:
         thread.join()
 
-    doc_ids = {entry.doc_id for entry in archive.entries()}
-    assert doc_ids == {f"doc-{i}" for i in range(10)}
+    assert errors == []
+    doc_ids = {entry.doc_id for entry in PhashArchive(path).entries()}
+    assert doc_ids == {f"doc-{i}" for i in range(16)}

@@ -10,8 +10,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from fraudguard.config import Settings
+from fraudguard.config import Settings, VLMConnection
 from fraudguard.vlm.base import VLMClient
+from fraudguard.vlm.failover import FailoverVLMClient
 from fraudguard.vlm.mock import MockVLMClient
 from fraudguard.vlm.openai_compatible import OpenAICompatibleVLMClient
 
@@ -37,6 +38,23 @@ def build_vlm_client(
         )
         return MockVLMClient(sidecar_dir=configured, role=role)
     connection = settings.vlm_connection(role)
+    primary = _build_openai_client(settings, connection)
+    fallback_connection = settings.vlm_fallback_connection(role)
+    if fallback_connection is None:
+        return primary
+    fallback = _build_openai_client(settings, fallback_connection)
+    return FailoverVLMClient(
+        primary,
+        fallback,
+        role=role,
+        max_attempts=settings.vlm_failover_max_attempts,
+        overall_timeout_seconds=settings.vlm_failover_timeout_seconds,
+    )
+
+
+def _build_openai_client(
+    settings: Settings, connection: VLMConnection
+) -> OpenAICompatibleVLMClient:
     return OpenAICompatibleVLMClient(
         base_url=connection.base_url,
         api_key=connection.api_key,

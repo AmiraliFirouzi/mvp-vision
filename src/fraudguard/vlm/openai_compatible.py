@@ -8,7 +8,12 @@ from typing import Any
 from openai import OpenAI
 
 from fraudguard.config import missing_vlm_fields
-from fraudguard.vlm.base import VLMClient, VLMError
+from fraudguard.vlm.base import (
+    VLMClient,
+    VLMError,
+    is_transient_provider_error,
+    provider_status_code,
+)
 
 
 class OpenAICompatibleVLMClient(VLMClient):
@@ -73,7 +78,11 @@ class OpenAICompatibleVLMClient(VLMClient):
             )
             content = response.choices[0].message.content
         except Exception as exc:
-            raise VLMError(f"VLM request failed: {exc}") from exc
+            raise VLMError(
+                f"VLM request failed: {exc}",
+                transient=is_transient_provider_error(exc),
+                status_code=provider_status_code(exc),
+            ) from exc
         if content is None:
             raise VLMError("VLM returned empty content")
         return content

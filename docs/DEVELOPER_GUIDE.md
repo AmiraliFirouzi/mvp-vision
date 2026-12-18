@@ -3,9 +3,9 @@
 | | |
 |---|---|
 | آخرین به‌روزرسانی | 2026-12-18 |
-| وضعیت | مراحل قدیمی ۱ تا ۶ + `UI-1` + `DOC-1` تاریخی (ADR-050..081)؛ **مرحلهٔ ۱ (ADR-082)، مرحلهٔ ۲ (ADR-083: VLM-A فقط استخراج + Mock کامل VLM-B)، مرحلهٔ ۳ (ADR-084: Clamp/Crop مبلغ-تاریخ، بازخوانی مشروط برش با تبار `vlm-a-crop-reread`، `FOUND`/`ERROR` و Bbox در Detectorهای کمکی) و تکمیل مرحلهٔ ۳ (ADR-085: پاس بصری تایپوگرافی A/B در مرحلهٔ VLM-B، padding برش‌ها، `L3_FIELD_REREAD_INCONCLUSIVE` و لحن محافظه‌کارانه) کامل؛ ۷۵۳ تست سبز** (+۱ integration deselected)؛ مراحل ۴ تا ۶ سند بازبینی‌شده باقی‌مانده‌اند |
+| وضعیت | مراحل قدیمی ۱ تا ۶ + `UI-1` + `DOC-1` تاریخی (ADR-050..081)؛ **مرحله‌های ۱ (ADR-082)، ۲ (ADR-083)، ۳ (ADR-084)، تکمیل ۳ (ADR-085: پاس بصری تایپوگرافی A/B در VLM-B، padding و `L3_FIELD_REREAD_INCONCLUSIVE`) و ۵ (ADR-086: Job غیرهم‌زمان 202 + SQLite برای Job/آرشیو/Review/Rate Limit با Migration از JSON، Docs خاموش پیش‌فرض و Failover نقش‌محور VLM-A/B) کامل؛ ۷۶۶ تست سبز** (+۱ integration deselected)؛ **مرحلهٔ ۴ (حریم خصوصی) به‌درخواست کاربر برای نسخهٔ پایه/دمو به‌تعویق افتاد**؛ مرحلهٔ ۶ (ارزیابی واقعی) باقی است |
 | مخاطب | توسعه‌دهنده/نگهدارندهٔ پروژه که می‌خواهد ساختار لایه‌ها، فیلترها و قراردادها را سریع بفهمد |
-| مرجع معماری | [`ARCHITECTURE.md`](ARCHITECTURE.md) · تاریخ تصمیم‌ها: [`DECISIONS.md`](DECISIONS.md) (ADR-050 تا ADR-085 مربوط به معماری جدید) |
+| مرجع معماری | [`ARCHITECTURE.md`](ARCHITECTURE.md) · تاریخ تصمیم‌ها: [`DECISIONS.md`](DECISIONS.md) (ADR-050 تا ADR-086 مربوط به معماری جدید) |
 
 این راهنما نقطهٔ شروع خواندن کد است: جریان داده، قراردادها، وظیفهٔ هر لایه، همهٔ فیلترها/آنالیزورها (اصلی و کمکی)، پارامترها و محدودیت‌ها، API/داشبورد، پیکربندی و روش تست. اسناد دیگر مکمل‌اند: `PROGRESS.md` تاریخچهٔ اجرای گام‌ها و نتایج تست‌های دستی، `HANDOFF.md` خلاصهٔ تحویل سشن، `PENDING_FIXES.md` سند تاریخی برنامهٔ قدیمی (قبل از معماری بدون‌آموزش) است و مبنای وضعیت فعلی نیست.
 
@@ -73,7 +73,9 @@ AnalysisReport → داشبورد Streamlit (ابزار تست) یا API عمو�
 | `src/fraudguard/config.py` | `Settings` (Pydantic Settings)، env با پیشوند `FRAUDGUARD_`، `vlm_connection(role)`، `vlm_api_keys()` |
 | `schemas.py` | همهٔ مدل‌های Pydantic (`StrictModel`، `extra="forbid"`)، enumها، `AnalysisRequest`/`AnalysisReport`، `PublicResult`/`InternalResult`، `EvidenceItem`/`AuditCheck`/`EvidencePackage`، `VLMReviewResult` |
 | `imaging.py` | `load_image` (JPEG/PNG فقط، سقف پیکسل، EXIF orientation)، `compute_phash` (DCT 64-bit)، `hamming_distance` |
-| `archive.py` | `PhashArchive` JSON اتمیک برای pHash/تکرار (`data/archive.json`) |
+| `archive.py` | `PhashArchive` روی SQLite (`archive_entries`) برای pHash/تکرار؛ مسیر legacy `data/archive.json` فقط ورودی Migration یک‌باره به `data/archive.db` (ADR-086) |
+| `storage.py` | helpers مشترک SQLite: `resolve_store_paths` (`.json` → `.db` کنار آن)، `connect_sqlite` (WAL/`busy_timeout`)، `immediate_transaction`، `store_migrations` |
+| `jobs.py` | `JobStatus`/`JobRecord`/`JobAccepted`/`JobStatusResponse`/`JobState`، `JobStore` SQLite و `JobManager` (Worker daemon، Timeout کلی، `.job_input` اتمیک، Recovery پس از Restart، `error_code` امن) |
 | `layers/layer0_quality.py` | تاری + تکرار |
 | `layers/layer1_metadata.py` | EXIF/XMP، نشانه‌های ویرایشگر/پیام‌رسان، زمان‌ها، thumbnail |
 | `layers/layer2_pixel.py` | اجرای detectorها، `fuse`، نوشتن `heatmap.png`/`overlay.png`، تبدیل نتیجه هر detector به `EvidenceItem` |
@@ -90,8 +92,9 @@ AnalysisReport → داشبورد Streamlit (ابزار تست) یا API عمو�
 | `vlm/review_input.py` | ساخت متن `EvidencePackage` و برگهٔ PNG برای VLM-B (`original, overlay, heatmap, doctamper_mask, crops`) |
 | `vlm/reviewer.py` | VLM-B: `VLM_B_SYSTEM_PROMPT`، پارس/اعتبارسنجی، حداکثر یک ترمیم، `ReviewOutcome` |
 | `pipeline.py` | `run_analysis` (تنها ماژول آشنا با همهٔ لایه‌ها)، `build_evidence_package`، آرتیفکت‌ها، آرشیو، retention، ثبت بازخورد/سند |
-| `reviews.py` | `DocumentVerdict`/`FraudVerdict` جدا، `ReviewInput`/`ReviewRecord`، `ReviewStore` اتمیک (`data/reviews.json`) |
-| `api.py` (ریشه) + `src/fraudguard/api.py` | FastAPI: `POST /v1/analyses`، `GET /v1/analyses/{id}/public`، مسیرهای `/internal/v1/...` با Bearer token |
+| `reviews.py` | `DocumentVerdict`/`FraudVerdict` جدا، `ReviewInput`/`ReviewRecord`، `ReviewStore` روی SQLite (`reviews`) با Migration یک‌باره از JSON legacy (`data/reviews.json` → `data/reviews.db`) |
+| `api.py` (ریشه) + `src/fraudguard/api.py` | FastAPI: `POST /v1/analyses` → `202` + Job، `GET /v1/analyses/{id}/public` (وضعیت Job یا `PublicResult`)، مسیرهای `/internal/v1/...` با Bearer token؛ Rate Limit مشترک SQLite؛ Docs/OpenAPI پیش‌فرض خاموش |
+| `vlm/failover.py` | `FailoverVLMClient`: زنجیرهٔ primary → fallback فقط روی خطای موقت (Timeout/Connection/408/425/429/5xx/کلاس‌های SDK)، سقف تلاش و Timeout کلی، ثبت `model`/`provider` نهایی بدون کلید/URL |
 | `logs.py`, `privacy.py`, `retention.py` | لاگ چرخشی با redaction، ماسک PII آرتیفکت، پاک‌سازی آرتیفکت‌های قدیمی |
 | `persian.py` | نرمال‌سازی ارقام/حروف، `parse_money`، تاریخ شمسی/میلادی، قالب‌بندی فارسی |
 | `app.py` | داشبورد Streamlit سه‌تبی (ابزار تست محلی؛ نه محصول نهایی) |
@@ -281,7 +284,7 @@ AnalysisReport → داشبورد Streamlit (ابزار تست) یا API عمو�
   - `typography/{contact_sheet.png,pair.png,typography_debug.json}` در صورت اجرای پاس تایپوگرافی
   - `doctamper_mask.png` در صورت فعال بودن افزونه و اجرای موفق
   - `vlm_raw.json` فقط اگر `store_raw_vlm=True` (ماسک‌شده و redact شده؛ پیش‌فرض خاموش)
-- **آرشیو و بازبینی:** `data/archive.json` (pHash اتمیک)؛ `data/reviews.json` (بازخورد تیم اتمیک، خارج از retention آرتیفکت‌ها؛ یادداشت/اصلاحات ممکن است PII داشته باشد).
+- **آرشیو و بازبینی (ADR-086):** هر دو روی SQLite با WAL/`BEGIN IMMEDIATE`/Transaction هستند: `PhashArchive` جدول `archive_entries` در فایل `.db` کنار `archive_path` (`data/archive.db`) و `ReviewStore` جدول `reviews` در فایل `.db` کنار `reviews_path` (`data/reviews.db`). مسیرهای legacy `.json` فقط یک‌بار با `store_migrations` migrate می‌شوند و خود JSON هرگز حذف/تغییر نمی‌شود؛ نوشتن هم‌زمان چند نمونه بدون قفل ماژولی امن است. Reviewها خارج از retention آرتیفکت‌ها هستند و یادداشت/اصلاحات ممکن است PII داشته باشد.
 - **Retention:** `prune_old_artifacts(artifacts_dir, artifact_retention_days)` در پایان هر اجرا؛ پوشه/فایل‌های top-level که جدیدترین mtime آن‌ها قدیمی‌تر از پنجره باشد حذف می‌شوند. لاگ‌ها (`logs/fraudguard.log`) چرخشی ۱MB × ۳ backup با `RedactingFormatter`.
 
 ---
@@ -293,15 +296,16 @@ AnalysisReport → داشبورد Streamlit (ابزار تست) یا API عمو�
 
 | مسیر | احراز هویت | رفتار |
 |---|---|---|
-| `POST /v1/analyses` | عمومی | multipart: `file` (فقط JPEG/PNG با Magic Bytes)، اختیاری `declared_total`/`declared_date`/`claim_id`؛ سقف `max_upload_bytes` (۱۵MB) و `max_image_pixels`؛ Rate Limit درون‌حافظه‌ای `rate_limit_requests` در `rate_limit_window_seconds` (۴۲۹ + `Retry-After`)؛ خروجی ۲۰۰ فقط `PublicResult`؛ خطای پایپ‌لاین/پیکربندی → ۵۰۳ با `PublicResult(TEMPORARILY_UNAVAILABLE)` و `analysis_id`، بدون افشای مسیر/کلید/آستانه |
-| `GET /v1/analyses/{id}/public` | عمومی | فقط `public_result` ذخیره‌شده (اعتبارسنجی سخت‌گیرانه با `PublicResult`)؛ نبود گزارش ۴۰۴ |
+| `POST /v1/analyses` | عمومی | multipart: `file` (فقط JPEG/PNG با Magic Bytes)، اختیاری `declared_total`/`declared_date`/`claim_id`؛ اعتبارسنجی کامل با `max_upload_bytes` (۱۵MB)، `max_image_pixels` و `load_image`؛ Rate Limit مشترک SQLite (`rate_limit_events`؛ `rate_limit_requests` در `rate_limit_window_seconds`؛ ۴۲۹ + `Retry-After`)؛ پس از اعتبارسنجی Job در SQLite (`jobs`) ساخته می‌شود و پاسخ **`202 Accepted`** با `{"analysis_id","status":"PENDING"}` + هدر `Location` برمی‌گردد؛ خطای اعتبارسنجی/تصویر ۴۰۰/۴۱۳/۴۱۵؛ خطای Store/Submit → ۵۰۳ امن با `PublicResult(TEMPORARILY_UNAVAILABLE)` |
+| `GET /v1/analyses/{id}/public` | عمومی | ابتدا Job Store: `PENDING`/`PROCESSING` → `{"analysis_id","status"}`؛ `FAILED` → `{"analysis_id","status":"FAILED","message_fa":<پیام ثابت ایمن>}` بدون افشای `error_code`/جزئیات؛ `COMPLETED` → `PublicResult` ذخیره‌شده (اعتبارسنجی سخت‌گیرانه)؛ نبود Job → Fallback گزارش قدیمی؛ نبود/نامعتبر → ۵۰۳ یا ۴۰۴ |
 | `GET /internal/v1/analyses/{id}` | Bearer token (`FRAUDGUARD_INTERNAL_API_TOKEN`) | گزارش کامل `report` (بدون فیلدهای legacy تصمیم/امتیاز/وزن) + `reviews` + `latest_review` + `reviewed` + `total_duration_ms` + `document_url` |
 | `GET /internal/v1/analyses/{id}/document` | Bearer | سند ذخیره‌شده (`document.jpg/png`) با `Content-Disposition: inline` |
 | `POST /internal/v1/analyses/{id}/reviews` | Bearer | `ReviewInput` → `ReviewRecord` (۲۰۱)؛ اعتبارسنجی شناسه‌های شاهد در برابر بستهٔ گزارش |
 
 - توکن خالی → مسیر داخلی ۵۰۳ (غیرفعال)؛ توکن غلط/نبود → ۴۰۱ با `WWW-Authenticate: Bearer`.
 - CORS فقط با `FRAUDGUARD_CORS_ALLOWED_ORIGINS` صریح `http(s)://...` (لیست JSON؛ `*` رد).
-- Rate Limit/لاگ درون‌حافظه‌ای/تک‌پردازه‌ای است؛ برای production چند worker نیاز به store مشترک/پروکسی دارد. OpenAPI docs پیش‌فرض فعال است (در استقرار عمومی محدود شود).
+- Rate Limit روی SQLite مشترک (`Settings.database_path`، پیش‌فرض `data/fraudguard.db`) است و بین نمونه‌ها/Workerها مشترک است (خطای Store → fail-closed). OpenAPI Docs/Schema (`/docs`، `/redoc`، `/openapi.json`) پیش‌فرض خاموش است (`api_docs_enabled=False`) و فقط با `FRAUDGUARD_API_DOCS_ENABLED=true` برای توسعه فعال می‌شود. CORS فقط دامنه‌های صریح `http(s)://...` را می‌پذیرد (`*` رد).
+- **چرخهٔ Job (ADR-086):** `JobManager` تحلیل را در Worker رشته‌ای daemon با سقف زمانی کلی `job_timeout_seconds` (پیش‌فرض ۳۰۰) اجرا می‌کند؛ `JobStore` در `Settings.database_path` جدول `jobs` با `PENDING/PROCESSING/COMPLETED/FAILED`، زمان ساخت/شروع/پایان، `attempts`، `request_json` و `error_code` امن (`timeout`/`analysis_failed`/`input_missing`/`interrupted`) دارد. ورودی هر Job اتمیک در `artifacts/<id>/.job_input` ذخیره و پس از پایان حذف می‌شود؛ Claim اتمیک است و در ساخت اپ (`recover_pending`) Jobهای `PENDING` و `PROCESSING` با `attempts < job_max_attempts` (پیش‌فرض ۲) از سر گرفته می‌شوند (در غیر این صورت `FAILED/interrupted`). Worker فعلی درون‌پروسه‌ای است؛ برای چندنمونه‌ای واقعی در آینده صف متمرکز لازم است (Claim اتمیک SQLite از اجرای دوباره جلوگیری می‌کند).
 
 ### داشبورد Streamlit (`app.py`)
 فقط ابزار تست/نمایش محلی است و از همان `pipeline.run_analysis` استفاده می‌کند (هیچ منطق محصولی تکرار نشده). سه تب:
@@ -328,16 +332,21 @@ AnalysisReport → داشبورد Streamlit (ابزار تست) یا API عمو�
 | `FRAUDGUARD_VLM_MOCK_SIDECAR_DIR` | `samples` | پوشهٔ Sidecarهای نقش‌محور VLM-A (`{sha256}.vlm-a.mock.json`) و VLM-B (`{analysis_id}` یا `{stable_review_key}.vlm-b.mock.json`) |
 | `FRAUDGUARD_VLM_BASE_URL` / `API_KEY` / `MODEL` | خالی | اتصال پایهٔ VLM واقعی |
 | `FRAUDGUARD_VLM_A_*` / `FRAUDGUARD_VLM_B_*` | خالی | override نقش‌محور (هر فیلد خالی از پایه fallback) |
+| `FRAUDGUARD_VLM_A_FALLBACK_*` / `FRAUDGUARD_VLM_B_FALLBACK_*` | خالی | اتصال Fallback هر نقش (فیلد خالی از اتصال اصلی همان نقش ارث می‌برد؛ نبود همهٔ فیلدها = بدون Fallback) |
+| `FRAUDGUARD_VLM_FAILOVER_MAX_ATTEMPTS` / `FAILOVER_TIMEOUT_SECONDS` | `2` / `90` | سقف تلاش و سقف زمانی کلی هر فراخوانی Failover نقش‌محور |
 | `FRAUDGUARD_VLM_TIMEOUT_SECONDS` / `MAX_RETRIES` / `MAX_TOKENS` | `60` / `1` / `2048` | تنظیمات فراخوانی VLM |
 | `FRAUDGUARD_VLM_TYPOGRAPHY_CHECK` / `VLM_SCRIPT_CHECK` / `VLM_REVIEW_ENABLED` | `true` | فعال‌سازی پاس‌های VLM-A/VLM-B |
 | `FRAUDGUARD_STORE_RAW_VLM` | `false` | ذخیرهٔ پاسخ خام (ماسک‌شده) |
 | `FRAUDGUARD_STORE_SOURCE_DOCUMENT` | `true` | ذخیرهٔ سند اصلی در `artifacts/<run_id>/document.*` |
 | `FRAUDGUARD_ARTIFACT_RETENTION_DAYS` | `30` | پنجرهٔ نگهداری آرتیفکت‌ها |
-| `FRAUDGUARD_ARTIFACTS_DIR` / `ARCHIVE_PATH` / `LOG_DIR` / `REVIEWS_PATH` | `artifacts` / `data/archive.json` / `logs` / `data/reviews.json` | مسیرها |
+| `FRAUDGUARD_ARTIFACTS_DIR` / `ARCHIVE_PATH` / `LOG_DIR` / `REVIEWS_PATH` | `artifacts` / `data/archive.json` / `logs` / `data/reviews.json` | مسیرها؛ `ARCHIVE_PATH`/`REVIEWS_PATH` مسیرهای legacy هستند و SQLite در `.db` کنار آن‌ها ساخته می‌شود (`data/archive.db`/`data/reviews.db`) |
+| `FRAUDGUARD_DATABASE_PATH` | `data/fraudguard.db` | SQLite مشترک Job Store و Rate Limit (و تنها DB ساخته‌شده در ریشهٔ `data/`) |
 | `FRAUDGUARD_INTERNAL_API_TOKEN` | خالی | توکن Bearer مسیرهای داخلی (خالی=غیرفعال ۵۰۳) |
+| `FRAUDGUARD_API_DOCS_ENABLED` | `false` | فعال‌سازی `/docs`/`/redoc`/`/openapi.json` (پیش‌فرض در Production خاموش) |
 | `FRAUDGUARD_CORS_ALLOWED_ORIGINS` | `[]` | دامنه‌های صریح CORS (JSON list؛ `*` رد) |
 | `FRAUDGUARD_MAX_UPLOAD_BYTES` | `15_000_000` | سقف آپلود API |
-| `FRAUDGUARD_RATE_LIMIT_REQUESTS` / `WINDOW_SECONDS` | `10` / `60` | Rate Limit API |
+| `FRAUDGUARD_RATE_LIMIT_REQUESTS` / `WINDOW_SECONDS` | `10` / `60` | Rate Limit مشترک SQLite API |
+| `FRAUDGUARD_JOB_TIMEOUT_SECONDS` / `JOB_MAX_ATTEMPTS` | `300` / `2` | سقف زمانی کلی Job و سقف تلاش Recovery پس از Restart |
 | `FRAUDGUARD_DOCTAMPER_ENABLED` | `false` | افزونهٔ DTD (پیش‌فرض خاموش) |
 | `FRAUDGUARD_DOCTAMPER_MODEL_DIR` / `WORKER_PYTHON` / `WORKER_SCRIPT` | خالی / خالی / `scripts/doctamper_worker.py` | مسیرهای افزونهٔ DTD |
 | `FRAUDGUARD_DOCTAMPER_TIMEOUT_SECONDS` / `MIN_COMPONENT_AREA` | `180` / `16` | تنظیمات detector DTD |
@@ -367,14 +376,14 @@ AnalysisReport → داشبورد Streamlit (ابزار تست) یا API عمو�
 
 ## ۹. محدودیت‌ها و بک‌لاگ باقی‌مانده
 
-- **مرحله‌های اجباری باقی‌ماندهٔ سند بازبینی‌شدهٔ ۲۰۲۶-۱۲-۱۸:** مرحلهٔ ۲ (VLM-A فقط استخراج + Mock کامل VLM-B)، مرحلهٔ ۳ (Clamp/Crop مبلغ-تاریخ، بازخوانی مشروط برش با تبار `vlm-a-crop-reread`، `FOUND`/`ERROR`/bbox در Detectorهای کمکی) و تکمیل آن (ADR-085: پاس بصری تایپوگرافی A/B در مرحلهٔ VLM-B، padding برش‌ها و محافظه‌کاری بازخوانی مشروط) کامل شدند (Golden Set Mock ۸/۸)؛ باقی‌مانده: ۴) حریم خصوصی لاگ/سند/Debug/Reviewها و تکمیل sanitize مقادیر تودرتوی `field_metadata`/`field_rereads`/`raw_metrics` و `typography_debug.json`/پاسخ خام locator-comparator؛ ۵) Job با 202/Job Store SQLite، هم‌زمانی، Rate Limit مشترک، Docs خاموش Production و Failover نقش‌محور؛ ۶) ارزیابی واقعی با Providerهای جدا، تست‌های واقعی UI/Provider و Prompt بازخوانی مشروط/تایپوگرافی/پنل‌های `field:` و معیارهای Precision/Recall/PR-AUC/Precision@k/False Approve/زمان-هزینه. Smoke واقعی مرحلهٔ ۲ (نمونه‌های ۰۱/۰۸) عملکردی موفق بود؛ در نمونهٔ ۰۸ مدل واقعی تفاوت فونت را گزارش نکرد که با فعال‌شدن دوبارهٔ پاس بصری A/B انتظار می‌رود در تست واقعی بعدی بررسی شود.
+- **مرحله‌های اجباری باقی‌ماندهٔ سند بازبینی‌شدهٔ ۲۰۲۶-۱۲-۱۸:** مرحله‌های ۱ تا ۳ + تکمیل ۳ (ADR-082..085) و مرحلهٔ ۵ (ADR-086: Job غیرهم‌زمان 202، SQLite Job/آرشیو/Review/Rate Limit با Transaction و Migration، Docs خاموش پیش‌فرض، Failover نقش‌محور) کامل شدند (Golden Set Mock ۸/۸)؛ **مرحلهٔ ۴ (حریم خصوصی) به‌درخواست کاربر برای نسخهٔ پایه/دمو به‌تعویق افتاد** و بدهی آن (حذف `extracted_numbers` از لاگ INFO، Retention/کنترل دسترسی سند/Reviewها، sanitize کامل `field_metadata`/`field_rereads`/`raw_metrics`/`typography_debug.json`/پاسخ خام locator-comparator) پیش از استقرار عمومی باید بسته شود؛ باقی‌مانده: ۶) ارزیابی واقعی با Providerهای جدا، تست‌های واقعی UI/Provider/API غیرهم‌زمان و Failover با سرویس شبیه‌سازی‌شده، Prompt بازخوانی مشروط/تایپوگرافی/پنل‌های `field:` و معیارهای Precision/Recall/PR-AUC/Precision@k/False Approve/زمان-هزینه. تست دستی واقعی مرحلهٔ ۲/تکمیل ۳ انجام شد (پاس A/B و یافتهٔ فونت بازگشت)؛ تست واقعی مرحلهٔ ۵ انجام نشده است.
 - **افزونهٔ DocTamper/DTD:** پیش‌فرض خاموش؛ ارزیابی روی نمونه‌های فعلی ضعیف/منفی بود (Domain Shift فارسی، مثبت کاذب، زمان CPU بالا)؛ برای فعال‌سازی آینده نیاز به مدل/دادهٔ بهتر فارسی/GPU و بررسی مجوز دیتاست غیرتجاری دارد.
-- **Failover چند کلید/مدل/provider:** فقط override نقش‌محور A/B پیاده شده؛ سوییچ خودکار در خطای provider/۴۲۹ وجود ندارد (کاربر در حال برنامه‌ریزی OpenRouter/چند کلید است).
+- **Failover چند کلید/مدل/provider:** زنجیرهٔ primary → fallback برای هر نقش A/B پیاده شده است (ADR-086) اما فقط یک Fallback در هر نقش پشتیبانی می‌شود (زنجیرهٔ چندسطحی/Failover بین چند کلید/Provider در یک نقش هنوز نیست)؛ تست واقعی با سرویس شبیه‌سازی‌شده در مرحلهٔ ۶ انجام می‌شود.
 - **تایپوگرافی نام:** مدل کوچک فعلی در تشخیص ناهمگونی فونت/اندازه روی عکس واقعی نوسان دارد؛ تست با مدل قوی‌تر/Provider جداگانه یا روش قطعی‌تر باقی است.
 - **کارهای قدیمی:** `1.1` ادعای خطای `settings.vlm_model.strip = [...]` در `scripts/compare_vlm_models.py` (در کد فعلی دیده نشد؛ دوباره بررسی شود)؛ بازبینی ردیف‌های قدیمی بلاک/باز (۴۲۹/backoff و تشخیص فونت ظریف) در معماری جدید.
-- **API/داشبورد:** Rate Limit و لاگ تک‌پردازه‌ای؛ احراز هویت داخلی یک توکن مشترک بدون SSO/RBAC و `reviewer_id` توسط فرستنده اعلام می‌شود؛ سند اصلی بدون ماسک تا پنجرهٔ retention ذخیره می‌شود (قابل خاموش‌کردن)؛ `data/reviews.json` خارج از retention و ممکن است در `review_note`/`corrected_fields` PII داشته باشد؛ OpenAPI docs پیش‌فرض فعال است؛ Streamlit همهٔ تب‌ها را در DOM دارد و برچسب‌های داخلی Upload/Fullscreen انگلیسی‌اند.
+- **API/داشبورد:** Worker تحلیل رشته‌ای/درون‌پروسه‌ای است (برای استقرار چندنمونه‌ای واقعی صف متمرکز لازم است؛ Claim اتمیک SQLite جلوی اجرای دوباره را می‌گیرد)؛ خطای Rate Limit/Store fail-closed است؛ احراز هویت داخلی یک توکن مشترک بدون SSO/RBAC و `reviewer_id` توسط فرستنده اعلام می‌شود؛ سند اصلی بدون ماسک تا پنجرهٔ retention ذخیره می‌شود (قابل خاموش‌کردن)؛ Reviewها در SQLite خارج از retention هستند و ممکن است در `review_note`/`corrected_fields` PII داشته باشند؛ OpenAPI docs پیش‌فرض خاموش است (فعال‌سازی فقط برای توسعه با `api_docs_enabled=True`)؛ **مرحلهٔ ۴ حریم خصوصی به‌تعویق افتاده** (لاگ INFO هنوز `extracted_numbers` دارد)؛ Streamlit همهٔ تب‌ها را در DOM دارد و برچسب‌های داخلی Upload/Fullscreen انگلیسی‌اند.
 - **کیفیت/ارزیابی:** دقت واقعی سامانه بدون مجموعهٔ ارزیابی مستقل و برچسب‌های تیم بررسی هنوز ادعا نمی‌شود؛ Mock/Golden Set فعلی فقط صحت نرم‌افزار/سیاست را می‌سنجد.
 - **VLM-A/استخراج:** استخراج اقلام/کد ملی و تایپوگرافی با مدل کوچک فعلی محدودیت دارد؛ خروجی VLM-A ممکن است ناقص باشد و به ممیزی/L4/VLM-B تکیه دارد.
 - **لایه ۲:** thresholdهای fusion و detectorهای کمکی تجربی/کالیبره‌نشده روی دیتاست واقعی گسترده‌اند؛ زمان اجرای لایه ۲ با detectorهای جدید افزایش یافته است؛ `local_deviation` SRM روی نواحی خلوت با MAD صفر می‌تواند z=0 بدهد.
 
-برای تاریخچهٔ کامل تصمیم‌ها و دلیل هر تغییر، `DECISIONS.md` (ADR-050 تا ADR-085 به ترتیب) و برای وضعیت گام‌ها/تست‌های دستی `PROGRESS.md` را ببینید.
+برای تاریخچهٔ کامل تصمیم‌ها و دلیل هر تغییر، `DECISIONS.md` (ADR-050 تا ADR-086 به ترتیب) و برای وضعیت گام‌ها/تست‌های دستی `PROGRESS.md` را ببینید.

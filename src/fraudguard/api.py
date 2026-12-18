@@ -1,10 +1,11 @@
-"""Public/internal HTTP API for the online analysis flow (zero-training plan §13).
+"""Public/internal HTTP API for the online analysis flow (zero-training plan §10/§13).
 
-``POST /v1/analyses`` accepts a JPEG/PNG upload (magic-bytes checked, size and
-rate limited), runs the same ``run_analysis`` pipeline as the test dashboard and
-returns only :class:`PublicResult`. Internal routes require a Bearer token and
-expose the stored sanitized report, team reviews, the stored source document and
-review submission (``/internal/v1/...``). No analysis logic lives in endpoints.
+``POST /v1/analyses`` validates a JPEG/PNG upload (magic bytes, size, pixel
+limits and declared total) and creates a persistent SQLite job, returning
+``202 Accepted`` with the ``analysis_id`` while the existing ``run_analysis``
+pipeline runs in a background worker. ``GET /v1/analyses/{analysis_id}/public``
+reports job status while pending/processing/failed and returns the final
+:class:`PublicResult` after completion. Internal routes require a Bearer token.
 """
 
 from __future__ import annotations
@@ -13,10 +14,9 @@ import json
 import logging
 import re
 import secrets
-import threading
+import sqlite3
 import time
 import uuid
-from collections import deque
 from collections.abc import Callable
 from decimal import Decimal
 from functools import partial
@@ -30,10 +30,16 @@ from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from fraudguard.config import Settings
-from fraudguard.imaging import UnreadableImageError
+from fraudguard.imaging import UnreadableImageError, load_image
+from fraudguard.jobs import (
+    JobAccepted,
+    JobManager,
+    JobStatus,
+    JobStatusResponse,
+    JobStoreError,
+)
 from fraudguard.logs import register_secret
 from fraudguard.persian import parse_money
-from fraudguard.pipeline import run_analysis
 from fraudguard.policy import PUBLIC_MESSAGES_FA
 from fraudguard.reviews import (
     ReviewInput,
@@ -44,10 +50,10 @@ from fraudguard.reviews import (
 )
 from fraudguard.schemas import (
     AnalysisReport,
-    AnalysisRequest,
     PublicResult,
     PublicStatus,
 )
+from fraudguard.storage import connect_sqlite, immediate_transaction
 from fraudguard.vlm.base import VLMClient
 
 logger = logging.getLogger(__name__)
@@ -94,36 +100,66 @@ def parse_declared_total(value: str | None) -> Decimal | None:
 
 
 class SlidingWindowRateLimiter:
-    """In-memory per-client sliding-window limiter (single-process MVP)."""
+    """SQLite-backed per-client sliding-window limiter shared across processes."""
 
     def __init__(
         self,
+        db_path: Path | str,
         max_requests: int = 10,
         window_seconds: float = 60.0,
         *,
         clock: Callable[[], float] | None = None,
+        scope: str = "analyses_upload",
     ) -> None:
         if max_requests < 1:
             raise ValueError("max_requests must be >= 1")
         if window_seconds <= 0:
             raise ValueError("window_seconds must be > 0")
+        self.db_path = Path(db_path)
         self.max_requests = max_requests
         self.window_seconds = float(window_seconds)
-        self._clock = clock if clock is not None else time.monotonic
-        self._events: dict[str, deque[float]] = {}
-        self._lock = threading.Lock()
+        self.scope = scope
+        self._clock = clock if clock is not None else time.time
 
     def allow(self, key: str) -> bool:
-        now = self._clock()
-        with self._lock:
-            events = self._events.setdefault(key, deque())
-            cutoff = now - self.window_seconds
-            while events and events[0] <= cutoff:
-                events.popleft()
-            if len(events) >= self.max_requests:
-                return False
-            events.append(now)
-            return True
+        now = float(self._clock())
+        connection: sqlite3.Connection | None = None
+        try:
+            connection = connect_sqlite(self.db_path)
+            self._ensure_schema(connection)
+            with immediate_transaction(connection):
+                cutoff = now - self.window_seconds
+                connection.execute(
+                    "DELETE FROM rate_limit_events WHERE scope = ? AND key = ? AND ts <= ?",
+                    (self.scope, key, cutoff),
+                )
+                count = connection.execute(
+                    "SELECT COUNT(*) FROM rate_limit_events WHERE scope = ? AND key = ?",
+                    (self.scope, key),
+                ).fetchone()[0]
+                if count >= self.max_requests:
+                    return False
+                connection.execute(
+                    "INSERT INTO rate_limit_events (scope, key, ts) VALUES (?, ?, ?)",
+                    (self.scope, key, now),
+                )
+                return True
+        except (sqlite3.Error, OSError):
+            logger.exception("rate limiter store failed")
+            return False
+        finally:
+            if connection is not None:
+                connection.close()
+
+    def _ensure_schema(self, connection: sqlite3.Connection) -> None:
+        connection.execute(
+            "CREATE TABLE IF NOT EXISTS rate_limit_events ("
+            "scope TEXT NOT NULL, key TEXT NOT NULL, ts REAL NOT NULL)"
+        )
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_rate_limit_scope_key_ts "
+            "ON rate_limit_events(scope, key, ts)"
+        )
 
 
 def _public_unavailable(analysis_id: str) -> JSONResponse:
@@ -209,11 +245,24 @@ def create_app(
         register_secret(app_settings.internal_api_token)
     review_store = ReviewStore(app_settings.reviews_path)
     limiter = SlidingWindowRateLimiter(
+        app_settings.database_path,
         app_settings.rate_limit_requests,
         app_settings.rate_limit_window_seconds,
         clock=clock,
     )
-    app = FastAPI(title="FraudGuard API", version="0.1.0")
+    job_manager = JobManager(settings=app_settings, client=client)
+    app = FastAPI(
+        title="FraudGuard API",
+        version="0.1.0",
+        docs_url="/docs" if app_settings.api_docs_enabled else None,
+        redoc_url="/redoc" if app_settings.api_docs_enabled else None,
+        openapi_url="/openapi.json" if app_settings.api_docs_enabled else None,
+    )
+    app.state.job_manager = job_manager
+    try:
+        job_manager.recover_pending()
+    except Exception:  # noqa: BLE001 - corrupt job store must not crash startup
+        logger.exception("job recovery failed at startup")
 
     @app.middleware("http")
     async def public_upload_guards(request: Request, call_next: Any) -> Any:
@@ -264,7 +313,7 @@ def create_app(
                 headers={"WWW-Authenticate": "Bearer"},
             )
 
-    @app.post("/v1/analyses", response_model=PublicResult)
+    @app.post("/v1/analyses", response_model=JobAccepted, status_code=202)
     async def create_analysis(
         file: Annotated[UploadFile, File()],
         declared_total: Annotated[str | None, Form()] = None,
@@ -286,35 +335,59 @@ def create_app(
             declared_date.strip() if declared_date and declared_date.strip() else None
         )
         normalized_claim_id = claim_id.strip() if claim_id and claim_id.strip() else None
-        request = AnalysisRequest(
-            file_bytes=raw_bytes,
-            declared_total=parsed_total,
-            declared_date=normalized_date,
-            claim_id=normalized_claim_id,
-        )
-        analysis_id = uuid.uuid4().hex
         try:
-            report = await run_in_threadpool(
-                partial(
-                    run_analysis,
-                    request,
-                    settings=app_settings,
-                    client=client,
-                    run_id=analysis_id,
-                )
-            )
+            await run_in_threadpool(load_image, raw_bytes, app_settings)
         except UnreadableImageError:
             raise HTTPException(status_code=400, detail=UPLOAD_INVALID_MESSAGE) from None
-        except Exception:
-            logger.exception("public analysis failed analysis_id=%s", analysis_id)
+        analysis_id = uuid.uuid4().hex
+        declared_total_text = str(parsed_total) if parsed_total is not None else None
+        try:
+            await run_in_threadpool(
+                partial(
+                    job_manager.submit,
+                    analysis_id,
+                    raw_bytes,
+                    declared_total=declared_total_text,
+                    declared_date=normalized_date,
+                    claim_id=normalized_claim_id,
+                )
+            )
+        except (JobStoreError, OSError, ValueError):
+            logger.exception("job submission failed analysis_id=%s", analysis_id)
             return _public_unavailable(analysis_id)
-        public = report.public_result
-        if public is None:
-            return _public_unavailable(analysis_id)
-        return JSONResponse(status_code=200, content=public.model_dump(mode="json"))
+        accepted = JobAccepted(analysis_id=analysis_id, status=JobStatus.PENDING)
+        return JSONResponse(
+            status_code=202,
+            content=accepted.model_dump(mode="json"),
+            headers={"Location": f"/v1/analyses/{analysis_id}/public"},
+        )
 
-    @app.get("/v1/analyses/{analysis_id}/public", response_model=PublicResult)
+    @app.get("/v1/analyses/{analysis_id}/public")
     def get_public_result(analysis_id: str) -> JSONResponse:
+        _validate_analysis_id(analysis_id)
+        try:
+            job = job_manager.store.get(analysis_id)
+        except JobStoreError:
+            logger.exception("job store read failed analysis_id=%s", analysis_id)
+            return _public_unavailable(analysis_id)
+        if job is not None:
+            status = job.record.status
+            if status in (JobStatus.PENDING, JobStatus.PROCESSING):
+                payload = JobStatusResponse(analysis_id=analysis_id, status=status)
+                return JSONResponse(
+                    status_code=200,
+                    content=payload.model_dump(mode="json", exclude_none=True),
+                )
+            if status is JobStatus.FAILED:
+                payload = JobStatusResponse(
+                    analysis_id=analysis_id,
+                    status=status,
+                    message_fa=PUBLIC_MESSAGES_FA[PublicStatus.TEMPORARILY_UNAVAILABLE],
+                )
+                return JSONResponse(
+                    status_code=200,
+                    content=payload.model_dump(mode="json", exclude_none=True),
+                )
         stored = _load_stored_report(app_settings.artifacts_dir, analysis_id)
         public_data = stored.get("public_result")
         if not isinstance(public_data, dict):

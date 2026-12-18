@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -19,7 +21,10 @@ from fraudguard.api import (
     detect_image_format,
     parse_declared_total,
 )
+from fraudguard.archive import PhashArchive
 from fraudguard.config import Settings
+from fraudguard.jobs import JobStatus, JobStore
+from fraudguard.reviews import ReviewStore
 from fraudguard.vlm.base import VLMClient
 
 CLEAN_DATE = "1405/09/26"
@@ -34,6 +39,7 @@ def _settings(tmp_path: Path, **overrides: Any) -> Settings:
         "artifacts_dir": tmp_path / "artifacts",
         "archive_path": tmp_path / "archive.json",
         "reviews_path": tmp_path / "reviews.json",
+        "database_path": tmp_path / "state.db",
         "log_dir": tmp_path / "logs",
         "internal_api_token": "secret-token",
         "cors_allowed_origins": ("https://app.example",),
@@ -110,7 +116,7 @@ class _ScriptedClient(VLMClient):
         return self._response
 
 
-def _upload_analysis(
+def _post_analysis(
     client: TestClient,
     image_bytes: bytes,
     *,
@@ -130,6 +136,42 @@ def _upload_analysis(
         files={"file": (filename, image_bytes, content_type)},
         data=data,
     )
+
+
+def _wait_public(
+    client: TestClient, analysis_id: str, *, timeout: float = 10.0
+) -> Any:
+    deadline = time.monotonic() + timeout
+    last: Any = None
+    while time.monotonic() < deadline:
+        last = client.get(f"/v1/analyses/{analysis_id}/public")
+        if last.status_code != 200:
+            return last
+        status = last.json().get("status")
+        if status not in {"PENDING", "PROCESSING"}:
+            return last
+        time.sleep(0.01)
+    raise AssertionError(f"job did not finish: {last.text if last else 'no response'}")
+
+
+def _upload_analysis(
+    client: TestClient,
+    image_bytes: bytes,
+    *,
+    filename: str = "invoice.png",
+    content_type: str = "image/png",
+    extra: dict[str, str] | None = None,
+) -> Any:
+    response = _post_analysis(
+        client,
+        image_bytes,
+        filename=filename,
+        content_type=content_type,
+        extra=extra,
+    )
+    if response.status_code != 202:
+        return response
+    return _wait_public(client, response.json()["analysis_id"])
 
 
 def test_stored_legacy_scoring_fields_are_not_exposed() -> None:
@@ -361,12 +403,13 @@ def test_review_submission_flow_validation_and_latest_review(tmp_path: Path) -> 
     assert after_second["reviewed"] is True
     assert after_second["latest_review"] == second_record
     assert after_second["reviews"] == [record, second_record]
-    stored_reviews = json.loads(settings.reviews_path.read_text(encoding="utf-8"))
-    assert stored_reviews["version"] == 1
-    assert [item["review_id"] for item in stored_reviews["reviews"]] == [
+    stored_reviews = ReviewStore(settings.reviews_path).entries()
+    assert [item.review_id for item in stored_reviews] == [
         record["review_id"],
         second_record["review_id"],
     ]
+    assert not settings.reviews_path.exists()
+    assert (tmp_path / "reviews.db").is_file()
 
 
 def test_upload_validation_magic_bytes_size_pixel_limit_and_claim_total(
@@ -418,13 +461,19 @@ def test_rate_limit_window_resets_and_missing_public_analysis_is_404(
     tmp_path: Path,
 ) -> None:
     now = [0.0]
-    limiter = SlidingWindowRateLimiter(2, 10.0, clock=lambda: now[0])
+    limiter = SlidingWindowRateLimiter(
+        tmp_path / "rate.db", 2, 10.0, clock=lambda: now[0]
+    )
+    limiter_other_instance = SlidingWindowRateLimiter(
+        tmp_path / "rate.db", 2, 10.0, clock=lambda: now[0]
+    )
     assert limiter.allow("a") is True
     assert limiter.allow("a") is True
     assert limiter.allow("a") is False
+    assert limiter_other_instance.allow("a") is False
     assert limiter.allow("b") is True
     now[0] = 10.1
-    assert limiter.allow("a") is True
+    assert limiter_other_instance.allow("a") is True
 
     settings = _settings(tmp_path, rate_limit_requests=2, rate_limit_window_seconds=60)
     app = create_app(
@@ -520,16 +569,25 @@ def test_pipeline_configuration_failure_returns_public_unavailable_without_leaks
     app = create_app(settings)
     client = TestClient(app)
 
-    response = _upload_analysis(client, _invoice_image("PNG", size=(80, 80)))
+    accepted = _post_analysis(client, _invoice_image("PNG", size=(80, 80)))
+    assert accepted.status_code == 202, accepted.text
+    analysis_id = accepted.json()["analysis_id"]
+    response = _wait_public(client, analysis_id)
 
-    assert response.status_code == 503
+    assert response.status_code == 200
     payload = response.json()
-    assert set(payload) == {"status", "message_fa", "analysis_id"}
-    assert payload["status"] == "TEMPORARILY_UNAVAILABLE"
+    assert set(payload) == {"analysis_id", "status", "message_fa"}
+    assert payload["analysis_id"] == analysis_id
+    assert payload["status"] == "FAILED"
     assert payload["message_fa"]
     assert "FRAUDGUARD_VLM" not in response.text
     assert "missing" not in response.text.lower()
     assert str(tmp_path) not in response.text
+    job = JobStore(settings.database_path).get(analysis_id)
+    assert job is not None
+    assert job.record.status is JobStatus.FAILED
+    assert job.record.error_code == "analysis_failed"
+    assert job.record.finished_at is not None
 
 
 def test_api_helpers_detect_magic_bytes_and_parse_declared_total() -> None:
@@ -545,3 +603,200 @@ def test_api_helpers_detect_magic_bytes_and_parse_declared_total() -> None:
         pass
     else:  # pragma: no cover - assertion guard
         raise AssertionError("invalid amount must fail")
+
+
+class _SlowScriptedClient(_ScriptedClient):
+    def __init__(self, response: str, *, delay: float) -> None:
+        super().__init__(response)
+        self._delay = delay
+
+    def complete(
+        self,
+        *,
+        image_bytes: bytes,
+        mime_type: str,
+        system_prompt: str,
+        user_prompt: str,
+    ) -> str:
+        time.sleep(self._delay)
+        return super().complete(
+            image_bytes=image_bytes,
+            mime_type=mime_type,
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+        )
+
+
+def test_upload_returns_202_and_background_worker_completes(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    app = create_app(settings, client=_SlowScriptedClient(_payload(), delay=0.8))
+    client = TestClient(app)
+
+    started = time.monotonic()
+    accepted = _post_analysis(
+        client, _invoice_image("PNG"), extra={"claim_id": "CLM-ASYNC"}
+    )
+    elapsed = time.monotonic() - started
+
+    assert accepted.status_code == 202, accepted.text
+    assert elapsed < 0.75
+    data = accepted.json()
+    assert set(data) == {"analysis_id", "status"}
+    assert data["status"] == "PENDING"
+    analysis_id = data["analysis_id"]
+    assert accepted.headers["location"] == f"/v1/analyses/{analysis_id}/public"
+
+    first = client.get(f"/v1/analyses/{analysis_id}/public")
+    assert first.status_code == 200
+    first_data = first.json()
+    assert first_data["status"] in {"PENDING", "PROCESSING"}
+    assert set(first_data) <= {"analysis_id", "status"}
+    assert str(tmp_path) not in first.text
+    assert "model" not in first.text.lower()
+
+    finished = _wait_public(client, analysis_id)
+    assert finished.status_code == 200
+    public = finished.json()
+    assert set(public) == {"status", "message_fa", "analysis_id"}
+    assert public["analysis_id"] == analysis_id
+    assert public["status"] in {
+        "RESUBMIT_REQUIRED",
+        "UNDER_REVIEW",
+        "NO_SIGNIFICANT_SIGNAL",
+        "TEMPORARILY_UNAVAILABLE",
+    }
+    job = JobStore(settings.database_path).get(analysis_id)
+    assert job is not None
+    assert job.record.status is JobStatus.COMPLETED
+    assert job.record.started_at is not None
+    assert job.record.finished_at is not None
+    assert job.record.created_at.tzinfo is not None
+
+
+def test_job_timeout_marks_failed_safe_and_does_not_leak(tmp_path: Path) -> None:
+    settings = _settings(tmp_path, job_timeout_seconds=0.05)
+    app = create_app(settings, client=_SlowScriptedClient(_payload(), delay=0.4))
+    client = TestClient(app)
+
+    accepted = _post_analysis(client, _invoice_image("PNG"))
+    assert accepted.status_code == 202, accepted.text
+    analysis_id = accepted.json()["analysis_id"]
+    started = time.monotonic()
+    response = _wait_public(client, analysis_id, timeout=3.0)
+    elapsed = time.monotonic() - started
+
+    assert elapsed < 1.0
+    assert response.status_code == 200
+    payload = response.json()
+    assert set(payload) == {"analysis_id", "status", "message_fa"}
+    assert payload["analysis_id"] == analysis_id
+    assert payload["status"] == "FAILED"
+    assert payload["message_fa"]
+    assert str(tmp_path) not in response.text
+    assert "timeout" not in response.text.lower()
+    assert "secret-token" not in response.text
+    state = JobStore(settings.database_path).get(analysis_id)
+    assert state is not None
+    assert state.record.status is JobStatus.FAILED
+    assert state.record.error_code == "timeout"
+    assert state.record.finished_at is not None
+
+
+def test_shared_rate_limit_and_docs_toggle_across_app_instances(
+    tmp_path: Path,
+) -> None:
+    settings = _settings(
+        tmp_path,
+        rate_limit_requests=1,
+        rate_limit_window_seconds=60,
+        api_docs_enabled=False,
+    )
+    client_one = TestClient(create_app(settings, client=_ScriptedClient(_payload())))
+    client_two = TestClient(create_app(settings, client=_ScriptedClient(_payload())))
+    invalid = {"file": ("fake.jpg", b"not-an-image", "image/jpeg")}
+
+    assert client_one.post("/v1/analyses", files=invalid).status_code == 415
+    limited = client_two.post("/v1/analyses", files=invalid)
+    assert limited.status_code == 429
+    assert limited.headers.get("retry-after") == "60"
+    assert client_one.get("/docs").status_code == 404
+    assert client_one.get("/redoc").status_code == 404
+    assert client_one.get("/openapi.json").status_code == 404
+
+    docs_settings = _settings(tmp_path / "docs", api_docs_enabled=True)
+    docs_client = TestClient(
+        create_app(docs_settings, client=_ScriptedClient(_payload()))
+    )
+    assert docs_client.get("/docs").status_code == 200
+    assert docs_client.get("/openapi.json").status_code == 200
+
+
+def test_concurrent_uploads_preserve_jobs_reports_and_archive(tmp_path: Path) -> None:
+    settings = _settings(tmp_path, rate_limit_requests=20)
+    app = create_app(settings, client=_ScriptedClient(_payload()))
+    image_bytes = _invoice_image("PNG")
+
+    def worker(index: int) -> str:
+        client = TestClient(app)
+        accepted = _post_analysis(
+            client,
+            image_bytes,
+            extra={"claim_id": f"CLM-{index}"},
+        )
+        assert accepted.status_code == 202, accepted.text
+        analysis_id = accepted.json()["analysis_id"]
+        final = _wait_public(client, analysis_id, timeout=15.0)
+        assert final.status_code == 200
+        data = final.json()
+        assert set(data) == {"status", "message_fa", "analysis_id"}
+        return analysis_id
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        analysis_ids = list(pool.map(worker, range(3)))
+
+    assert len(set(analysis_ids)) == 3
+    store = JobStore(settings.database_path)
+    for analysis_id in analysis_ids:
+        state = store.get(analysis_id)
+        assert state is not None
+        assert state.record.status is JobStatus.COMPLETED
+        assert (settings.artifacts_dir / analysis_id / "report.json").is_file()
+    entries = PhashArchive(settings.archive_path).entries()
+    assert len(entries) == 3
+    assert {entry.claim_id for entry in entries} == {"CLM-0", "CLM-1", "CLM-2"}
+
+
+def test_job_recovery_resumes_pending_and_interrupted_jobs_after_restart(
+    tmp_path: Path,
+) -> None:
+    settings = _settings(tmp_path)
+    image_bytes = _invoice_image("PNG")
+    store = JobStore(settings.database_path)
+    pending_id = "a" * 32
+    interrupted_id = "b" * 32
+    for analysis_id in (pending_id, interrupted_id):
+        input_path = settings.artifacts_dir / analysis_id / ".job_input"
+        input_path.parent.mkdir(parents=True, exist_ok=True)
+        input_path.write_bytes(image_bytes)
+        store.create(
+            analysis_id,
+            declared_total="250001.00",
+            declared_date=CLEAN_DATE,
+            claim_id=f"CLM-{analysis_id[:1]}",
+        )
+    assert store.mark_processing(interrupted_id) is True
+
+    app = create_app(settings, client=_ScriptedClient(_payload()))
+    client = TestClient(app)
+    for analysis_id in (pending_id, interrupted_id):
+        response = _wait_public(client, analysis_id, timeout=15.0)
+        assert response.status_code == 200
+        payload = response.json()
+        assert set(payload) == {"status", "message_fa", "analysis_id"}
+        state = store.get(analysis_id)
+        assert state is not None
+        assert state.record.status is JobStatus.COMPLETED
+        assert not (settings.artifacts_dir / analysis_id / ".job_input").exists()
+    interrupted_state = store.get(interrupted_id)
+    assert interrupted_state is not None
+    assert interrupted_state.record.attempts == 2

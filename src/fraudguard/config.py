@@ -37,11 +37,15 @@ class Settings(BaseSettings):
     artifact_retention_days: int = Field(default=30, ge=1)
     store_source_document: bool = True
     reviews_path: Path = Path("data/reviews.json")
+    database_path: Path = Path("data/fraudguard.db")
     internal_api_token: str | None = None
+    api_docs_enabled: bool = False
     cors_allowed_origins: tuple[str, ...] = ()
     max_upload_bytes: int = Field(default=15_000_000, ge=1024)
     rate_limit_requests: int = Field(default=10, ge=1)
     rate_limit_window_seconds: int = Field(default=60, ge=1)
+    job_timeout_seconds: float = Field(default=300.0, gt=0)
+    job_max_attempts: int = Field(default=2, ge=1)
     doctamper_enabled: bool = False
     doctamper_model_dir: Path | None = None
     doctamper_worker_python: Path | None = None
@@ -61,6 +65,14 @@ class Settings(BaseSettings):
     vlm_b_base_url: str = ""
     vlm_b_api_key: str | None = None
     vlm_b_model: str = ""
+    vlm_a_fallback_base_url: str = ""
+    vlm_a_fallback_api_key: str | None = None
+    vlm_a_fallback_model: str = ""
+    vlm_b_fallback_base_url: str = ""
+    vlm_b_fallback_api_key: str | None = None
+    vlm_b_fallback_model: str = ""
+    vlm_failover_max_attempts: int = Field(default=2, ge=1)
+    vlm_failover_timeout_seconds: float = Field(default=90.0, gt=0)
     vlm_timeout_seconds: float = 60.0
     vlm_max_retries: int = 1
     vlm_max_tokens: int = 2048
@@ -138,10 +150,50 @@ class Settings(BaseSettings):
             model=model.strip() or self.vlm_model.strip(),
         )
 
+    def vlm_fallback_connection(self, role: str = "a") -> VLMConnection | None:
+        """Resolve the optional fallback connection for role ``a`` or ``b``.
+
+        Fallback fields fall back field by field to the role's primary
+        connection; when all fallback fields are empty, ``None`` is returned.
+        """
+        if role == "a":
+            raw = (
+                self.vlm_a_fallback_base_url,
+                self.vlm_a_fallback_api_key,
+                self.vlm_a_fallback_model,
+            )
+        elif role == "b":
+            raw = (
+                self.vlm_b_fallback_base_url,
+                self.vlm_b_fallback_api_key,
+                self.vlm_b_fallback_model,
+            )
+        else:
+            raise ValueError("VLM role must be 'a' or 'b'")
+        primary = self.vlm_connection(role)
+        base_url, api_key, model = (
+            raw[0].strip(),
+            (raw[1] or "").strip(),
+            raw[2].strip(),
+        )
+        if not (base_url or api_key or model):
+            return None
+        return VLMConnection(
+            base_url=base_url or primary.base_url,
+            api_key=api_key or primary.api_key,
+            model=model or primary.model,
+        )
+
     def vlm_api_keys(self) -> tuple[str, ...]:
-        """Return unique non-empty VLM API keys (base plus role overrides)."""
+        """Return unique non-empty VLM API keys (base, role and fallback keys)."""
         keys: list[str] = []
-        for value in (self.vlm_api_key, self.vlm_a_api_key, self.vlm_b_api_key):
+        for value in (
+            self.vlm_api_key,
+            self.vlm_a_api_key,
+            self.vlm_b_api_key,
+            self.vlm_a_fallback_api_key,
+            self.vlm_b_fallback_api_key,
+        ):
             stripped = (value or "").strip()
             if stripped and stripped not in keys:
                 keys.append(stripped)

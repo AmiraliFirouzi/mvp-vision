@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
@@ -239,3 +241,45 @@ def test_review_store_reports_corrupt_or_unexpected_file(tmp_path: Path) -> None
     path.write_text('{"version": 1, "reviews": [{"bad": 1}]}', encoding="utf-8")
     with pytest.raises(ReviewStoreError):
         store.entries()
+
+
+def test_review_store_migrates_legacy_json_once_and_keeps_file(tmp_path: Path) -> None:
+    path = tmp_path / "reviews.json"
+    legacy = _record(1)
+    legacy_json = json.dumps(
+        {"version": 1, "reviews": [legacy.model_dump(mode="json")]},
+        ensure_ascii=False,
+    )
+    path.write_text(legacy_json, encoding="utf-8")
+    store = ReviewStore(path)
+
+    assert store.db_path == tmp_path / "reviews.db"
+    assert store.entries() == [legacy]
+    assert store.for_analysis("analysis-1") == [legacy]
+    assert path.read_text(encoding="utf-8") == legacy_json
+    assert store.db_path.is_file()
+
+    new = _record(2)
+    store.append(new)
+    reopened = ReviewStore(path)
+    assert [record.review_id for record in reopened.entries()] == [
+        "review-1",
+        "review-2",
+    ]
+    assert reopened.for_analysis("analysis-1") == [legacy, new]
+    assert reopened.entries() == [legacy, new]
+    assert path.read_text(encoding="utf-8") == legacy_json
+    with sqlite3.connect(store.db_path) as connection:
+        count = connection.execute("SELECT COUNT(*) FROM reviews").fetchone()[0]
+    assert count == 2
+
+
+def test_review_store_reports_corrupt_sqlite_database(tmp_path: Path) -> None:
+    path = tmp_path / "reviews.db"
+    path.write_bytes(b"not a sqlite database")
+    store = ReviewStore(path)
+
+    with pytest.raises(ReviewStoreError):
+        store.entries()
+    with pytest.raises(ReviewStoreError):
+        store.append(_record(1))

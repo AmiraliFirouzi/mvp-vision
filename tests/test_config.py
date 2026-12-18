@@ -306,6 +306,59 @@ def test_doctamper_settings_defaults_env_and_validation(
     assert "torch" not in pyproject_text
 
 
+def test_phase5_job_api_failover_settings_defaults_env_and_validation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    defaults = Settings(_env_file=None)
+    assert defaults.database_path == Path("data/fraudguard.db")
+    assert defaults.api_docs_enabled is False
+    assert defaults.job_timeout_seconds == 300.0
+    assert defaults.job_max_attempts == 2
+    assert defaults.vlm_failover_max_attempts == 2
+    assert defaults.vlm_failover_timeout_seconds == 90.0
+    assert defaults.vlm_fallback_connection("a") is None
+    assert defaults.vlm_fallback_connection("b") is None
+
+    monkeypatch.setenv("FRAUDGUARD_DATABASE_PATH", "tmp/state.db")
+    monkeypatch.setenv("FRAUDGUARD_API_DOCS_ENABLED", "true")
+    monkeypatch.setenv("FRAUDGUARD_JOB_TIMEOUT_SECONDS", "12.5")
+    monkeypatch.setenv("FRAUDGUARD_JOB_MAX_ATTEMPTS", "3")
+    monkeypatch.setenv("FRAUDGUARD_VLM_BASE_URL", "https://base.invalid/v1")
+    monkeypatch.setenv("FRAUDGUARD_VLM_API_KEY", "base-key")
+    monkeypatch.setenv("FRAUDGUARD_VLM_MODEL", "base-model")
+    monkeypatch.setenv("FRAUDGUARD_VLM_A_FALLBACK_MODEL", "fallback-a")
+    monkeypatch.setenv("FRAUDGUARD_VLM_B_FALLBACK_BASE_URL", "https://b-fallback.invalid/v1")
+    monkeypatch.setenv("FRAUDGUARD_VLM_B_FALLBACK_API_KEY", "fallback-b-key")
+    monkeypatch.setenv("FRAUDGUARD_VLM_B_FALLBACK_MODEL", "fallback-b")
+    monkeypatch.setenv("FRAUDGUARD_VLM_FAILOVER_MAX_ATTEMPTS", "3")
+    monkeypatch.setenv("FRAUDGUARD_VLM_FAILOVER_TIMEOUT_SECONDS", "45")
+
+    configured = Settings(_env_file=None)
+    assert configured.database_path == Path("tmp/state.db")
+    assert configured.api_docs_enabled is True
+    assert configured.job_timeout_seconds == 12.5
+    assert configured.job_max_attempts == 3
+    assert configured.vlm_failover_max_attempts == 3
+    assert configured.vlm_failover_timeout_seconds == 45.0
+    assert configured.vlm_fallback_connection("a") == VLMConnection(
+        "https://base.invalid/v1", "base-key", "fallback-a"
+    )
+    assert configured.vlm_fallback_connection("b") == VLMConnection(
+        "https://b-fallback.invalid/v1", "fallback-b-key", "fallback-b"
+    )
+    assert configured.vlm_api_keys() == ("base-key", "fallback-b-key")
+    with pytest.raises(ValueError):
+        configured.vlm_fallback_connection("c")
+    with pytest.raises(ValueError):
+        Settings(_env_file=None, job_timeout_seconds=0)
+    with pytest.raises(ValueError):
+        Settings(_env_file=None, job_max_attempts=0)
+    with pytest.raises(ValueError):
+        Settings(_env_file=None, vlm_failover_timeout_seconds=0)
+    with pytest.raises(ValueError):
+        Settings(_env_file=None, vlm_failover_max_attempts=0)
+
+
 def test_api_dependencies_are_declared() -> None:
     root = Path(__file__).resolve().parents[1]
     pyproject_text = (root / "pyproject.toml").read_text(encoding="utf-8")

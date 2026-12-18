@@ -1,18 +1,17 @@
-"""Team review records for future training (zero-training plan §14).
+"""Team review records for future training (zero-training plan §14, ADR-086).
 
 Document tampering (``DocumentVerdict``) and claim fraud (``FraudVerdict``) are
 separate labels; both are required with no healthy default so an unreviewed
 analysis can never be recorded as authentic/not-fraud. Records are appended to
-an atomic JSON store keyed by ``analysis_id`` and keep a source document id
-(image SHA-256 when available) to prevent train/test leakage.
+a SQLite store keyed by ``analysis_id`` and keep a source document id (image
+SHA-256 when available) to prevent train/test leakage. Legacy JSON files are
+migrated once and left untouched.
 """
 
 from __future__ import annotations
 
 import json
-import os
-import tempfile
-import threading
+import sqlite3
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
@@ -22,10 +21,26 @@ from uuid import uuid4
 from pydantic import Field, ValidationError, field_validator
 
 from fraudguard.schemas import AnalysisReport, StrictModel
+from fraudguard.storage import (
+    connect_sqlite,
+    ensure_migrations_table,
+    immediate_transaction,
+    resolve_store_paths,
+)
 
 REVIEWS_VERSION = 1
-
-_LOCK = threading.Lock()
+_MIGRATION_NAME = "reviews_json_v1"
+_CREATE_TABLE = """
+CREATE TABLE IF NOT EXISTS reviews (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    review_id TEXT NOT NULL,
+    analysis_id TEXT NOT NULL,
+    payload TEXT NOT NULL
+)
+"""
+_CREATE_INDEX = (
+    "CREATE INDEX IF NOT EXISTS idx_reviews_analysis_id ON reviews(analysis_id, seq)"
+)
 
 
 class DocumentVerdict(StrEnum):
@@ -45,7 +60,7 @@ class ReviewValidationError(ValueError):
 
 
 class ReviewStoreError(ValueError):
-    """Raised when the reviews file is corrupt or has an unexpected structure."""
+    """Raised when the reviews store is corrupt or has an unexpected structure."""
 
 
 def _validate_non_blank(value: str, label: str) -> str:
@@ -173,61 +188,139 @@ def build_review_record(
 
 
 class ReviewStore:
-    """Atomic JSON list of review records at ``path``."""
+    """SQLite list of review records with one-time legacy JSON migration."""
 
     def __init__(self, path: Path | str) -> None:
         self._path = Path(path)
+        self._db_path, self._legacy_json_path = resolve_store_paths(path)
 
     @property
     def path(self) -> Path:
         return self._path
 
+    @property
+    def db_path(self) -> Path:
+        return self._db_path
+
     def entries(self) -> list[ReviewRecord]:
-        with _LOCK:
-            return self._read()
+        if not self._db_path.exists() and not self._legacy_exists():
+            return []
+        connection: sqlite3.Connection | None = None
+        try:
+            connection = connect_sqlite(self._db_path)
+            self._ensure_schema(connection)
+            self._migrate_legacy(connection)
+            rows = connection.execute(
+                "SELECT payload FROM reviews ORDER BY seq"
+            ).fetchall()
+            return [self._record_from_payload(row["payload"]) for row in rows]
+        except ReviewStoreError:
+            raise
+        except (sqlite3.Error, OSError, ValueError) as exc:
+            raise ReviewStoreError(f"cannot read reviews {self._db_path}: {exc}") from exc
+        finally:
+            if connection is not None:
+                connection.close()
 
     def for_analysis(self, analysis_id: str) -> list[ReviewRecord]:
-        return [record for record in self.entries() if record.analysis_id == analysis_id]
+        if not self._db_path.exists() and not self._legacy_exists():
+            return []
+        connection: sqlite3.Connection | None = None
+        try:
+            connection = connect_sqlite(self._db_path)
+            self._ensure_schema(connection)
+            self._migrate_legacy(connection)
+            rows = connection.execute(
+                "SELECT payload FROM reviews WHERE analysis_id = ? ORDER BY seq",
+                (analysis_id,),
+            ).fetchall()
+            return [self._record_from_payload(row["payload"]) for row in rows]
+        except ReviewStoreError:
+            raise
+        except (sqlite3.Error, OSError, ValueError) as exc:
+            raise ReviewStoreError(f"cannot read reviews {self._db_path}: {exc}") from exc
+        finally:
+            if connection is not None:
+                connection.close()
 
     def append(self, record: ReviewRecord) -> None:
-        with _LOCK:
-            entries = self._read()
-            entries.append(record)
-            self._write(entries)
-
-    def _read(self) -> list[ReviewRecord]:
-        if not self._path.exists():
-            return []
+        connection: sqlite3.Connection | None = None
         try:
-            data = json.loads(self._path.read_text(encoding="utf-8"))
+            connection = connect_sqlite(self._db_path)
+            self._ensure_schema(connection)
+            self._migrate_legacy(connection)
+            with immediate_transaction(connection):
+                connection.execute(
+                    "INSERT INTO reviews (review_id, analysis_id, payload) VALUES (?, ?, ?)",
+                    (
+                        record.review_id,
+                        record.analysis_id,
+                        record.model_dump_json(),
+                    ),
+                )
+        except ReviewStoreError:
+            raise
+        except (sqlite3.Error, OSError, ValueError) as exc:
+            raise ReviewStoreError(f"cannot write reviews {self._db_path}: {exc}") from exc
+        finally:
+            if connection is not None:
+                connection.close()
+
+    def _legacy_exists(self) -> bool:
+        return self._legacy_json_path is not None and self._legacy_json_path.is_file()
+
+    def _ensure_schema(self, connection: sqlite3.Connection) -> None:
+        ensure_migrations_table(connection)
+        connection.execute(_CREATE_TABLE)
+        connection.execute(_CREATE_INDEX)
+
+    def _migrate_legacy(self, connection: sqlite3.Connection) -> None:
+        legacy = self._legacy_json_path
+        if legacy is None or not legacy.is_file():
+            return
+        with immediate_transaction(connection):
+            marker = connection.execute(
+                "SELECT 1 FROM store_migrations WHERE name = ?",
+                (_MIGRATION_NAME,),
+            ).fetchone()
+            if marker is not None:
+                return
+            existing = connection.execute("SELECT COUNT(*) FROM reviews").fetchone()[0]
+            if existing == 0:
+                for record in self._read_legacy_json(legacy):
+                    connection.execute(
+                        "INSERT INTO reviews (review_id, analysis_id, payload) VALUES (?, ?, ?)",
+                        (
+                            record.review_id,
+                            record.analysis_id,
+                            record.model_dump_json(),
+                        ),
+                    )
+            connection.execute(
+                "INSERT OR REPLACE INTO store_migrations (name, applied_at) VALUES (?, ?)",
+                (_MIGRATION_NAME, datetime.now(UTC).isoformat()),
+            )
+
+    def _read_legacy_json(self, path: Path) -> list[ReviewRecord]:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
-            raise ReviewStoreError(f"cannot read reviews {self._path}: {exc}") from exc
+            raise ReviewStoreError(f"cannot read reviews {path}: {exc}") from exc
         if (
             not isinstance(data, dict)
             or data.get("version") != REVIEWS_VERSION
             or not isinstance(data.get("reviews"), list)
         ):
-            raise ReviewStoreError(f"unexpected reviews structure in {self._path}")
+            raise ReviewStoreError(f"unexpected reviews structure in {path}")
         try:
             return [ReviewRecord.model_validate(item) for item in data["reviews"]]
         except ValidationError as exc:
-            raise ReviewStoreError(f"invalid review entry in {self._path}: {exc}") from exc
+            raise ReviewStoreError(f"invalid review entry in {path}: {exc}") from exc
 
-    def _write(self, entries: list[ReviewRecord]) -> None:
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        payload = {
-            "version": REVIEWS_VERSION,
-            "reviews": [entry.model_dump(mode="json") for entry in entries],
-        }
-        fd, tmp_name = tempfile.mkstemp(
-            dir=self._path.parent, prefix=f".{self._path.name}.", suffix=".tmp"
-        )
+    def _record_from_payload(self, payload: str) -> ReviewRecord:
         try:
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                json.dump(payload, handle, ensure_ascii=False, indent=2)
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.replace(tmp_name, self._path)
-        except BaseException:
-            Path(tmp_name).unlink(missing_ok=True)
-            raise
+            return ReviewRecord.model_validate_json(payload)
+        except ValidationError as exc:
+            raise ReviewStoreError(
+                f"invalid review entry in {self._db_path}: {exc}"
+            ) from exc
