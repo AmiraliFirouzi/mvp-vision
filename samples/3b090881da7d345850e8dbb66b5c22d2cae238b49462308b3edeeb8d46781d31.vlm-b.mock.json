@@ -1,0 +1,11 @@
+{
+  "assessment": "SUSPICIOUS",
+  "summary_fa": "برگهٔ گزارش حادثهٔ پلیس با مهر رسمی دیده می‌شود و جدول مالی ندارد؛ سند غیرمالی برای بررسی انسانی ثبت می‌شود.",
+  "key_evidence_ids": [
+    "ev-l4-1"
+  ],
+  "conflicts": [],
+  "missing_evidence": [],
+  "recommended_public_action": "UNDER_REVIEW",
+  "recommended_internal_priority": "MEDIUM"
+}

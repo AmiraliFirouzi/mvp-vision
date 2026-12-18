@@ -1,27 +1,21 @@
-"""Tests for the focused identity typography inspection pass (ADR-037)."""
+"""Tests for the standalone identity typography diagnostic pass (ADR-037).
+
+VLM-A is extraction-only after the 2026-12-18 plan update; the typography module
+remains an optional diagnostic helper and is not invoked from VLM-A.
+"""
 
 from __future__ import annotations
 
 import io
 import json
-from datetime import date
 from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from fraudguard.config import Settings
-from fraudguard.layers import layer3_vlm, typography
-from fraudguard.pipeline import run_analysis
-from fraudguard.schemas import (
-    AnalysisRequest,
-    CheckStatus,
-    LayerStatus,
-    Severity,
-)
+from fraudguard.layers import typography
+from fraudguard.schemas import CheckStatus, Severity
 from fraudguard.vlm.base import VLMClient, VLMError
-
-TODAY = date(2026, 12, 17)
 
 
 def _font(size: int = 28) -> ImageFont.ImageFont:
@@ -464,91 +458,12 @@ def test_inspect_identity_typography_unreadable_image_returns_empty() -> None:
     assert client.calls == []
 
 
-def test_layer3_typography_check_adds_finding_only_when_enabled() -> None:
-    image_bytes = _png_bytes(_synthetic_doc())
+def test_vlm_a_no_longer_exposes_typography_pass() -> None:
+    import inspect
 
-    enabled_client = _QueueClient([_main_payload(), _LOCATOR, _MISMATCH])
-    enabled = layer3_vlm.analyze(
-        image_bytes, client=enabled_client, typography_check=True
-    )
-    assert enabled.status is LayerStatus.OK
-    assert len(enabled_client.calls) == 3
-    codes = [finding.code for finding in enabled.findings]
-    assert codes == ["L3_NAME_FONT_MISMATCH"]
-    assert enabled.findings[0].severity is Severity.HIGH
-    assert enabled.subcheck_status["typography"] is CheckStatus.FOUND
-    assert enabled.subcheck_status["digit_scripts"] is CheckStatus.SKIPPED
+    from fraudguard.layers import layer3_vlm
 
-    disabled_client = _QueueClient([_main_payload()])
-    disabled = layer3_vlm.analyze(
-        image_bytes, client=disabled_client, typography_check=False
-    )
-    assert disabled.status is LayerStatus.OK
-    assert len(disabled_client.calls) == 1
-    assert disabled.findings == []
-    assert disabled.subcheck_status["typography"] is CheckStatus.SKIPPED
-
-
-def test_layer3_typography_check_records_error_and_not_applicable_statuses() -> None:
-    image_bytes = _png_bytes(_synthetic_doc())
-
-    error_client = _QueueClient([_main_payload(), VLMError("offline")])
-    errored = layer3_vlm.analyze(
-        image_bytes, client=error_client, typography_check=True
-    )
-    assert errored.status is LayerStatus.OK
-    assert len(error_client.calls) == 2
-    assert errored.findings == []
-    assert errored.subcheck_status["typography"] is CheckStatus.ERROR
-
-    no_holder_payload = json.loads(_main_payload())
-    no_holder_payload["extraction"]["holder_name"] = None
-    no_holder_client = _QueueClient([json.dumps(no_holder_payload, ensure_ascii=False)])
-    not_applicable = layer3_vlm.analyze(
-        image_bytes, client=no_holder_client, typography_check=True
-    )
-    assert not_applicable.status is LayerStatus.OK
-    assert len(no_holder_client.calls) == 1
-    assert not_applicable.subcheck_status["typography"] is CheckStatus.NOT_APPLICABLE
-
-
-def test_pipeline_runs_typography_pass_and_requires_review(tmp_path: Path) -> None:
-    image_path = tmp_path / "invoice.png"
-    image_path.write_bytes(_png_bytes(_synthetic_doc()))
-    settings = Settings(
-        _env_file=None,
-        artifacts_dir=tmp_path / "artifacts",
-        archive_path=tmp_path / "archive.json",
-        vlm_mock_mode=True,
-        vlm_review_enabled=False,
-    )
-    client = _QueueClient([_main_payload(), _LOCATOR, _MISMATCH])
-
-    report = run_analysis(
-        AnalysisRequest(file_path=image_path),
-        settings=settings,
-        client=client,
-        run_id="run-typography-pass",
-        today=TODAY,
-    )
-
-    assert len(client.calls) == 3
-    assert report.layer3.status is LayerStatus.OK
-    finding = next(
-        item for item in report.findings if item.code == "L3_NAME_FONT_MISMATCH"
-    )
-    assert finding.severity is Severity.HIGH
-    assert finding.evidence["source"] == "typography_pass"
-    assert report.layer3.subcheck_status["typography"] is CheckStatus.FOUND
-    assert report.public_result.status.value == "TEMPORARILY_UNAVAILABLE"
-    assert report.internal_result.verdict.value == "INCONCLUSIVE"
-    assert "ناهمگونی فونت یا اندازه نام/کد ملی" in report.plain_report_fa
-    typography_dir = settings.artifacts_dir / "run-typography-pass" / "typography"
-    assert (typography_dir / "contact_sheet.png").is_file()
-    assert (typography_dir / "pair.png").is_file()
-    debug = json.loads(
-        (typography_dir / "typography_debug.json").read_text(encoding="utf-8")
-    )
-    assert debug["status"] == "found"
-    assert debug["holder_line"] == 1
-    assert debug["reference_lines"] == [2]
+    signature = inspect.signature(layer3_vlm.analyze)
+    assert "typography_check" not in signature.parameters
+    assert "artifact_dir" not in signature.parameters
+    assert not hasattr(layer3_vlm, "inspect_identity_typography")

@@ -314,16 +314,6 @@ class ReportComposer:
         else:
             lines.append("یافته‌ای ثبت نشد.")
 
-        narrative = layer3.narrative_fa.strip() if layer3.narrative_fa else ""
-        if narrative:
-            lines.extend(
-                [
-                    "",
-                    "مشاهدات بصری اولیهٔ VLM-A (توصیفی؛ فهرست کامل یافته‌ها در بخش «یافته‌ها» است):",
-                    narrative,
-                ]
-            )
-
         failed = [
             _LAYER_LABELS[index]
             for index, report in enumerate(reports)

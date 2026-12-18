@@ -1,0 +1,122 @@
+{
+  "extraction": {
+    "document_type": "medical_prescription",
+    "vendor_name": "داروخانه مهر",
+    "invoice_number": "RX-1405-001",
+    "issue_date_raw": "1405/09/26",
+    "items": [
+      {
+        "description": "قرص آتورواستاتین",
+        "quantity": "2",
+        "unit_price": "85000",
+        "line_total": "170000",
+        "insurance_share": "119000",
+        "patient_share": "51000"
+      },
+      {
+        "description": "شربت سرفه",
+        "quantity": "1",
+        "unit_price": "145000",
+        "line_total": "145000",
+        "insurance_share": "101500",
+        "patient_share": "43500"
+      }
+    ],
+    "subtotal": "315000",
+    "discount": null,
+    "tax_and_fees": "15000",
+    "insurance_share": "220500",
+    "payable_total": "109500",
+    "declared_total": "109500",
+    "stamps": [
+      "مهر سازمان بیمه"
+    ],
+    "handwritten": false
+  },
+  "field_metadata": {
+    "holder_name": {
+      "value_raw": null,
+      "value_normalized": null,
+      "bbox_normalized": null,
+      "read_status": "MISSING",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "national_id_raw": {
+      "value_raw": null,
+      "value_normalized": null,
+      "bbox_normalized": null,
+      "read_status": "MISSING",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "invoice_number": {
+      "value_raw": "RX-1405-001",
+      "value_normalized": "RX-1405-001",
+      "bbox_normalized": null,
+      "read_status": "READABLE",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "issue_date_raw": {
+      "value_raw": "1405/09/26",
+      "value_normalized": "1405/09/26",
+      "bbox_normalized": null,
+      "read_status": "READABLE",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "subtotal": {
+      "value_raw": "315000",
+      "value_normalized": "315000",
+      "bbox_normalized": null,
+      "read_status": "READABLE",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "discount": {
+      "value_raw": null,
+      "value_normalized": null,
+      "bbox_normalized": null,
+      "read_status": "MISSING",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "tax_and_fees": {
+      "value_raw": "15000",
+      "value_normalized": "15000",
+      "bbox_normalized": null,
+      "read_status": "READABLE",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "insurance_share": {
+      "value_raw": "220500",
+      "value_normalized": "220500",
+      "bbox_normalized": null,
+      "read_status": "READABLE",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "patient_copay": {
+      "value_raw": null,
+      "value_normalized": null,
+      "bbox_normalized": null,
+      "read_status": "MISSING",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "non_covered_total": {
+      "value_raw": null,
+      "value_normalized": null,
+      "bbox_normalized": null,
+      "read_status": "MISSING",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "payable_total": {
+      "value_raw": "109500",
+      "value_normalized": "109500",
+      "bbox_normalized": null,
+      "read_status": "READABLE",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "declared_total": {
+      "value_raw": "109500",
+      "value_normalized": "109500",
+      "bbox_normalized": null,
+      "read_status": "READABLE",
+      "lineage_id": "vlm-a-extraction"
+    }
+  }
+}

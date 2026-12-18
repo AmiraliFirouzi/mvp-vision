@@ -1,0 +1,124 @@
+{
+  "extraction": {
+    "document_type": "auto_repair",
+    "vendor_name": "تعمیرگاه امید",
+    "invoice_number": "AR-5521",
+    "issue_date_raw": "1405/09/26",
+    "items": [
+      {
+        "description": "اجرت تعویض روغن",
+        "quantity": "1",
+        "unit_price": "1800000",
+        "line_total": "1300000"
+      },
+      {
+        "description": "فیلتر روغن",
+        "quantity": "1",
+        "unit_price": "450000",
+        "line_total": "450000"
+      },
+      {
+        "description": "لنت ترمز جلو",
+        "quantity": "1",
+        "unit_price": "3200000",
+        "line_total": "3200000"
+      }
+    ],
+    "subtotal": null,
+    "discount": null,
+    "tax_and_fees": null,
+    "insurance_share": null,
+    "payable_total": null,
+    "declared_total": "4950000",
+    "stamps": [
+      "مهر تعمیرگاه"
+    ],
+    "handwritten": false
+  },
+  "field_metadata": {
+    "holder_name": {
+      "value_raw": null,
+      "value_normalized": null,
+      "bbox_normalized": null,
+      "read_status": "MISSING",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "national_id_raw": {
+      "value_raw": null,
+      "value_normalized": null,
+      "bbox_normalized": null,
+      "read_status": "MISSING",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "invoice_number": {
+      "value_raw": "AR-5521",
+      "value_normalized": "AR-5521",
+      "bbox_normalized": null,
+      "read_status": "READABLE",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "issue_date_raw": {
+      "value_raw": "1405/09/26",
+      "value_normalized": "1405/09/26",
+      "bbox_normalized": null,
+      "read_status": "READABLE",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "subtotal": {
+      "value_raw": null,
+      "value_normalized": null,
+      "bbox_normalized": null,
+      "read_status": "MISSING",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "discount": {
+      "value_raw": null,
+      "value_normalized": null,
+      "bbox_normalized": null,
+      "read_status": "MISSING",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "tax_and_fees": {
+      "value_raw": null,
+      "value_normalized": null,
+      "bbox_normalized": null,
+      "read_status": "MISSING",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "insurance_share": {
+      "value_raw": null,
+      "value_normalized": null,
+      "bbox_normalized": null,
+      "read_status": "MISSING",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "patient_copay": {
+      "value_raw": null,
+      "value_normalized": null,
+      "bbox_normalized": null,
+      "read_status": "MISSING",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "non_covered_total": {
+      "value_raw": null,
+      "value_normalized": null,
+      "bbox_normalized": null,
+      "read_status": "MISSING",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "payable_total": {
+      "value_raw": null,
+      "value_normalized": null,
+      "bbox_normalized": null,
+      "read_status": "MISSING",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "declared_total": {
+      "value_raw": "4950000",
+      "value_normalized": "4950000",
+      "bbox_normalized": null,
+      "read_status": "READABLE",
+      "lineage_id": "vlm-a-extraction"
+    }
+  }
+}

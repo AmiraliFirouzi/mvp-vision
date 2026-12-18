@@ -27,10 +27,6 @@ from fraudguard.layers import (
     layer3_vlm,
     layer4_audit,
 )
-from fraudguard.layers.typography import (
-    COMPARATOR_PROMPT_VERSION,
-    LOCATOR_PROMPT_VERSION,
-)
 from fraudguard.logs import redact_secrets, register_secret
 from fraudguard.policy import POLICY_VERSION, evaluate_policy, validate_vlm_review
 from fraudguard.privacy import sanitize_artifact_payload, sanitize_vlm_response_text
@@ -482,12 +478,12 @@ def build_evidence_package(
 ) -> EvidencePackage:
     """Assemble the standard EvidencePackage consumed by VLM-B/policy (plan §5.5)."""
     classical_evidence: list[EvidenceItem] = list(layer2.detector_evidence)
-    index = 0
     for layer_report in (layer0, layer1, layer2, layer3, layer4):
+        layer_index = 0
         for finding in layer_report.findings:
-            index += 1
+            layer_index += 1
             classical_evidence.append(
-                _evidence_item_from_finding(finding, index, layer2=layer2)
+                _evidence_item_from_finding(finding, layer_index, layer2=layer2)
             )
     image_quality: dict[str, object] = {
         "blur_score": layer0.blur_score,
@@ -675,10 +671,7 @@ def run_analysis(
             raw,
             client=vlm_a_client,
             mime_type=mime_type,
-            typography_check=settings.vlm_typography_check,
-            script_check=settings.vlm_script_check,
             trace=vlm_trace,
-            artifact_dir=settings.artifacts_dir / run_id,
         )
     except Exception:
         logger.exception("layer3 failed run_id=%s; using error fallback", run_id)
@@ -832,9 +825,6 @@ def run_analysis(
         vlm_review_mock=vlm_review_mock,
         prompt_versions={
             "vlm_a_extraction": layer3_vlm.SYSTEM_PROMPT_VERSION,
-            "vlm_a_digit_scripts": layer3_vlm.SCRIPT_PROMPT_VERSION,
-            "typography_locator": LOCATOR_PROMPT_VERSION,
-            "typography_comparator": COMPARATOR_PROMPT_VERSION,
             "vlm_b_review": VLM_B_SYSTEM_PROMPT_VERSION,
         },
         policy_version=POLICY_VERSION,

@@ -20,6 +20,7 @@ from fraudguard.schemas import (
     EvidenceItem,
     EvidenceKind,
     EvidencePackage,
+    ExtractedField,
     Finding,
     Hotspot,
     ImageInfo,
@@ -38,6 +39,7 @@ from fraudguard.schemas import (
     PixelForensicsResult,
     PublicResult,
     PublicStatus,
+    ReadStatus,
     ReviewAssessment,
     Severity,
     TimestampAnomaly,
@@ -334,6 +336,15 @@ def _extraction() -> InvoiceExtraction:
         declared_total=Decimal("250001.00"),
         stamps=["مهر داروخانه"],
         handwritten=True,
+        field_metadata={
+            "payable_total": ExtractedField(
+                value_raw="250001.00",
+                value_normalized="250001.00",
+                bbox_normalized=(0.2, 0.7, 0.5, 0.08),
+                read_status=ReadStatus.READABLE,
+                lineage_id="vlm-a-extraction",
+            )
+        },
     )
 
 
@@ -341,7 +352,7 @@ def test_layer3_report_defaults() -> None:
     report = Layer3Report(model="mock-vlm", mock=True)
     assert report.status is LayerStatus.OK
     assert report.extraction is None
-    assert report.narrative_fa is None
+    assert not hasattr(report, "narrative_fa")
     assert report.latency_ms == 0
     assert report.findings == []
 
@@ -355,6 +366,7 @@ def test_layer3_report_defaults() -> None:
     assert extraction.declared_total is None
     assert extraction.stamps == []
     assert extraction.handwritten is False
+    assert extraction.field_metadata == {}
 
     item = InvoiceItem(description="خدمت")
     assert item.quantity is None
@@ -366,7 +378,6 @@ def test_layer3_report_round_trip() -> None:
     report = Layer3Report(
         status=LayerStatus.WARNING,
         extraction=_extraction(),
-        narrative_fa="مهر داروخانه در پایین سند دیده می‌شود.",
         model="mock-vlm",
         mock=True,
         latency_ms=42,
@@ -378,6 +389,10 @@ def test_layer3_report_round_trip() -> None:
     item = restored.extraction.items[0]
     assert item.unit_price == Decimal("125000.50")
     assert restored.extraction.declared_total == Decimal("250001.00")
+    metadata = restored.extraction.field_metadata["payable_total"]
+    assert metadata.read_status is ReadStatus.READABLE
+    assert metadata.bbox_normalized == (0.2, 0.7, 0.5, 0.08)
+    assert metadata.lineage_id == "vlm-a-extraction"
 
 
 def test_layer3_report_accepts_error_without_extraction() -> None:
@@ -385,7 +400,6 @@ def test_layer3_report_accepts_error_without_extraction() -> None:
     restored = Layer3Report.model_validate_json(report.model_dump_json())
     assert restored.status is LayerStatus.ERROR
     assert restored.extraction is None
-    assert restored.narrative_fa is None
 
 
 @pytest.mark.parametrize(
@@ -439,15 +453,87 @@ def test_invoice_item_allows_zero_and_negative_values() -> None:
 def test_layer3_report_dump_json_contains_expected_keys() -> None:
     report = Layer3Report(
         extraction=_extraction(),
-        narrative_fa="روایت",
         model="mock-vlm",
         mock=True,
         latency_ms=5,
     )
     dumped = report.model_dump_json()
     assert '"declared_total":"250001.00"' in dumped
+    assert '"field_metadata"' in dumped
+    assert '"read_status":"READABLE"' in dumped
     assert '"mock":true' in dumped
     assert '"status":"ok"' in dumped
+    assert '"narrative_fa"' not in dumped
+
+
+def test_extracted_field_round_trip_defaults_and_validation() -> None:
+    field = ExtractedField(
+        value_raw="250001.00",
+        value_normalized="250001.00",
+        bbox_normalized=(0.1, 0.2, 0.3, 0.4),
+        read_status=ReadStatus.READABLE,
+        lineage_id="vlm-a-extraction",
+    )
+    restored = ExtractedField.model_validate_json(field.model_dump_json())
+    assert restored == field
+    assert restored.bbox_normalized == (0.1, 0.2, 0.3, 0.4)
+
+    minimal = ExtractedField(
+        read_status=ReadStatus.MISSING,
+        lineage_id="vlm-a-extraction",
+    )
+    assert minimal.value_raw is None
+    assert minimal.value_normalized is None
+    assert minimal.bbox_normalized is None
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"read_status": "UNKNOWN"},
+        {"lineage_id": "  "},
+        {"bbox_normalized": (-0.01, 0.2, 0.3, 0.4)},
+        {"bbox_normalized": (0.2, -0.01, 0.3, 0.4)},
+        {"bbox_normalized": (0.2, 0.2, 0.0, 0.4)},
+        {"bbox_normalized": (0.2, 0.2, 0.3, -0.4)},
+        {"bbox_normalized": (0.8, 0.2, 0.3, 0.4)},
+        {"bbox_normalized": (0.2, 0.8, 0.3, 0.4)},
+        {"bbox_normalized": (float("nan"), 0.2, 0.3, 0.4)},
+        {"extra_field": 1},
+    ],
+)
+def test_extracted_field_rejects_invalid_values(overrides: dict[str, object]) -> None:
+    payload: dict[str, object] = {
+        "value_raw": "x",
+        "value_normalized": "x",
+        "bbox_normalized": (0.1, 0.2, 0.3, 0.4),
+        "read_status": ReadStatus.READABLE,
+        "lineage_id": "vlm-a-extraction",
+    }
+    payload.update(overrides)
+    with pytest.raises(ValidationError):
+        ExtractedField.model_validate(payload)
+
+
+def test_invoice_extraction_validates_field_metadata() -> None:
+    extraction = InvoiceExtraction.model_validate(
+        {
+            "field_metadata": {
+                "payable_total": {
+                    "value_raw": "100",
+                    "value_normalized": "100",
+                    "bbox_normalized": [0.0, 0.0, 1.0, 1.0],
+                    "read_status": "READABLE",
+                    "lineage_id": "vlm-a-extraction",
+                }
+            }
+        }
+    )
+    assert extraction.field_metadata["payable_total"].read_status is ReadStatus.READABLE
+    with pytest.raises(ValidationError):
+        InvoiceExtraction.model_validate({"field_metadata": {" ": {}}})
+    with pytest.raises(ValidationError):
+        InvoiceExtraction.model_validate({"field_metadata": {"x": {"read_status": "BAD"}}})
 
 
 def _analysis_report(**overrides: object) -> AnalysisReport:
@@ -462,7 +548,6 @@ def _analysis_report(**overrides: object) -> AnalysisReport:
         "layer2": Layer2Report(heatmap_path="artifacts/run-1/heatmap.png"),
         "layer3": Layer3Report(
             extraction=_extraction(),
-            narrative_fa="روایت",
             model="mock-vlm",
             mock=True,
             latency_ms=15,

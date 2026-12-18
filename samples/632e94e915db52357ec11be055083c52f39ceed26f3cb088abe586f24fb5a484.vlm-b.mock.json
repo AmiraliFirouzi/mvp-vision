@@ -1,0 +1,11 @@
+{
+  "assessment": "SUSPICIOUS",
+  "summary_fa": "رسید داروخانه با مهر و اقلام دیده می‌شود و رقم مبلغ قابل پرداخت با بقیهٔ ارقام تفاوت ظاهری دارد؛ ناسازگاری مالی نیز با آن هم‌راستاست.",
+  "key_evidence_ids": [
+    "ev-l4-1"
+  ],
+  "conflicts": [],
+  "missing_evidence": [],
+  "recommended_public_action": "UNDER_REVIEW",
+  "recommended_internal_priority": "MEDIUM"
+}

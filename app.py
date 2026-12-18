@@ -1611,8 +1611,8 @@ def render_pipeline_overview_html(report: AnalysisReport) -> str:
         },
         {
             "num": "۴",
-            "title": "VLM-A — استخراج و بازرسی",
-            "desc": "خواندن اقلام و مبالغ، بازرسی بصری، تایپوگرافی نام و خط ارقام",
+            "title": "VLM-A — استخراج",
+            "desc": "خواندن اقلام، مبالغ و field_metadata (بدون تحلیل جعل/بصری)",
             "status": report.layer3.status,
             "vlm": True,
             "meta": _pipeline_meta(
@@ -1636,7 +1636,7 @@ def render_pipeline_overview_html(report: AnalysisReport) -> str:
         {
             "num": "۶",
             "title": "VLM-B — تحلیل نهایی شواهد",
-            "desc": "بررسی جامع شواهد، تضادها و پیشنهاد اولویت برای بازبین",
+            "desc": "تحلیل بصری سند، بررسی جامع شواهد، تضادها و پیشنهاد اولویت",
             "status": vlm_b_status,
             "vlm": True,
             "meta": _pipeline_meta(

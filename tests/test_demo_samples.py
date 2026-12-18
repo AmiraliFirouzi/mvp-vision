@@ -17,7 +17,6 @@ from fraudguard.schemas import (
     MetadataState,
     Severity,
 )
-from fraudguard.vlm.mock import MockVLMClient
 
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLES = ROOT / "samples"
@@ -58,11 +57,12 @@ def _run_sample(name: str, tmp_path: Path) -> AnalysisReport:
         artifacts_dir=tmp_path / "artifacts",
         archive_path=tmp_path / "archive.json",
         vlm_mock_mode=True,
+        vlm_mock_sidecar_dir=SAMPLES,
     )
     return run_analysis(
         AnalysisRequest(file_path=SAMPLES / name),
         settings=settings,
-        client=MockVLMClient(sidecar_dir=SAMPLES),
+        client=None,
         run_id=f"demo-{name[:2]}",
         today=TODAY,
     )
@@ -77,9 +77,29 @@ def test_make_demo_samples_is_reproducible(tmp_path: Path) -> None:
     committed = sorted(path for path in SAMPLES.iterdir() if path.is_file())
     assert sorted(path.name for path in generated) == [path.name for path in committed]
     assert {path.name for path in committed} >= set(SAMPLE_FILES)
-    assert len([p for p in committed if p.name.endswith(".mock.json")]) == 8
+    assert len([p for p in committed if p.name.endswith(".vlm-a.mock.json")]) == 8
+    assert len([p for p in committed if p.name.endswith(".vlm-b.mock.json")]) == 8
+    assert not [
+        p
+        for p in committed
+        if len(p.name) == 64 + len(".mock.json") and p.name.endswith(".mock.json")
+    ]
     for path in committed:
         assert (generated_dir / path.name).read_bytes() == path.read_bytes()
+
+
+def test_mock_replay_is_reproducible_for_public_and_internal_results(
+    tmp_path: Path,
+) -> None:
+    first = _run_sample(PHARMACY, tmp_path / "first")
+    second = _run_sample(PHARMACY, tmp_path / "second")
+
+    assert first.public_result == second.public_result
+    assert first.internal_result == second.internal_result
+    assert first.vlm_review == second.vlm_review
+    assert first.vlm_review is not None
+    assert first.vlm_review.assessment.value == "NO_SIGNIFICANT_SIGNAL"
+    assert first.public_result.status.value == "NO_SIGNIFICANT_SIGNAL"
 
 
 def test_pharmacy_clean_demo_has_no_strong_findings(tmp_path: Path) -> None:
@@ -97,10 +117,13 @@ def test_pharmacy_clean_demo_has_no_strong_findings(tmp_path: Path) -> None:
     assert report.layer4.date_valid is True
     assert report.layer4.findings == []
     assert report.findings == []
-    assert report.public_result.status.value == "TEMPORARILY_UNAVAILABLE"
-    assert report.internal_result.verdict.value == "INCONCLUSIVE"
-    assert "- وضعیت کاربر: موقتاً در دسترس نیست" in report.plain_report_fa
+    assert report.vlm_review is not None
+    assert report.vlm_review.assessment.value == "NO_SIGNIFICANT_SIGNAL"
+    assert report.public_result.status.value == "NO_SIGNIFICANT_SIGNAL"
+    assert report.internal_result.verdict.value == "NO_SIGNIFICANT_SIGNAL"
+    assert "- وضعیت کاربر: بدون نشانهٔ قابل توجه" in report.plain_report_fa
     assert "یافته‌ای ثبت نشد." in report.plain_report_fa
+    assert report.layer3.extraction.field_metadata["payable_total"].read_status.value == "READABLE"
 
 
 def test_auto_repair_edited_demo_is_rejected(tmp_path: Path) -> None:
@@ -124,7 +147,9 @@ def test_auto_repair_edited_demo_is_rejected(tmp_path: Path) -> None:
     assert "- نتیجه داخلی: احتمال بالای تقلب" in report.plain_report_fa
 
 
-def test_hospital_paint_erased_demo_flags_all_three_layers(tmp_path: Path) -> None:
+def test_hospital_paint_erased_demo_moves_visual_review_to_vlm_b(
+    tmp_path: Path,
+) -> None:
     report = _run_sample(HOSPITAL, tmp_path)
 
     assert report.layer3.extraction is not None
@@ -143,12 +168,9 @@ def test_hospital_paint_erased_demo_flags_all_three_layers(tmp_path: Path) -> No
         for finding in report.layer2.findings
     )
 
-    layer3_codes = {finding.code for finding in report.layer3.findings}
-    assert "L3_WHITE_OUT_ERASE" in layer3_codes
-    white_out = next(f for f in report.layer3.findings if f.code == "L3_WHITE_OUT_ERASE")
-    assert white_out.severity is Severity.HIGH
-    assert white_out.layer == 3
-    assert white_out.evidence["location_hint"] == "ستون مبلغ قابل پرداخت"
+    assert report.layer3.findings == []
+    assert report.vlm_review is not None
+    assert "لکهٔ سفید" in report.vlm_review.summary_fa
 
     layer4_codes = {finding.code for finding in report.layer4.findings}
     assert "L4_TOTAL_MISMATCH" in layer4_codes
@@ -161,9 +183,10 @@ def test_hospital_paint_erased_demo_flags_all_three_layers(tmp_path: Path) -> No
 
     assert report.public_result.status.value == "UNDER_REVIEW"
     assert report.internal_result.verdict.value in {"SUSPICIOUS", "HIGH_SUSPICION"}
+    assert report.vlm_review is not None
     assert report.public_result.status.value != "NO_SIGNIFICANT_SIGNAL"
     assert "- وضعیت کاربر: در حال بررسی" in report.plain_report_fa
-    assert "لکه سفید پاک‌کن روی رقم مبلغ" in report.plain_report_fa
+    assert "لکهٔ سفید" in report.vlm_review.summary_fa
     assert "ناحیه" in report.plain_report_fa
 
 
@@ -181,10 +204,11 @@ def test_police_report_demo_is_manual_review(tmp_path: Path) -> None:
     finding = report.layer4.findings[0]
     assert finding.severity is Severity.INFO
     assert finding.evidence["document_type"] == "police_report"
-    assert report.public_result.status.value == "TEMPORARILY_UNAVAILABLE"
-    assert report.internal_result.verdict.value == "INCONCLUSIVE"
+    assert report.public_result.status.value == "UNDER_REVIEW"
+    assert report.internal_result.verdict.value == "SUSPICIOUS"
+    assert report.vlm_review is not None
     assert report.public_result.status.value != "NO_SIGNIFICANT_SIGNAL"
-    assert "- نتیجه داخلی: نتیجه‌گیری نامشخص" in report.plain_report_fa
+    assert "- نتیجه داخلی: مشکوک" in report.plain_report_fa
 
 
 def test_english_general_invoice_demo_has_no_strong_findings(tmp_path: Path) -> None:
@@ -197,8 +221,9 @@ def test_english_general_invoice_demo_has_no_strong_findings(tmp_path: Path) -> 
     assert report.layer4.math_ok is True
     assert report.layer4.findings == []
     assert report.findings == []
-    assert report.public_result.status.value == "TEMPORARILY_UNAVAILABLE"
-    assert report.internal_result.verdict.value == "INCONCLUSIVE"
+    assert report.vlm_review is not None
+    assert report.public_result.status.value == "NO_SIGNIFICANT_SIGNAL"
+    assert report.internal_result.verdict.value == "NO_SIGNIFICANT_SIGNAL"
 
 
 def test_english_role_swap_demo_is_manual_review_not_tampering_mismatch(
@@ -214,8 +239,13 @@ def test_english_role_swap_demo_is_manual_review_not_tampering_mismatch(
     codes = [finding.code for finding in report.findings]
     assert codes == ["L3_AMOUNT_DISAGREEMENT", "L4_PAYMENT_ROLE_SWAP_SUSPECTED"]
     assert "L4_TOTAL_MISMATCH" not in codes
+    assert {finding.code for finding in report.layer3.findings} == {
+        "L3_AMOUNT_DISAGREEMENT"
+    }
+    assert report.vlm_review is not None
+    assert "جابه‌جا" in report.vlm_review.summary_fa
     assert report.public_result.status.value == "UNDER_REVIEW"
-    assert report.internal_result.verdict.value in {"SUSPICIOUS", "HIGH_SUSPICION"}
+    assert report.internal_result.verdict.value == "SUSPICIOUS"
 
 
 def test_whatsapp_digit_tamper_demo_combines_messenger_and_tampering(
@@ -227,33 +257,35 @@ def test_whatsapp_digit_tamper_demo_combines_messenger_and_tampering(
     assert "WhatsApp" in report.layer1.messenger_markers
     assert report.layer3.extraction is not None
     assert report.layer3.extraction.document_type is DocumentType.MEDICAL_PRESCRIPTION
-    codes = [finding.code for finding in report.findings]
-    assert codes == [
-        "L3_DIGIT_TAMPERING",
-        "L4_TOTAL_MISMATCH",
-        "L1_METADATA_STRIPPED_MESSENGER",
-    ]
+    codes = {finding.code for finding in report.findings}
+    assert codes == {"L4_TOTAL_MISMATCH", "L1_METADATA_STRIPPED_MESSENGER"}
+    assert "L3_DIGIT_TAMPERING" not in codes
     messenger = next(
         f for f in report.findings if f.code == "L1_METADATA_STRIPPED_MESSENGER"
     )
     assert messenger.severity is Severity.LOW
+    assert report.vlm_review is not None
+    assert "تفاوت ظاهری" in report.vlm_review.summary_fa
     assert report.public_result.status.value == "UNDER_REVIEW"
     assert report.internal_result.verdict.value == "SUSPICIOUS"
 
 
-def test_medical_certificate_font_mismatch_demo_is_rejected(tmp_path: Path) -> None:
+def test_medical_certificate_font_mismatch_reported_by_vlm_b(
+    tmp_path: Path,
+) -> None:
     report = _run_sample(CERTIFICATE_FONT, tmp_path)
 
     assert report.layer3.extraction is not None
     assert report.layer3.extraction.document_type is DocumentType.MEDICAL_CERTIFICATE
     codes = [finding.code for finding in report.findings]
-    assert codes == ["L3_NAME_FONT_MISMATCH", "L4_NON_FINANCIAL_DOCUMENT"]
-    name_font = next(f for f in report.findings if f.code == "L3_NAME_FONT_MISMATCH")
-    assert name_font.severity is Severity.HIGH
+    assert codes == ["L4_NON_FINANCIAL_DOCUMENT"]
+    assert report.layer3.findings == []
     non_financial = next(
         f for f in report.findings if f.code == "L4_NON_FINANCIAL_DOCUMENT"
     )
     assert non_financial.severity is Severity.INFO
+    assert report.vlm_review is not None
+    assert "فونت" in report.vlm_review.summary_fa
     assert report.layer4.math_ok is True
-    assert report.public_result.status.value == "TEMPORARILY_UNAVAILABLE"
-    assert report.internal_result.verdict.value == "INCONCLUSIVE"
+    assert report.public_result.status.value == "UNDER_REVIEW"
+    assert report.internal_result.verdict.value == "SUSPICIOUS"

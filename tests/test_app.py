@@ -5,6 +5,7 @@ import importlib.util
 import io
 import json
 import os
+import tempfile
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -109,7 +110,15 @@ def _fake_payload() -> str:
                 "stamps": ["مهر داروخانه"],
                 "handwritten": False,
             },
-            "narrative_fa": "مهر فروشنده در پایین سند دیده می‌شود و اقلام چاپی هستند.",
+            "field_metadata": {
+                "payable_total": {
+                    "value_raw": "250000",
+                    "value_normalized": "250000",
+                    "bbox_normalized": [0.2, 0.8, 0.5, 0.08],
+                    "read_status": "READABLE",
+                    "lineage_id": "vlm-a-extraction",
+                }
+            },
         },
         ensure_ascii=False,
     )
@@ -254,12 +263,64 @@ def _run_app(
 
 
 def _write_mock_sidecar(
-    directory: Path, image_bytes: bytes, payload: str | None = None
+    directory: Path,
+    image_bytes: bytes,
+    payload: str | None = None,
+    *,
+    review: dict[str, object] | None = None,
 ) -> None:
     directory.mkdir(parents=True, exist_ok=True)
     digest = hashlib.sha256(image_bytes).hexdigest()
-    (directory / f"{digest}.mock.json").write_text(
+    (directory / f"{digest}.vlm-a.mock.json").write_text(
         payload or _fake_payload(), encoding="utf-8"
+    )
+    from fraudguard.pipeline import run_analysis
+    from fraudguard.policy import _strong_evidence_groups
+    from fraudguard.schemas import AnalysisRequest as _AnalysisRequest
+    from fraudguard.vlm.review_input import stable_review_key
+
+    with tempfile.TemporaryDirectory() as tmp:
+        settings = Settings(
+            _env_file=None,
+            vlm_mock_mode=True,
+            vlm_mock_sidecar_dir=directory,
+            vlm_review_enabled=False,
+            artifacts_dir=Path(tmp) / "artifacts",
+            archive_path=Path(tmp) / "archive.json",
+        )
+        seed = run_analysis(
+            _AnalysisRequest(file_bytes=image_bytes),
+            settings=settings,
+            run_id="seed-ui-sidecar",
+        )
+        package = seed.evidence_package
+        assert package is not None
+        key = stable_review_key(package)
+        if review is None:
+            groups = _strong_evidence_groups(package)
+            if groups:
+                review = {
+                    "assessment": "SUSPICIOUS",
+                    "summary_fa": "شواهد مالی یا متادیتای سند مشکوک است و نیاز به بررسی دارد.",
+                    "key_evidence_ids": [ids[0] for ids in groups.values()],
+                    "conflicts": [],
+                    "missing_evidence": [],
+                    "recommended_public_action": "UNDER_REVIEW",
+                    "recommended_internal_priority": "MEDIUM",
+                }
+            else:
+                review = {
+                    "assessment": "NO_SIGNIFICANT_SIGNAL",
+                    "summary_fa": "در بررسی شواهد و سند نشانهٔ قابل توجهی مشاهده نشد.",
+                    "key_evidence_ids": [],
+                    "conflicts": [],
+                    "missing_evidence": [],
+                    "recommended_public_action": "NO_SIGNIFICANT_SIGNAL",
+                    "recommended_internal_priority": "LOW",
+                }
+    (directory / f"{key}.vlm-b.mock.json").write_text(
+        json.dumps(review, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
     )
 
 
@@ -788,13 +849,13 @@ def test_upload_mock_analyzes_and_renders_verdict_all_reasons_and_lab(
     assert "امتیاز ریسک" not in joined
     assert "تصمیم پیشنهادی" not in joined
     assert "fg-report" in joined
-    assert "نتیجه کلی" in joined
+    assert "شواهد مالی یا متادیتای سند مشکوک است" in joined
     assert "شناسه ادعا" not in joined
     assert "دلایل و یافته‌ها" in joined
 
     for section in (
         "خط لوله تحلیل (از کیفیت تصویر تا VLM-B)",
-        "VLM-A — استخراج و بازرسی",
+        "VLM-A — استخراج",
         "ممیزی قطعی پایتون",
         "VLM-B — تحلیل نهایی شواهد",
         "نواحی مشکوک (hotspots)",
@@ -839,6 +900,10 @@ def test_upload_mock_analyzes_and_renders_verdict_all_reasons_and_lab(
     assert data["public_result"]["status"] == "UNDER_REVIEW"
     assert data["internal_result"]["verdict"] == "SUSPICIOUS"
     assert data["policy_version"] == "policy-v2"
+    assert data["vlm_review"] is not None
+    assert data["vlm_review"]["assessment"] == "SUSPICIOUS"
+    assert data["vlm_review_model"] == "mock-vlm"
+    assert data["vlm_review_mock"] is True
     assert data["layer3"]["mock"] is True
     assert "api_key" not in raw_json
     assert "api_key" not in joined
@@ -882,7 +947,6 @@ def test_claim_amount_mismatch_in_ui_yields_policy_suspicion(
                 "stamps": [],
                 "handwritten": False,
             },
-            "narrative_fa": "سند سالم به نظر می‌رسد.",
         },
         ensure_ascii=False,
     )
@@ -1184,7 +1248,7 @@ def test_lab_tab_renders_injected_report_details_images_and_log(
     joined = _markdown(at)
     for expected in (
         "خط لوله تحلیل (از کیفیت تصویر تا VLM-B)",
-        "VLM-A — استخراج و بازرسی",
+        "VLM-A — استخراج",
         "VLM-B — تحلیل نهایی شواهد",
         "مدل: <span class=\"fg-ltr\">scripted-vlm</span> (شبیه‌سازی)",
         "۲۵۰ میلی‌ثانیه",
@@ -1476,7 +1540,7 @@ def test_pipeline_overview_includes_vlm_a_and_vlm_b_models() -> None:
     html = app.render_pipeline_overview_html(report)
 
     assert "خط لوله" not in html  # cards only; the section title is rendered outside
-    assert "VLM-A — استخراج و بازرسی" in html
+    assert "VLM-A — استخراج" in html
     assert "VLM-B — تحلیل نهایی شواهد" in html
     assert "scripted-vlm" in html
     assert "gemini-x" in html

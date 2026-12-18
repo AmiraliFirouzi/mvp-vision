@@ -1,8 +1,10 @@
-"""Layer 3: VLM-assisted structured extraction and Persian narrative (ADR-003/010).
+"""Layer 3: VLM-A extraction-only pass (updated zero-training plan §6.2).
 
-The VLM only claims what it reads on the document; every calculation is left to
-layer 4. JSON/schema failures trigger at most one repair request, and client or
-parsing failures degrade to ``LayerStatus.ERROR`` instead of raising.
+VLM-A only extracts the structured claim fields and per-field read metadata
+(``field_metadata``). Visual anomaly analysis, typography/font judgement,
+stamp/signature interpretation and the analytical narrative belong to VLM-B.
+Every calculation is left to layer 4; JSON/schema failures trigger at most one
+repair request and client/parsing failures degrade to ``LayerStatus.ERROR``.
 """
 
 from __future__ import annotations
@@ -13,39 +15,37 @@ import logging
 import re
 import time
 from decimal import Decimal
-from pathlib import Path
 from typing import Any
 
-from pydantic import Field
-
-from fraudguard.layers.typography import inspect_identity_typography
-from fraudguard.persian import detect_digit_scripts, parse_money
+from fraudguard.persian import parse_money
 from fraudguard.schemas import (
-    CheckStatus,
+    VLM_A_LINEAGE_ID,
     Finding,
     InvoiceExtraction,
     Layer3Report,
     LayerStatus,
     Severity,
     StrictModel,
-    VisualAnomaly,
 )
 from fraudguard.vlm.base import VLMClient, VLMError
 
 logger = logging.getLogger(__name__)
 
-SYSTEM_PROMPT = """تو بازرس ارشد کشف جعل و کارشناس استخراج دقیق اسناد بیمه هستی.
-تصویر سند را هم برای استخراج ساختاریافته و هم برای بازرسی بصری جرم‌شناسی بررسی کن و فقط یک
-شیء JSON معتبر برگردان؛ هیچ متن دیگری ننویس.
+SCHEMA_REPAIR_LINEAGE_ID = "vlm-a-schema-repair"
+QUALITY_REPAIR_LINEAGE_ID = "vlm-a-quality-repair"
+
+SYSTEM_PROMPT = """تو فقط استخراج‌کنندهٔ دقیق اطلاعات اسناد بیمه هستی؛ نه بازرس جعل، نه تحلیل‌گر بصری
+و نه تایپیست اصلاح‌گر. تصویر سند را فقط برای خواندن و استخراج ساختاریافتهٔ متن و ارقام بررسی کن
+و فقط یک شیء JSON معتبر برگردان؛ هیچ متن دیگری ننویس. هیچ تحلیل جعل، روایت، تفسیر مهر/امضا یا
+حکم بصری تولید نکن.
 
 قاعده طلایی ضدِ تصحیح خودکار (حیاتی):
-«تو بازرس کشف جعل هستی، نه تایپیست اصلاح‌گر! هر رقم را دقیقاً همان‌طور که چاپ یا دست‌کاری شده
-بخوان. اگر رقمی ناقص است (مثلاً 34,000,00 که یک صفرش پاک شده)، هرگز آن را در ذهنت کامل نکن و
-با ستون‌های دیگر هم‌خوان نکن! اگر ضرب تعداد در فی با قیمت کل نمی‌خواند
-(مثلاً 3150000 × 1 = 31,500,000)، هر دو عدد را عیناً همان‌طور که روی کاغذ است ثبت کن تا موتور
-ریاضی مچ جاعل را بگیرد.»
+«هر رقم را دقیقاً همان‌طور که چاپ یا دست‌کاری شده بخوان. اگر رقمی ناقص است (مثلاً 34,000,00
+که یک صفرش پاک شده)، هرگز آن را در ذهنت کامل نکن و با ستون‌های دیگر هم‌خوان نکن! اگر ضرب
+تعداد در فی با قیمت کل نمی‌خواند (مثلاً 3150000 × 1 = 31,500,000)، هر دو عدد را عیناً همان‌طور
+که روی کاغذ است ثبت کن تا موتور ریاضی در لایهٔ بعد آن را بررسی کند.»
 
-ساختار JSON خروجی:
+ساختار JSON خروجی (فقط دو کلید extraction و field_metadata):
 {
   "extraction": {
     "document_type": "یکی از medical_prescription، hospital_bill، medical_certificate،
@@ -78,21 +78,18 @@ SYSTEM_PROMPT = """تو بازرس ارشد کشف جعل و کارشناس اس
                           فقط اگر چاپ شده باشد یا null",
     "payable_total": "مبلغ نهایی قابل پرداخت توسط بیمار یا مشتری به صورت رشته عددی یا null",
     "declared_total": "فقط مبلغ جمع کل چاپ‌شده روی سند به صورت رشته عددی یا null",
-    "stamps": ["مهرها یا امضاهای دیده‌شده روی سند"],
+    "stamps": ["مهرها یا امضاهای دیده‌شده روی سند (فقط متن/توصیف خام، بدون قضاوت اصالت)"],
     "handwritten": false
   },
-  "visual_anomalies": [
-    {
-      "code": "یکی از DIGIT_TAMPERING، WHITE_OUT_ERASE، FONT_MISMATCH، NAME_FONT_MISMATCH،
-               NUMERAL_SCRIPT_INCONSISTENCY، ALIGNMENT_ANOMALY، HANDWRITTEN_ALTERATION،
-               STAMP_SIGNATURE_SUSPICIOUS، PRICE_UNREALISTIC",
-      "severity": "low یا medium یا high (هرگز critical)",
-      "title_fa": "عنوان کوتاه فارسی",
-      "detail_fa": "توضیح دقیق مشاهده بصری بدون هیچ محاسبه عددی",
-      "location_hint": "موقعیت تقریبی روی سند یا null"
+  "field_metadata": {
+    "payable_total": {
+      "value_raw": "مقدار خام خوانده‌شده یا null",
+      "value_normalized": "مقدار نرمال‌شده به صورت رشته یا null",
+      "bbox_normalized": [0.0, 0.0, 0.0, 0.0],
+      "read_status": "یکی از READABLE، UNREADABLE، MISSING، AMBIGUOUS",
+      "lineage_id": "vlm-a-extraction"
     }
-  ],
-  "narrative_fa": "روایت کوتاه فارسی از مشاهدات بصری سند"
+  }
 }
 
 قواعد مهم:
@@ -143,30 +140,21 @@ SYSTEM_PROMPT = """تو بازرس ارشد کشف جعل و کارشناس اس
   را ثبت کن.
 - در نسخه‌های داروخانه، سهم سازمان بیمه‌گر و سهم بیمار هر ردیف را به ترتیب در
   insurance_share و patient_share همان ردیف ثبت کن.
-- فهرست بازرسی بصری اجباری برای visual_anomalies — روی تصویر این موارد را با دقت بگرد:
-  ۱. لکه سفید یا خاکستری ناهمرنگ با کاغذ اطراف اعداد (پاک کردن رقم در Paint یا با لاک
-     غلط‌گیر) → کد WHITE_OUT_ERASE با شدت high.
-  ۲. تفاوت فونت، ضخامت، رنگ یا تراز یک رقم نسبت به ارقام کناری → کد DIGIT_TAMPERING یا
-     FONT_MISMATCH با شدت high؛ برای ناهم‌ترازی ردیف یا ستون → کد ALIGNMENT_ANOMALY.
-  ۳. خط‌خوردگی، بازنویسی یا دست‌کاری دستی روی مبالغ و تاریخ چاپی → کد HANDWRITTEN_ALTERATION
-     با شدت medium یا high.
-  ۴. نامعقول بودن شدید قیمت نسبت به شرح کالا در ایران، یا بی‌ربط بودن اقلام به حوزه بیمه
-     ادعایی → کد PRICE_UNREALISTIC با شدت medium.
-  ۵. مهر یا امضای بریده‌شده یا کپی‌پیست‌شده دیجیتال با حاشیه مستطیلی →
-     کد STAMP_SIGNATURE_SUSPICIOUS با شدت high.
-  ۶. ناهمگونی فونت، ضخامت، اندازه، رنگ یا تراز نام صاحب سند، نام بیمه‌شده یا کد ملی نسبت
-     به بقیه متن سند (مثلاً اسم با فونت متفاوت چاپ یا جای‌گذاری شده) → کد NAME_FONT_MISMATCH
-     با شدت high؛ برای اختلاف تک‌رقم یا چند رقم از FONT_MISMATCH با شدت high استفاده کن.
-  ۷. ناهمگونی خط ارقام در کل سند: همه اعداد چاپ‌شده (مبالغ، تعداد، تاریخ، کد ملی، شماره
-     فاکتور، تلفن و...) باید همگی فارسی یا همگی انگلیسی/عربی باشند؛ اگر بخشی از اعداد با خط
-     متفاوت از اکثریت نوشته شده (مثلاً کد ملی فارسی ولی بقیه اعداد انگلیسی) → کد
-     NUMERAL_SCRIPT_INCONSISTENCY با شدت high و location_hint دقیق.
-- اگر موردی از فهرست بالا دیده نشد، visual_anomalies را خالی [] بگذار.
+- field_metadata را برای فیلدهای مهم پر کن: holder_name، national_id_raw، invoice_number،
+  issue_date_raw، subtotal، payable_total، declared_total (و در صورت وجود discount،
+  tax_and_fees، insurance_share، patient_copay، non_covered_total). برای هر فیلد:
+  * value_raw: رشتهٔ خام خوانده‌شده یا null؛ value_normalized: مقدار نرمال‌شده یا null.
+  * read_status: READABLE اگر مطمئن خوانده شد؛ AMBIGUOUS اگر بین چند خوانش تردید است؛
+    UNREADABLE اگر روی سند هست ولی خوانا نیست؛ MISSING اگر روی سند وجود ندارد.
+  * bbox_normalized: کادر محل فیلد به صورت [x, y, width, height] نرمال‌شده در بازهٔ [0,1]
+    نسبت به ابعاد تصویر؛ اگر مطمئن نیستی null بگذار. هرگز عرض/ارتفاع صفر یا منفی نده و
+    کادر نباید از [0,1] بیرون بزند.
+  * lineage_id: مقدار "vlm-a-extraction" را قرار بده.
+- هیچ فیلد دیگری جز extraction و field_metadata برنگردان؛ تحلیل جعل، تفسیر اصالت مهر/امضا
+  و هر تحلیل بصری ممنوع است و در VLM-B انجام می‌شود.
 - فقط بر اساس مشاهدات واقعی خودت روی تصویر تصمیم بگیر؛ هیچ هشدار، متادیتا یا خروجی
   الگوریتم دیگری به تو داده نشده است و نباید فرض کنی ناحیه‌ای مشکوک است یا ویرایشی رخ داده.
-- narrative_fa فقط مشاهدات بصری و سندی (مهر، دست‌نویس، تناقض ظاهری، وضعیت تاریخ) را
-  بدون هیچ عدد محاسبه‌شده بنویس.
-- خروجی فقط JSON معتبر با سه کلید extraction، narrative_fa و visual_anomalies باشد."""
+- خروجی فقط JSON معتبر با دو کلید extraction و field_metadata باشد."""
 
 _CODE_FENCE = re.compile(r"^```(?:json)?\s*(.*?)\s*```$", re.DOTALL | re.IGNORECASE)
 _MAX_ERROR_CHARS = 300
@@ -187,54 +175,31 @@ _EXTRACTION_MONEY_FIELDS = (
     "non_covered_total",
     "payable_total",
 )
+IMPORTANT_FIELD_NAMES = (
+    "holder_name",
+    "national_id_raw",
+    "invoice_number",
+    "issue_date_raw",
+    "subtotal",
+    "discount",
+    "tax_and_fees",
+    "insurance_share",
+    "patient_copay",
+    "non_covered_total",
+    "payable_total",
+    "declared_total",
+)
 
 
 class _VLMResponse(StrictModel):
+    """VLM-A response contract: extraction only (field metadata merged inside)."""
+
     extraction: InvoiceExtraction
-    narrative_fa: str
-    visual_anomalies: list[VisualAnomaly] = Field(default_factory=list)
 
 
-class _ScriptCheckResponse(StrictModel):
-    national_id_raw: str | None = None
-    invoice_number: str | None = None
-    issue_date_raw: str | None = None
-
-
-_SCRIPT_SYSTEM_PROMPT = (
-    "تو بازرس دقیق اسناد هستی. فقط یک شیء JSON معتبر برگردان؛ هیچ متن دیگری ننویس و "
-    "هیچ رقمی را به خط دیگری تبدیل نکن."
-)
-_SCRIPT_CHECK_PROMPT = """روی تصویر سند، این سه فیلد را پیدا کن و دقیقاً همان رشته‌ای را که با
-همان خط ارقام روی سند چاپ شده (فارسی/عربی/انگلیسی) بنویس. هیچ رقمی را به خط دیگری تبدیل نکن
-و هیچ عددی را حدس نزن؛ اگر فیلدی روی سند نیست یا خوانا نیست null بگذار.
-- کد ملی یا شناسه ملی → national_id_raw
-- شماره فاکتور، نسخه، قبض یا برگه → invoice_number
-- تاریخ درج‌شده روی سند → issue_date_raw
-خروجی فقط یک شیء JSON معتبر:
-{
-  "national_id_raw": "عین رشته چاپ‌شده یا null",
-  "invoice_number": "عین رشته چاپ‌شده یا null",
-  "issue_date_raw": "عین رشته چاپ‌شده یا null"
-}"""
-SYSTEM_PROMPT_VERSION = hashlib.sha256(SYSTEM_PROMPT.encode("utf-8")).hexdigest()[:12]
-SCRIPT_PROMPT_VERSION = hashlib.sha256(
-    (_SCRIPT_SYSTEM_PROMPT + "\n" + _SCRIPT_CHECK_PROMPT).encode("utf-8")
-).hexdigest()[:12]
-_SCRIPT_LABELS_FA: dict[str, str] = {
-    "persian": "فارسی",
-    "arabic": "عربی",
-    "latin": "لاتین",
-}
-
-
-_SEVERITY_BY_NAME: dict[str, Severity] = {
-    "low": Severity.LOW,
-    "medium": Severity.MEDIUM,
-    "high": Severity.HIGH,
-}
 _DOC_TOLERANCE_MIN = Decimal("100")
 _DOC_TOLERANCE_RATE = Decimal("0.005")
+SYSTEM_PROMPT_VERSION = hashlib.sha256(SYSTEM_PROMPT.encode("utf-8")).hexdigest()[:12]
 
 
 def _within_doc_tolerance(diff: Decimal, reference: Decimal) -> bool:
@@ -300,10 +265,7 @@ def _extraction_issues(extraction: InvoiceExtraction) -> list[dict[str, Any]]:
         index
         for index, item in enumerate(items)
         if (item.quantity is None or item.quantity > 0)
-        and (
-            item.unit_price == 0
-            or item.line_total == 0
-        )
+        and (item.unit_price == 0 or item.line_total == 0)
     ]
     if zero_price_indices:
         issues.append(
@@ -406,72 +368,10 @@ def _build_quality_repair_prompt(
         "line_total؛ نقش‌های سطح کل سند را دقیقاً از روی برچسب‌های چاپ‌شده بخوان و سهم بیمه‌گر را "
         "با سهم بیمار جابه‌جا نکن؛ اگر خود سند برچسب‌ها را جابه‌جا چاپ کرده، همان را عیناً ثبت کن؛ "
         "مبلغ payable_total را در patient_copay کپی نکن و اگر ردیف مستقل «سهم بیمار» روی سند نیست "
-        "patient_copay را null بگذار؛ فقط مقادیری را ثبت کن که واقعاً روی سند چاپ شده‌اند.\n"
+        "patient_copay را null بگذار؛ فقط مقادیری را ثبت کن که واقعاً روی سند چاپ شده‌اند و "
+        "field_metadata را هم مطابق مقادیر اصلاح‌شده به‌روزرسانی کن.\n"
         f"پاسخ قبلی:\n{previous}"
     )
-
-
-def _anomaly_key(anomaly: VisualAnomaly) -> tuple[str, str]:
-    return (anomaly.code, (anomaly.location_hint or "").strip())
-
-
-def _merge_visual_anomalies(
-    previous: list[VisualAnomaly], repaired: list[VisualAnomaly]
-) -> list[VisualAnomaly]:
-    """Keep earlier visual evidence and append only genuinely new anomalies.
-
-    Repair responses replace the extraction, but they must never silently drop
-    visual findings from the earlier valid response (zero-training plan §12.3).
-    Duplicate ``(code, location_hint)`` entries keep the earlier observation.
-    """
-    merged = list(previous)
-    seen = {_anomaly_key(anomaly) for anomaly in previous}
-    for anomaly in repaired:
-        key = _anomaly_key(anomaly)
-        if key in seen:
-            continue
-        seen.add(key)
-        merged.append(anomaly)
-    return merged
-
-
-def _salvage_visual_anomalies(text: str) -> list[VisualAnomaly]:
-    """Best-effort per-item validation of visual anomalies from an invalid response."""
-    try:
-        payload = json.loads(_strip_code_fence(text))
-    except (ValueError, TypeError):
-        return []
-    if not isinstance(payload, dict):
-        return []
-    raw_anomalies = payload.get("visual_anomalies")
-    if not isinstance(raw_anomalies, list):
-        return []
-    salvaged: list[VisualAnomaly] = []
-    for item in raw_anomalies:
-        try:
-            salvaged.append(VisualAnomaly.model_validate(item))
-        except ValueError:
-            continue
-    return _merge_visual_anomalies([], salvaged)
-
-
-def _visual_findings(anomalies: list[VisualAnomaly]) -> list[Finding]:
-    findings: list[Finding] = []
-    for anomaly in anomalies:
-        evidence: dict[str, object] = {"anomaly_code": anomaly.code}
-        if anomaly.location_hint:
-            evidence["location_hint"] = anomaly.location_hint
-        findings.append(
-            Finding(
-                code=f"L3_{anomaly.code}",
-                severity=_SEVERITY_BY_NAME[anomaly.severity],
-                title_fa=anomaly.title_fa,
-                detail_fa=anomaly.detail_fa,
-                evidence=evidence,
-                layer=3,
-            )
-        )
-    return findings
 
 
 def _trace_call(
@@ -496,100 +396,22 @@ def _trace_call(
     trace.append(entry)
 
 
-def _parse_script_check(text: str) -> _ScriptCheckResponse:
-    return _ScriptCheckResponse.model_validate(json.loads(_strip_code_fence(text)))
-
-
-def _digit_script_finding(
-    image_bytes: bytes,
-    *,
-    client: VLMClient,
-    mime_type: str,
-    trace: list[dict[str, object]] | None = None,
-) -> tuple[CheckStatus, list[Finding]]:
-    """Independent focused check of raw digit scripts on the document image.
-
-    Guards against the main extraction silently normalizing all raw fields to
-    one digit script (e.g. converting Latin invoice/date digits to Persian).
-    Returns ``(status, findings)`` so a failed pass is not confused with a clean
-    one (ADR-054).
-    """
-    try:
-        raw = client.complete(
-            image_bytes=image_bytes,
-            mime_type=mime_type,
-            system_prompt=_SCRIPT_SYSTEM_PROMPT,
-            user_prompt=_SCRIPT_CHECK_PROMPT,
-        )
-    except Exception as exc:
-        _trace_call(trace, "digit_scripts", client, error=exc)
-        logger.warning("digit script pass skipped (%s): %s", client.model, exc)
-        return CheckStatus.ERROR, []
-    _trace_call(trace, "digit_scripts", client, response=raw)
-    try:
-        parsed = _parse_script_check(raw)
-    except (ValueError, TypeError) as exc:
-        logger.warning("digit script pass response invalid (%s): %s", client.model, exc)
-        return CheckStatus.ERROR, []
-    fields: dict[str, str] = {}
-    field_scripts: dict[str, list[str]] = {}
-    for field_name in ("national_id_raw", "invoice_number", "issue_date_raw"):
-        value = getattr(parsed, field_name)
-        if not isinstance(value, str) or not value.strip():
-            continue
-        scripts = detect_digit_scripts(value)
-        if not scripts:
-            continue
-        fields[field_name] = value.strip()
-        field_scripts[field_name] = sorted(scripts)
-    if not field_scripts:
-        return CheckStatus.NOT_APPLICABLE, []
-    all_scripts = sorted(
-        {script for scripts in field_scripts.values() for script in scripts}
-    )
-    if len(all_scripts) <= 1:
-        return CheckStatus.PASSED, []
-    description = "، ".join(
-        f"{field_name}={_SCRIPT_LABELS_FA[script]}"
-        for field_name, scripts in field_scripts.items()
-        for script in scripts
-    )
-    finding = Finding(
-        code="L3_NUMERAL_SCRIPT_INCONSISTENCY",
-        severity=Severity.HIGH,
-        title_fa="ناهمگونی خط ارقام در فیلدهای سند",
-        detail_fa=(
-            "در پاس مستقل بررسی خط ارقام، ارقام فیلدهای خام سند یکدست نیستند "
-            f"({description})؛ استفاده هم‌زمان از خطوط مختلف ارقام می‌تواند نشانه "
-            "دست‌کاری یا جای‌گذاری ناسازگار باشد."
-        ),
-        evidence={
-            "source": "digit_script_pass",
-            "field_scripts": field_scripts,
-            "fields": fields,
-            "scripts": all_scripts,
-        },
-        layer=3,
-    )
-    return CheckStatus.FOUND, [finding]
-
-
 def analyze(
     image_bytes: bytes,
     *,
     client: VLMClient,
     context: str | None = None,
     mime_type: str = "image/jpeg",
-    typography_check: bool = False,
-    script_check: bool = False,
     trace: list[dict[str, object]] | None = None,
-    artifact_dir: Path | str | None = None,
 ) -> Layer3Report:
-    """Run the neutral VLM-A extraction/inspection call; soft-fail after one repair.
+    """Run the extraction-only VLM-A call; soft-fail after at most one repair.
 
     ``context`` is intentionally ignored so classical layer warnings never reach
-    the extraction prompt (zero-training plan §6.1/§6.4).
+    the extraction prompt (zero-training plan §6.1/§6.4). Visual anomalies,
+    typography/font judgement, stamp/signature interpretation and narrative are
+    intentionally absent from this layer and belong to VLM-B.
     """
+    del context
     if not image_bytes:
         raise ValueError("image_bytes must not be empty")
 
@@ -597,7 +419,6 @@ def analyze(
     user_prompt = _build_user_prompt()
     parsed: _VLMResponse | None = None
     valid_raw: str | None = None
-    salvaged_anomalies: list[VisualAnomaly] = []
     try:
         raw = client.complete(
             image_bytes=image_bytes,
@@ -613,10 +434,9 @@ def analyze(
         _trace_call(trace, "main", client, response=raw)
     if raw is not None:
         try:
-            parsed = _parse_response(raw)
+            parsed = _parse_response(raw, lineage_id=VLM_A_LINEAGE_ID)
             valid_raw = raw
         except ValueError as exc:
-            salvaged_anomalies = _salvage_visual_anomalies(raw)
             logger.warning(
                 "VLM response invalid (%s): %s; requesting one repair", client.model, exc
             )
@@ -634,32 +454,26 @@ def analyze(
             else:
                 _trace_call(trace, "repair", client, response=raw_retry)
                 try:
-                    parsed = _parse_response(raw_retry)
+                    parsed = _parse_response(
+                        raw_retry, lineage_id=SCHEMA_REPAIR_LINEAGE_ID
+                    )
                     valid_raw = raw_retry
                 except ValueError as retry_exc:
                     logger.error(
-                        "VLM repair response still invalid (%s): %s", client.model, retry_exc
+                        "VLM repair response still invalid (%s): %s",
+                        client.model,
+                        retry_exc,
                     )
-
-    if parsed is not None and salvaged_anomalies:
-        parsed = parsed.model_copy(
-            update={
-                "visual_anomalies": _merge_visual_anomalies(
-                    salvaged_anomalies, parsed.visual_anomalies
-                )
-            }
-        )
 
     if parsed is None:
         latency_ms = max(0, int(round((time.monotonic() - started) * 1000.0)))
         return Layer3Report(
             status=LayerStatus.ERROR,
             extraction=None,
-            narrative_fa=None,
             model=client.model,
             mock=client.is_mock,
             latency_ms=latency_ms,
-            findings=_visual_findings(salvaged_anomalies),
+            findings=[],
         )
     unresolved_issues: list[dict[str, Any]] = _extraction_issues(parsed.extraction)
     if unresolved_issues and valid_raw is not None:
@@ -686,105 +500,38 @@ def analyze(
         else:
             _trace_call(trace, "quality_repair", client, response=raw_retry)
             try:
-                retry_parsed = _parse_response(raw_retry)
+                retry_parsed = _parse_response(
+                    raw_retry, lineage_id=QUALITY_REPAIR_LINEAGE_ID
+                )
             except ValueError as retry_exc:
                 logger.error(
-                    "VLM quality repair response invalid (%s): %s", client.model, retry_exc
+                    "VLM quality repair response invalid (%s): %s",
+                    client.model,
+                    retry_exc,
                 )
             else:
                 retry_issues = _extraction_issues(retry_parsed.extraction)
                 if len(retry_issues) <= len(unresolved_issues):
-                    parsed = retry_parsed.model_copy(
-                        update={
-                            "visual_anomalies": _merge_visual_anomalies(
-                                parsed.visual_anomalies, retry_parsed.visual_anomalies
-                            )
-                        }
-                    )
+                    parsed = retry_parsed
                     unresolved_issues = retry_issues
-    findings = _visual_findings(parsed.visual_anomalies)
-    if unresolved_issues:
-        findings.append(_quality_finding(unresolved_issues))
-    subcheck_status: dict[str, CheckStatus] = {}
-    if any(finding.code == "L3_NUMERAL_SCRIPT_INCONSISTENCY" for finding in findings):
-        subcheck_status["digit_scripts"] = CheckStatus.FOUND
-    elif not script_check:
-        subcheck_status["digit_scripts"] = CheckStatus.SKIPPED
-    else:
-        raw_field_count = sum(
-            1
-            for value in (
-                parsed.extraction.national_id_raw,
-                parsed.extraction.invoice_number,
-                parsed.extraction.issue_date_raw,
-            )
-            if isinstance(value, str) and value.strip()
-        )
-        if raw_field_count < 2:
-            subcheck_status["digit_scripts"] = CheckStatus.NOT_APPLICABLE
-        else:
-            try:
-                script_status, script_findings = _digit_script_finding(
-                    image_bytes,
-                    client=client,
-                    mime_type=mime_type,
-                    trace=trace,
-                )
-            except Exception:
-                logger.exception("digit script inspection failed; continuing without it")
-                script_status, script_findings = CheckStatus.ERROR, []
-            subcheck_status["digit_scripts"] = script_status
-            findings.extend(script_findings)
-    holder_name = parsed.extraction.holder_name
-    if any(finding.code == "L3_NAME_FONT_MISMATCH" for finding in findings):
-        subcheck_status["typography"] = CheckStatus.FOUND
-    elif not typography_check:
-        subcheck_status["typography"] = CheckStatus.SKIPPED
-    elif not (isinstance(holder_name, str) and holder_name.strip()):
-        subcheck_status["typography"] = CheckStatus.NOT_APPLICABLE
-    else:
-        try:
-            typography_status, extra_findings = inspect_identity_typography(
-                image_bytes,
-                client=client,
-                trace=trace,
-                artifact_dir=(
-                    Path(artifact_dir) / "typography"
-                    if artifact_dir is not None
-                    else None
-                ),
-            )
-        except Exception:
-            logger.exception("typography inspection failed; continuing without it")
-            typography_status, extra_findings = CheckStatus.ERROR, []
-        subcheck_status["typography"] = typography_status
-        for finding in extra_findings:
-            if all(existing.code != finding.code for existing in findings):
-                findings.append(finding)
+    findings = [_quality_finding(unresolved_issues)] if unresolved_issues else []
     latency_ms = max(0, int(round((time.monotonic() - started) * 1000.0)))
     return Layer3Report(
         status=LayerStatus.OK,
         extraction=parsed.extraction,
-        narrative_fa=parsed.narrative_fa,
         model=client.model,
         mock=client.is_mock,
         latency_ms=latency_ms,
         findings=findings,
-        subcheck_status=subcheck_status,
+        subcheck_status={},
     )
 
 
-def _build_user_prompt(context: str | None = None) -> str:
-    """Build the neutral VLM-A user prompt.
-
-    ``context`` is accepted only for backward compatibility and is intentionally
-    ignored: classical warnings/evidence summaries must never be shown to the
-    extraction call to avoid confirmation bias (zero-training plan §6.1/§6.4).
-    """
-    del context
+def _build_user_prompt() -> str:
+    """Build the neutral extraction-only VLM-A user prompt."""
     return (
-        "تصویر سند بیمه را برای استخراج دقیق ارقام و بررسی ساختاریافته و بصری مطابق طرح "
-        "JSON بررسی کن و فقط شیء JSON خواسته‌شده را برگردان."
+        "تصویر سند بیمه را فقط برای استخراج دقیق ساختاریافتهٔ متن و ارقام و پر کردن "
+        "field_metadata مطابق طرح JSON بررسی کن و فقط شیء JSON خواسته‌شده را برگردان."
     )
 
 
@@ -818,15 +565,57 @@ def _normalize_money_value(value: object) -> object:
     return value
 
 
-def _normalize_money_payload(payload: object) -> object:
-    """Normalize VLM-returned numeric strings before Pydantic validation (ADR-028)."""
+def _string_or_none(value: object) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        return value
+    return str(value)
+
+
+def _normalize_field_metadata(
+    entry: object, *, lineage_id: str
+) -> object:
+    if not isinstance(entry, dict):
+        return entry
+    normalized = dict(entry)
+    normalized["value_raw"] = _string_or_none(normalized.get("value_raw"))
+    normalized["value_normalized"] = _string_or_none(
+        normalized.get("value_normalized")
+    )
+    # Lineage is assigned by the server, never trusted from the model output.
+    normalized["lineage_id"] = lineage_id
+    return normalized
+
+
+def _normalize_response_payload(payload: object, *, lineage_id: str) -> object:
+    """Normalize money strings and merge top-level/nested field_metadata."""
     if not isinstance(payload, dict):
         return payload
     normalized = dict(payload)
+    top_metadata = normalized.get("field_metadata")
+    if top_metadata is not None and not isinstance(top_metadata, dict):
+        return normalized
+    if isinstance(top_metadata, dict):
+        normalized.pop("field_metadata", None)
     extraction = normalized.get("extraction")
     if not isinstance(extraction, dict):
         return normalized
     extraction = dict(extraction)
+    nested_metadata = extraction.get("field_metadata")
+    if nested_metadata is not None and not isinstance(nested_metadata, dict):
+        normalized["extraction"] = extraction
+        return normalized
+    merged_metadata: dict[object, object] = {}
+    if isinstance(nested_metadata, dict):
+        merged_metadata.update(nested_metadata)
+    if isinstance(top_metadata, dict):
+        merged_metadata.update(top_metadata)
+    if merged_metadata or "field_metadata" in extraction or isinstance(top_metadata, dict):
+        extraction["field_metadata"] = {
+            field_name: _normalize_field_metadata(entry, lineage_id=lineage_id)
+            for field_name, entry in merged_metadata.items()
+        }
     for field_name in _EXTRACTION_MONEY_FIELDS:
         if field_name in extraction:
             extraction[field_name] = _normalize_money_value(extraction[field_name])
@@ -845,6 +634,7 @@ def _normalize_money_payload(payload: object) -> object:
     return normalized
 
 
-def _parse_response(text: str) -> _VLMResponse:
-    payload = _normalize_money_payload(json.loads(_strip_code_fence(text)))
-    return _VLMResponse.model_validate(payload)
+def _parse_response(text: str, *, lineage_id: str) -> _VLMResponse:
+    payload = json.loads(_strip_code_fence(text))
+    normalized = _normalize_response_payload(payload, lineage_id=lineage_id)
+    return _VLMResponse.model_validate(normalized)

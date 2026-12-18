@@ -76,7 +76,15 @@ def _payload() -> str:
                 "stamps": ["مهر داروخانه"],
                 "handwritten": False,
             },
-            "narrative_fa": "مهر فروشنده در پایین سند دیده می‌شود.",
+            "field_metadata": {
+                "payable_total": {
+                    "value_raw": "250001.00",
+                    "value_normalized": "250001.00",
+                    "bbox_normalized": [0.2, 0.8, 0.5, 0.08],
+                    "read_status": "READABLE",
+                    "lineage_id": "vlm-a-extraction",
+                }
+            },
         },
         ensure_ascii=False,
     )
@@ -202,11 +210,8 @@ def test_public_analysis_returns_only_public_result_and_internal_report(
     assert internal["total_duration_ms"] == sum(report["durations_ms"].values())
     assert report["source_document_id"] == hashlib.sha256(image_bytes).hexdigest()
     assert report["policy_version"] == "policy-v2"
-    assert set(report["prompt_versions"]) >= {
+    assert set(report["prompt_versions"]) == {
         "vlm_a_extraction",
-        "vlm_a_digit_scripts",
-        "typography_locator",
-        "typography_comparator",
         "vlm_b_review",
     }
     assert all(

@@ -79,7 +79,7 @@ def test_mock_client_without_sidecar_dir_raises_vlm_error() -> None:
 def test_mock_client_missing_sidecar_raises_vlm_error(tmp_path: Path) -> None:
     client = MockVLMClient(sidecar_dir=tmp_path)
 
-    with pytest.raises(VLMError, match="not found"):
+    with pytest.raises(VLMError, match="vlm-a.*not found"):
         _complete_mock(client, b"no-sidecar-for-this-image")
 
 
@@ -88,28 +88,110 @@ def test_mock_client_metadata() -> None:
     custom = MockVLMClient(model="custom-mock")
     assert isinstance(default, VLMClient)
     assert default.model == "mock-vlm"
+    assert default.role == "a"
     assert default.is_mock is True
     assert custom.model == "custom-mock"
     assert custom.is_mock is True
+    with pytest.raises(ValueError, match="role"):
+        MockVLMClient(role="c")
 
 
 def test_mock_client_sidecar_is_returned_verbatim(tmp_path: Path) -> None:
     image_bytes = b"sidecar-image"
     digest = hashlib.sha256(image_bytes).hexdigest()
-    sidecar_text = '{"extraction": "from-sidecar", "narrative_fa": "متن کنار"}'
-    (tmp_path / f"{digest}.mock.json").write_text(sidecar_text, encoding="utf-8")
+    sidecar_text = '{"extraction": "from-sidecar", "field_metadata": {}}'
+    (tmp_path / f"{digest}.vlm-a.mock.json").write_text(
+        sidecar_text, encoding="utf-8"
+    )
 
     client = MockVLMClient(sidecar_dir=tmp_path)
     assert _complete_mock(client, image_bytes) == sidecar_text
 
 
+def test_mock_client_does_not_fall_back_to_legacy_sidecar(tmp_path: Path) -> None:
+    image_bytes = b"legacy-image"
+    digest = hashlib.sha256(image_bytes).hexdigest()
+    (tmp_path / f"{digest}.mock.json").write_text("{}", encoding="utf-8")
+
+    with pytest.raises(VLMError, match="not found"):
+        _complete_mock(MockVLMClient(sidecar_dir=tmp_path), image_bytes)
+
+
+def test_mock_client_role_b_uses_analysis_id_or_stable_review_key(
+    tmp_path: Path,
+) -> None:
+    payload = {
+        "analysis_id": "run-b-1",
+        "image_quality": {"is_blurry": False},
+        "classical_evidence": [],
+        "audit_checks": [],
+        "missing_checks": [],
+        "analysis_coverage": 1.0,
+        "archive_matches": [],
+    }
+    prompt = (
+        "بستهٔ شواهد:\n"
+        + json.dumps(payload, ensure_ascii=False, indent=2)
+        + "\nپنل‌ها: original"
+    )
+    client = MockVLMClient(sidecar_dir=tmp_path, role="b")
+    a_digest = hashlib.sha256(b"anything").hexdigest()
+    (tmp_path / f"{a_digest}.vlm-a.mock.json").write_text("A", encoding="utf-8")
+    with pytest.raises(VLMError, match="vlm-b sidecar not found"):
+        client.complete(
+            image_bytes=b"anything",
+            mime_type="image/png",
+            system_prompt="sys",
+            user_prompt=prompt,
+        )
+
+    (tmp_path / "run-b-1.vlm-b.mock.json").write_text("B-by-id", encoding="utf-8")
+    assert (
+        client.complete(
+            image_bytes=b"different-png-bytes",
+            mime_type="image/png",
+            system_prompt="sys",
+            user_prompt=prompt,
+        )
+        == "B-by-id"
+    )
+
+    (tmp_path / "run-b-1.vlm-b.mock.json").unlink()
+    from fraudguard.vlm.review_input import review_key_from_payload
+
+    stable_key = review_key_from_payload(payload)
+    (tmp_path / f"{stable_key}.vlm-b.mock.json").write_text(
+        "B-by-content", encoding="utf-8"
+    )
+    assert (
+        client.complete(
+            image_bytes=b"other-png-bytes",
+            mime_type="image/png",
+            system_prompt="sys",
+            user_prompt=prompt,
+        )
+        == "B-by-content"
+    )
+
+
+def test_mock_client_role_b_requires_review_package_in_prompt(tmp_path: Path) -> None:
+    client = MockVLMClient(sidecar_dir=tmp_path, role="b")
+    with pytest.raises(VLMError, match="review package JSON"):
+        client.complete(
+            image_bytes=b"png",
+            mime_type="image/png",
+            system_prompt="sys",
+            user_prompt="no json here",
+        )
+
+
 def test_mock_client_sidecar_read_error_raises_vlm_error(tmp_path: Path) -> None:
     image_bytes = b"broken-sidecar"
     digest = hashlib.sha256(image_bytes).hexdigest()
-    (tmp_path / f"{digest}.mock.json").mkdir()
+    (tmp_path / f"{digest}.vlm-a.mock.json").mkdir()
 
     client = MockVLMClient(sidecar_dir=tmp_path)
-    with pytest.raises(VLMError):
+    with pytest.raises(VLMError, match="cannot read"):
         _complete_mock(client, image_bytes)
 
 
@@ -235,7 +317,53 @@ def test_factory_mock_role_clients_share_sidecar(tmp_path: Path) -> None:
     assert isinstance(client_b, MockVLMClient)
     assert client_a is not client_b
     assert client_a.model == client_b.model == "mock-vlm"
+    assert client_a.role == "a"
+    assert client_b.role == "b"
     assert client_a.sidecar_dir == client_b.sidecar_dir == tmp_path
+
+
+def test_factory_mock_roles_can_return_different_responses(tmp_path: Path) -> None:
+    settings = Settings(
+        _env_file=None,
+        vlm_mock_mode=True,
+        vlm_mock_sidecar_dir=tmp_path,
+    )
+    client_a, client_b = build_vlm_clients(settings)
+    image_bytes = b"source-sha-image"
+    digest = hashlib.sha256(image_bytes).hexdigest()
+    (tmp_path / f"{digest}.vlm-a.mock.json").write_text("A-response", encoding="utf-8")
+    review_payload = {
+        "analysis_id": "run-role-test",
+        "image_quality": {},
+        "classical_evidence": [],
+        "audit_checks": [],
+        "missing_checks": [],
+        "analysis_coverage": 1.0,
+        "archive_matches": [],
+    }
+    (tmp_path / "run-role-test.vlm-b.mock.json").write_text(
+        "B-response", encoding="utf-8"
+    )
+    prompt = json.dumps(review_payload, ensure_ascii=False)
+
+    assert (
+        client_a.complete(
+            image_bytes=image_bytes,
+            mime_type="image/jpeg",
+            system_prompt="sys-a",
+            user_prompt="usr-a",
+        )
+        == "A-response"
+    )
+    assert (
+        client_b.complete(
+            image_bytes=b"sheet-png",
+            mime_type="image/png",
+            system_prompt="sys-b",
+            user_prompt=prompt,
+        )
+        == "B-response"
+    )
 
 
 def test_factory_real_rejects_incomplete_settings() -> None:

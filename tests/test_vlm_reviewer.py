@@ -114,6 +114,16 @@ def test_review_system_prompt_contains_ten_rules_and_contract() -> None:
     assert "همهٔ محورهای اصلی شواهد" in VLM_B_SYSTEM_PROMPT
     assert "آستانه‌ها" in VLM_B_SYSTEM_PROMPT
     assert "دور زدن" in VLM_B_SYSTEM_PROMPT
+    # Visual inspection moved from VLM-A to VLM-B after the 2026-12-18 plan update.
+    assert "تحلیل بصری" in VLM_B_SYSTEM_PROMPT
+    assert "VLM-A فقط استخراج" in VLM_B_SYSTEM_PROMPT
+    assert "لکه سفید" in VLM_B_SYSTEM_PROMPT
+    assert "تایپوگرافی" in VLM_B_SYSTEM_PROMPT
+    assert "مهر و امضا" in VLM_B_SYSTEM_PROMPT
+    assert "دست‌نویس" in VLM_B_SYSTEM_PROMPT
+    assert "ناهمگونی خط ارقام" in VLM_B_SYSTEM_PROMPT
+    assert "field_metadata" in VLM_B_SYSTEM_PROMPT
+    assert "CROP" in VLM_B_SYSTEM_PROMPT
     for value in (
         "NO_SIGNIFICANT_SIGNAL",
         "SUSPICIOUS",

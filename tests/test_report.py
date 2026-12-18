@@ -79,7 +79,6 @@ def _layer2(
 def _layer3(
     *,
     status: LayerStatus = LayerStatus.OK,
-    narrative_fa: str | None = None,
     findings: list[Finding] | None = None,
     extraction: InvoiceExtraction | None = None,
     subcheck_status: dict[str, CheckStatus] | None = None,
@@ -87,7 +86,6 @@ def _layer3(
     return Layer3Report(
         status=status,
         extraction=extraction,
-        narrative_fa=narrative_fa,
         model="mock-vlm",
         mock=True,
         findings=findings or [],
@@ -243,7 +241,7 @@ def test_mismatch_dates_and_persian_number_formatting() -> None:
 
 def test_missing_audit_values_and_vlm_error_noted() -> None:
     report = _compose(
-        layer3=_layer3(status=LayerStatus.ERROR, narrative_fa=None),
+        layer3=_layer3(status=LayerStatus.ERROR),
         layer4=_layer4(
             status=LayerStatus.SKIPPED,
             math_ok=None,
@@ -425,17 +423,10 @@ def test_finding_lines_include_humanized_labels_location_and_audit_details() -> 
     assert humanize_identifiers_fa("insurance_share") == "سهم بیمه‌گر"
 
 
-def test_narrative_section_only_when_present() -> None:
-    narrative = "مهر فروشنده کج چاپ شده و تاریخ دست‌نویس به نظر می‌رسد."
-    report = _compose(layer3=_layer3(narrative_fa=narrative))
-    assert (
-        "مشاهدات بصری اولیهٔ VLM-A (توصیفی؛ فهرست کامل یافته‌ها در بخش «یافته‌ها» است):\n"
-        + narrative
-        in report
-    )
-
-    blank = _compose(layer3=_layer3(narrative_fa="  \n  "))
-    assert "مشاهدات بصری اولیهٔ VLM-A" not in blank
+def test_plain_report_has_no_vlm_a_narrative_section() -> None:
+    report = _compose(layer3=_layer3())
+    assert "مشاهدات بصری اولیهٔ VLM-A" not in report
+    assert not hasattr(Layer3Report(model="m", mock=True), "narrative_fa")
 
 
 @pytest.mark.parametrize(
@@ -521,7 +512,7 @@ def test_compose_is_deterministic_and_does_not_mutate_inputs() -> None:
     layer0 = _layer0(findings=[_finding(Severity.LOW, 0)])
     layer1 = _layer1(findings=[_finding(Severity.MEDIUM, 1)])
     layer2 = _layer2()
-    layer3 = _layer3(narrative_fa="مشاهده آزمایشی")
+    layer3 = _layer3()
     layer4 = _layer4(
         findings=[_finding(Severity.HIGH, 4)],
         math_ok=False,

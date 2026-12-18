@@ -1,4 +1,6 @@
-"""Tests for layer 3 VLM analysis (no network; mock or scripted clients)."""
+"""Tests for extraction-only VLM-A analysis (no network; mock or scripted clients)."""
+
+from __future__ import annotations
 
 import hashlib
 import json
@@ -6,13 +8,17 @@ from pathlib import Path
 
 import pytest
 
-from fraudguard.layers.layer3_vlm import SYSTEM_PROMPT, analyze
+from fraudguard.layers.layer3_vlm import (
+    QUALITY_REPAIR_LINEAGE_ID,
+    SYSTEM_PROMPT,
+    analyze,
+)
 from fraudguard.schemas import (
-    CheckStatus,
+    VLM_A_LINEAGE_ID,
     InvoiceExtraction,
     Layer3Report,
     LayerStatus,
-    Severity,
+    ReadStatus,
 )
 from fraudguard.vlm.base import VLMClient, VLMError
 from fraudguard.vlm.mock import MockVLMClient
@@ -45,52 +51,91 @@ class _ScriptedClient(VLMClient):
         item = self._responses[len(self.calls) - 1]
         if isinstance(item, Exception):
             raise item
-        return item
+        return str(item)
 
 
-def _valid_payload(narrative: str = "مهر فروشنده در پایین سند دیده می‌شود.") -> str:
-    return json.dumps(
-        {
-            "extraction": {
-                "vendor_name": "داروخانه نمونه",
-                "invoice_number": "A-123",
-                "issue_date_raw": "1405/09/26",
-                "items": [
-                    {
-                        "description": "قرص استامینوفن",
-                        "quantity": "2",
-                        "unit_price": "125000.50",
-                        "line_total": "250001.00",
-                    }
-                ],
-                "declared_total": "250001.00",
-                "stamps": ["مهر داروخانه"],
-                "handwritten": False,
-            },
-            "narrative_fa": narrative,
+def _extraction_dict(**overrides: object) -> dict[str, object]:
+    payload: dict[str, object] = {
+        "vendor_name": "داروخانه نمونه",
+        "invoice_number": "A-123",
+        "issue_date_raw": "1405/09/26",
+        "items": [
+            {
+                "description": "قرص استامینوفن",
+                "quantity": "2",
+                "unit_price": "125000.50",
+                "line_total": "250001.00",
+            }
+        ],
+        "declared_total": "250001.00",
+        "stamps": ["مهر داروخانه"],
+        "handwritten": False,
+    }
+    payload.update(overrides)
+    return payload
+
+
+def _field_metadata(**overrides: object) -> dict[str, object]:
+    payload: dict[str, object] = {
+        "payable_total": {
+            "value_raw": "250001.00",
+            "value_normalized": "250001.00",
+            "bbox_normalized": [0.2, 0.7, 0.5, 0.08],
+            "read_status": "READABLE",
+            "lineage_id": "vlm-a-extraction",
         },
-        ensure_ascii=False,
-    )
+        "issue_date_raw": {
+            "value_raw": "1405/09/26",
+            "value_normalized": "1405/09/26",
+            "bbox_normalized": None,
+            "read_status": "READABLE",
+            "lineage_id": "vlm-a-extraction",
+        },
+    }
+    payload.update(overrides)
+    return payload
 
 
-def test_analyze_with_mock_client_succeeds(tmp_path: Path) -> None:
+def _valid_payload(
+    *,
+    extraction: dict[str, object] | None = None,
+    field_metadata: dict[str, object] | None = None,
+) -> str:
+    payload: dict[str, object] = {
+        "extraction": extraction or _extraction_dict(),
+        "field_metadata": field_metadata or _field_metadata(),
+    }
+    return json.dumps(payload, ensure_ascii=False)
+
+
+def test_analyze_with_mock_client_reads_role_a_sidecar(tmp_path: Path) -> None:
     image_bytes = b"mock-image"
     digest = hashlib.sha256(image_bytes).hexdigest()
-    (tmp_path / f"{digest}.mock.json").write_text(
+    (tmp_path / f"{digest}.vlm-a.mock.json").write_text(
         _valid_payload(), encoding="utf-8"
     )
 
-    report = analyze(image_bytes, client=MockVLMClient(sidecar_dir=tmp_path))
+    report = analyze(
+        image_bytes,
+        client=MockVLMClient(sidecar_dir=tmp_path, role="a"),
+    )
 
     assert report.status is LayerStatus.OK
     assert isinstance(report.extraction, InvoiceExtraction)
     assert report.extraction.items
-    assert report.narrative_fa
-    assert not any(ch.isdigit() for ch in report.narrative_fa)
+    assert report.extraction.field_metadata["payable_total"].read_status is (
+        ReadStatus.READABLE
+    )
+    assert (
+        report.extraction.field_metadata["payable_total"].lineage_id
+        == VLM_A_LINEAGE_ID
+    )
     assert report.mock is True
     assert report.model == "mock-vlm"
     assert report.latency_ms >= 0
     assert report.findings == []
+    assert report.subcheck_status == {}
+    assert not hasattr(report, "narrative_fa")
     assert Layer3Report.model_validate_json(report.model_dump_json()) == report
 
 
@@ -99,30 +144,51 @@ def test_analyze_with_mock_client_without_sidecar_fails_softly() -> None:
 
     assert report.status is LayerStatus.ERROR
     assert report.extraction is None
-    assert report.narrative_fa is None
     assert report.mock is True
     assert report.model == "mock-vlm"
     assert report.findings == []
 
 
 def test_analyze_parses_code_fenced_response() -> None:
-    fenced = f"```json\n{_valid_payload('روایت داخل حصار')}\n```"
+    fenced = f"```json\n{_valid_payload()}\n```"
     client = _ScriptedClient([fenced])
 
     report = analyze(b"img", client=client)
 
     assert report.status is LayerStatus.OK
-    assert report.narrative_fa == "روایت داخل حصار"
+    assert report.extraction is not None
+    assert report.extraction.invoice_number == "A-123"
     assert len(client.calls) == 1
 
 
+@pytest.mark.parametrize(
+    "legacy_key",
+    ["visual_anomalies", "narrative_fa"],
+)
+def test_analyze_rejects_visual_or_narrative_fields_from_vlm_a(
+    legacy_key: str,
+) -> None:
+    payload = json.loads(_valid_payload())
+    payload[legacy_key] = [] if legacy_key == "visual_anomalies" else "روایت"
+    invalid = json.dumps(payload, ensure_ascii=False)
+    client = _ScriptedClient([invalid, invalid])
+
+    report = analyze(b"img", client=client)
+
+    assert report.status is LayerStatus.ERROR
+    assert report.extraction is None
+    assert report.findings == []
+    assert len(client.calls) == 2
+
+
 def test_analyze_repairs_invalid_json_once() -> None:
-    client = _ScriptedClient(["not valid json", _valid_payload("روایت ترمیم‌شده")])
+    client = _ScriptedClient(["not valid json", _valid_payload()])
 
     report = analyze(b"img", client=client, context="شواهد آزمایشگاهی")
 
     assert report.status is LayerStatus.OK
-    assert report.narrative_fa == "روایت ترمیم‌شده"
+    assert report.extraction is not None
+    assert report.extraction.invoice_number == "A-123"
     assert len(client.calls) == 2
     repair_prompt = client.calls[1]["user_prompt"]
     assert isinstance(repair_prompt, str)
@@ -133,13 +199,13 @@ def test_analyze_repairs_invalid_json_once() -> None:
 
 
 def test_analyze_repairs_schema_violation() -> None:
-    invalid = json.dumps({"extraction": {}, "narrative_fa": "x", "extra": 1})
-    client = _ScriptedClient([invalid, _valid_payload("روایت دوم")])
+    invalid = json.dumps({"extraction": {}, "extra": 1})
+    client = _ScriptedClient([invalid, _valid_payload()])
 
     report = analyze(b"img", client=client)
 
     assert report.status is LayerStatus.OK
-    assert report.narrative_fa == "روایت دوم"
+    assert report.extraction is not None
     assert len(client.calls) == 2
 
 
@@ -150,7 +216,6 @@ def test_analyze_fails_when_repair_also_invalid() -> None:
 
     assert report.status is LayerStatus.ERROR
     assert report.extraction is None
-    assert report.narrative_fa is None
     assert report.model == "scripted-vlm"
     assert report.mock is False
     assert report.latency_ms >= 0
@@ -166,7 +231,6 @@ def test_analyze_vlm_error_does_not_retry() -> None:
 
     assert report.status is LayerStatus.ERROR
     assert report.extraction is None
-    assert report.narrative_fa is None
     assert len(client.calls) == 1
 
 
@@ -197,10 +261,15 @@ def test_analyze_prompt_contents() -> None:
     assert "محاسبه" in system_prompt
     assert "declared_total" in system_prompt
     assert "extraction" in system_prompt
-    assert "narrative_fa" in system_prompt
+    assert "field_metadata" in system_prompt
+    assert "read_status" in system_prompt
+    assert "bbox_normalized" in system_prompt
+    assert "READABLE" in system_prompt
+    assert "UNREADABLE" in system_prompt
+    assert "MISSING" in system_prompt
+    assert "AMBIGUOUS" in system_prompt
     assert "شمسی یا میلادی" in system_prompt
     assert "ارقام انگلیسی" in system_prompt
-    assert "فارسی یا انگلیسی" in system_prompt
     assert "document_type" in system_prompt
     assert "subtotal" in system_prompt
     assert "tax_and_fees" in system_prompt
@@ -211,21 +280,8 @@ def test_analyze_prompt_contents() -> None:
     assert "holder_name" in system_prompt
     assert "national_id_raw" in system_prompt
     assert "بدون تبدیل ارقام" in system_prompt
-    assert "visual_anomalies" in system_prompt
     assert "تایپیست اصلاح‌گر" in system_prompt
     assert "هرگز آن را در ذهنت کامل نکن" in system_prompt
-    assert "WHITE_OUT_ERASE" in system_prompt
-    assert "DIGIT_TAMPERING" in system_prompt
-    assert "FONT_MISMATCH" in system_prompt
-    assert "ALIGNMENT_ANOMALY" in system_prompt
-    assert "HANDWRITTEN_ALTERATION" in system_prompt
-    assert "STAMP_SIGNATURE_SUSPICIOUS" in system_prompt
-    assert "PRICE_UNREALISTIC" in system_prompt
-    assert "NAME_FONT_MISMATCH" in system_prompt
-    assert "NUMERAL_SCRIPT_INCONSISTENCY" in system_prompt
-    assert "نام صاحب سند، نام بیمه‌شده یا کد ملی" in system_prompt
-    assert "همگی فارسی یا همگی انگلیسی/عربی" in system_prompt
-    assert "کد ملی فارسی ولی بقیه اعداد انگلیسی" in system_prompt
     assert "قاعده صفر و null" in system_prompt
     assert "هرگز 0 جایگزین null نکن" in system_prompt
     assert "شماره ردیف" in system_prompt
@@ -238,6 +294,14 @@ def test_analyze_prompt_contents() -> None:
     assert "سهم بیمار/بیمه‌شده" in system_prompt
     assert "سهم سازمان/شرکت بیمه‌گر" in system_prompt
     assert "غیر بیمه‌ای یا خارج از تعهد" in system_prompt
+    # Visual forgery analysis and narrative belong to VLM-B, not VLM-A.
+    assert "visual_anomalies" not in system_prompt
+    assert "narrative_fa" not in system_prompt
+    assert "WHITE_OUT_ERASE" not in system_prompt
+    assert "DIGIT_TAMPERING" not in system_prompt
+    assert "NAME_FONT_MISMATCH" not in system_prompt
+    assert "NUMERAL_SCRIPT_INCONSISTENCY" not in system_prompt
+    assert "فهرست بازرسی بصری" not in system_prompt
     user_prompt = call["user_prompt"]
     assert isinstance(user_prompt, str)
     assert "خلاصه شواهد لایه‌های ۰، ۱ و ۲" not in user_prompt
@@ -246,6 +310,8 @@ def test_analyze_prompt_contents() -> None:
     assert "ناحیه مشکوک" not in user_prompt
     assert "pixel_risk" not in system_prompt
     assert "خلاصه شواهد" not in system_prompt
+    assert "visual_anomalies" not in user_prompt
+    assert "بازرسی بصری" not in user_prompt
 
 
 def test_analyze_ignores_classical_context_in_prompts() -> None:
@@ -268,33 +334,28 @@ def test_analyze_ignores_classical_context_in_prompts() -> None:
 
 
 def test_analyze_normalizes_formatted_money_strings_without_repair() -> None:
-    payload = json.dumps(
-        {
-            "extraction": {
-                "vendor_name": "رستوران نمونه",
-                "invoice_number": None,
-                "issue_date_raw": "1403/07/12",
-                "items": [
-                    {
-                        "description": "سالاد سزار",
-                        "quantity": "۱",
-                        "unit_price": "۵٬۲۵۰٬۰۰۰ ریال",
-                        "line_total": "5,250,000",
-                    },
-                    {
-                        "description": "نوشابه",
-                        "quantity": "1",
-                        "unit_price": "210,000",
-                        "line_total": "210,000",
-                    },
-                ],
-                "declared_total": "10,200,000",
-                "stamps": [],
-                "handwritten": False,
-            },
-            "narrative_fa": "مهر فروشنده دیده می‌شود.",
-        },
-        ensure_ascii=False,
+    payload = _valid_payload(
+        extraction=_extraction_dict(
+            vendor_name="رستوران نمونه",
+            invoice_number=None,
+            issue_date_raw="1403/07/12",
+            items=[
+                {
+                    "description": "سالاد سزار",
+                    "quantity": "۱",
+                    "unit_price": "۵٬۲۵۰٬۰۰۰ ریال",
+                    "line_total": "5,250,000",
+                },
+                {
+                    "description": "نوشابه",
+                    "quantity": "1",
+                    "unit_price": "210,000",
+                    "line_total": "210,000",
+                },
+            ],
+            declared_total="10,200,000",
+            stamps=[],
+        )
     )
     client = _ScriptedClient([payload])
 
@@ -314,36 +375,30 @@ def test_analyze_normalizes_formatted_money_strings_without_repair() -> None:
 
 
 def test_analyze_normalizes_extended_money_fields_without_repair() -> None:
-    payload = json.dumps(
-        {
-            "extraction": {
-                "document_type": "medical_prescription",
-                "vendor_name": "داروخانه نمونه",
-                "issue_date_raw": "1405/09/26",
-                "items": [
-                    {
-                        "description": "قرص A",
-                        "quantity": "۲",
-                        "unit_price": "100,000",
-                        "line_total": "200,000",
-                        "insurance_share": "140,000",
-                        "patient_share": "60,000",
-                    }
-                ],
-                "subtotal": "۳۵۰٬۰۰۰ ریال",
-                "discount": "",
-                "tax_and_fees": "10,000",
-                "insurance_share": "245,000",
-                "patient_copay": "۶۰٬۰۰۰ ریال",
-                "non_covered_total": "55,000",
-                "payable_total": "115,000",
-                "declared_total": "",
-                "stamps": [],
-                "handwritten": False,
-            },
-            "narrative_fa": "نسخه با مهر سازمان دیده می‌شود.",
-        },
-        ensure_ascii=False,
+    payload = _valid_payload(
+        extraction=_extraction_dict(
+            document_type="medical_prescription",
+            issue_date_raw="1405/09/26",
+            items=[
+                {
+                    "description": "قرص A",
+                    "quantity": "۲",
+                    "unit_price": "100,000",
+                    "line_total": "200,000",
+                    "insurance_share": "140,000",
+                    "patient_share": "60,000",
+                }
+            ],
+            subtotal="۳۵۰٬۰۰۰ ریال",
+            discount="",
+            tax_and_fees="10,000",
+            insurance_share="245,000",
+            patient_copay="۶۰٬۰۰۰ ریال",
+            non_covered_total="55,000",
+            payable_total="115,000",
+            declared_total="",
+            stamps=[],
+        )
     )
     client = _ScriptedClient([payload])
 
@@ -367,112 +422,96 @@ def test_analyze_normalizes_extended_money_fields_without_repair() -> None:
     assert item.patient_share == 60000
 
 
-def test_analyze_converts_visual_anomalies_to_findings() -> None:
-    base = json.loads(_valid_payload())
-    base["visual_anomalies"] = [
-        {
-            "code": "WHITE_OUT_ERASE",
-            "severity": "high",
-            "title_fa": "لکه سفید پاک‌کن روی رقم",
-            "detail_fa": "لکه سفید روی رقم دوم دیده می‌شود.",
-            "location_hint": "ردیف دوم، ستون قیمت کل",
-        },
-        {
-            "code": "FONT_MISMATCH",
-            "severity": "medium",
-            "title_fa": "اختلاف فونت رقم",
-            "detail_fa": "ضخامت رقم آخر متفاوت است.",
-            "location_hint": None,
-        },
-    ]
-    client = _ScriptedClient([json.dumps(base, ensure_ascii=False)])
-
-    report = analyze(b"img", client=client)
-
-    assert report.status is LayerStatus.OK
-    assert report.extraction is not None
-    assert [finding.code for finding in report.findings] == [
-        "L3_WHITE_OUT_ERASE",
-        "L3_FONT_MISMATCH",
-    ]
-    first, second = report.findings
-    assert first.layer == 3
-    assert first.severity.value == "high"
-    assert first.title_fa == "لکه سفید پاک‌کن روی رقم"
-    assert first.evidence["location_hint"] == "ردیف دوم، ستون قیمت کل"
-    assert second.severity.value == "medium"
-    assert "location_hint" not in second.evidence
-    assert Layer3Report.model_validate_json(report.model_dump_json()) == report
-
-
-def test_analyze_converts_name_font_and_numeral_script_anomalies() -> None:
-    base = json.loads(_valid_payload())
-    base["visual_anomalies"] = [
-        {
-            "code": "NAME_FONT_MISMATCH",
-            "severity": "high",
-            "title_fa": "فونت نام بیمه‌شده ناهمگون است",
-            "detail_fa": "نام بیمه‌شده با فونت متفاوت از بقیه متن چاپ شده است.",
-            "location_hint": "بخش نام بیمه‌شده",
-        },
-        {
-            "code": "NUMERAL_SCRIPT_INCONSISTENCY",
-            "severity": "high",
-            "title_fa": "ناهمگونی خط ارقام در سند",
-            "detail_fa": "کد ملی با ارقام فارسی و بقیه اعداد با ارقام انگلیسی نوشته شده‌اند.",
-            "location_hint": "فیلد کد ملی",
-        },
-    ]
-    client = _ScriptedClient([json.dumps(base, ensure_ascii=False)])
-
-    report = analyze(b"img", client=client)
-
-    assert report.status is LayerStatus.OK
-    assert [finding.code for finding in report.findings] == [
-        "L3_NAME_FONT_MISMATCH",
-        "L3_NUMERAL_SCRIPT_INCONSISTENCY",
-    ]
-    assert all(finding.layer == 3 for finding in report.findings)
-    assert all(finding.severity.value == "high" for finding in report.findings)
-    assert report.findings[0].evidence["location_hint"] == "بخش نام بیمه‌شده"
-    assert report.findings[1].evidence["anomaly_code"] == "NUMERAL_SCRIPT_INCONSISTENCY"
-
-
-def test_analyze_visual_anomaly_critical_severity_triggers_repair() -> None:
-    invalid = json.loads(_valid_payload())
-    invalid["visual_anomalies"] = [
-        {
-            "code": "WHITE_OUT_ERASE",
-            "severity": "critical",
-            "title_fa": "x",
-            "detail_fa": "y",
-        }
-    ]
-    client = _ScriptedClient(
-        [json.dumps(invalid, ensure_ascii=False), _valid_payload("روایت ترمیم‌شده")]
-    )
-
-    report = analyze(b"img", client=client)
-
-    assert report.status is LayerStatus.OK
-    assert report.narrative_fa == "روایت ترمیم‌شده"
-    assert report.findings == []
-    assert len(client.calls) == 2
-
-
-def test_analyze_absent_visual_anomalies_defaults_to_empty() -> None:
-    client = _ScriptedClient([_valid_payload()])
-    report = analyze(b"img", client=client)
-    assert report.status is LayerStatus.OK
-    assert report.findings == []
-
-
-def test_analyze_preserves_raw_identity_fields_and_digit_script() -> None:
+def test_analyze_merges_nested_and_top_level_field_metadata() -> None:
     payload = json.loads(_valid_payload())
-    payload["extraction"]["holder_name"] = "سارا محمدی"
-    payload["extraction"]["national_id_raw"] = "۰۴۹۹۳۷۰۸۹۹"
-    payload["extraction"]["invoice_number"] = "۱۲۳۴۵"
+    payload["extraction"]["field_metadata"] = {
+        "subtotal": {
+            "value_raw": "۲۵۰٬۰۰۱",
+            "value_normalized": "250001",
+            "bbox_normalized": [0.1, 0.5, 0.2, 0.05],
+            "read_status": "READABLE",
+            "lineage_id": "model-supplied",
+        }
+    }
     client = _ScriptedClient([json.dumps(payload, ensure_ascii=False)])
+
+    report = analyze(b"img", client=client)
+
+    assert report.status is LayerStatus.OK
+    extraction = report.extraction
+    assert extraction is not None
+    assert set(extraction.field_metadata) == {"subtotal", "payable_total", "issue_date_raw"}
+    assert extraction.field_metadata["subtotal"].value_raw == "۲۵۰٬۰۰۱"
+    assert extraction.field_metadata["subtotal"].lineage_id == VLM_A_LINEAGE_ID
+    assert extraction.field_metadata["subtotal"].bbox_normalized == (0.1, 0.5, 0.2, 0.05)
+
+
+@pytest.mark.parametrize(
+    "metadata_overrides",
+    [
+        {"read_status": "UNKNOWN"},
+        {"bbox_normalized": [-0.1, 0.2, 0.3, 0.4]},
+        {"bbox_normalized": [0.2, 0.2, 0, 0.4]},
+        {"bbox_normalized": [0.2, 0.2, 0.9, 0.4]},
+        {"bbox_normalized": [0.2, 0.8, 0.3, 0.4]},
+    ],
+)
+def test_analyze_rejects_invalid_field_metadata_and_repairs(
+    metadata_overrides: dict[str, object],
+) -> None:
+    bad_metadata = _field_metadata(
+        payable_total={
+            "value_raw": "x",
+            "value_normalized": "x",
+            "bbox_normalized": [0.2, 0.7, 0.5, 0.08],
+            "read_status": "READABLE",
+            "lineage_id": "vlm-a-extraction",
+            **metadata_overrides,
+        }
+    )
+    invalid = _valid_payload(field_metadata=bad_metadata)
+    client = _ScriptedClient([invalid, _valid_payload()])
+
+    report = analyze(b"img", client=client)
+
+    assert report.status is LayerStatus.OK
+    assert len(client.calls) == 2
+    assert report.extraction is not None
+
+
+def test_analyze_field_metadata_accepts_missing_bbox_and_missing_value() -> None:
+    payload = _valid_payload(
+        field_metadata={
+            "declared_total": {
+                "value_raw": None,
+                "value_normalized": None,
+                "bbox_normalized": None,
+                "read_status": "MISSING",
+                "lineage_id": "vlm-a-extraction",
+            }
+        }
+    )
+    client = _ScriptedClient([payload])
+
+    report = analyze(b"img", client=client)
+
+    assert report.status is LayerStatus.OK
+    extraction = report.extraction
+    assert extraction is not None
+    field = extraction.field_metadata["declared_total"]
+    assert field.read_status is ReadStatus.MISSING
+    assert field.bbox_normalized is None
+
+
+def test_analyze_preserves_raw_identity_fields() -> None:
+    payload = _valid_payload(
+        extraction=_extraction_dict(
+            holder_name="سارا محمدی",
+            national_id_raw="۰۴۹۹۳۷۰۸۹۹",
+            invoice_number="۱۲۳۴۵",
+        )
+    )
+    client = _ScriptedClient([payload])
 
     report = analyze(b"img", client=client)
 
@@ -487,12 +526,11 @@ def test_analyze_preserves_raw_identity_fields_and_digit_script() -> None:
 
 def test_analyze_unparseable_money_string_still_requests_repair() -> None:
     broken = _valid_payload().replace('"250001.00"', '"نامشخص"', 1)
-    client = _ScriptedClient([broken, _valid_payload("روایت ترمیم‌شده")])
+    client = _ScriptedClient([broken, _valid_payload()])
 
     report = analyze(b"img", client=client)
 
     assert report.status is LayerStatus.OK
-    assert report.narrative_fa == "روایت ترمیم‌شده"
     assert len(client.calls) == 2
 
 
@@ -506,11 +544,11 @@ def test_analyze_empty_image_bytes_raises() -> None:
 
 
 def _suspicious_zero_payload() -> str:
-    payload = json.loads(_valid_payload())
-    payload["extraction"]["items"][0]["unit_price"] = "0"
-    payload["extraction"]["items"][0]["line_total"] = "0"
-    payload["extraction"]["declared_total"] = "0"
-    return json.dumps(payload, ensure_ascii=False)
+    extraction = _extraction_dict()
+    extraction["items"][0]["unit_price"] = "0"
+    extraction["items"][0]["line_total"] = "0"
+    extraction["declared_total"] = "0"
+    return _valid_payload(extraction=extraction)
 
 
 def _sequential_quantities_payload() -> str:
@@ -523,17 +561,13 @@ def _sequential_quantities_payload() -> str:
         }
         for index in range(1, 5)
     ]
-    payload = {
-        "extraction": {
-            "vendor_name": "فروشنده",
-            "issue_date_raw": "1405/09/26",
-            "items": items,
-            "declared_total": "10000",
-        },
-        "visual_anomalies": [],
-        "narrative_fa": "سند شامل چند ردیف است.",
-    }
-    return json.dumps(payload, ensure_ascii=False)
+    return _valid_payload(
+        extraction=_extraction_dict(
+            vendor_name="فروشنده",
+            items=items,
+            declared_total="10000",
+        )
+    )
 
 
 def test_analyze_quality_repair_fixes_zero_price_with_one_retry() -> None:
@@ -551,125 +585,10 @@ def test_analyze_quality_repair_fixes_zero_price_with_one_retry() -> None:
     assert report.extraction is not None
     assert report.extraction.items[0].unit_price == pytest.approx(125000.50)
     assert report.findings == []
-
-
-def _anomaly(
-    *,
-    code: str = "DIGIT_TAMPERING",
-    severity: str = "high",
-    title_fa: str = "دستکاری رقم",
-    detail_fa: str = "رقم مبلغ با فونت متفاوت از ارقام کناری است.",
-    location_hint: str | None = "مبلغ کل",
-) -> dict[str, object]:
-    return {
-        "code": code,
-        "severity": severity,
-        "title_fa": title_fa,
-        "detail_fa": detail_fa,
-        "location_hint": location_hint,
-    }
-
-
-def test_quality_repair_preserves_previous_visual_anomalies() -> None:
-    main_payload = json.loads(_suspicious_zero_payload())
-    main_payload["visual_anomalies"] = [_anomaly(detail_fa="مشاهده اولیه")]
-    repair_payload = json.loads(_valid_payload())
-    repair_payload["visual_anomalies"] = []
-    client = _ScriptedClient(
-        [
-            json.dumps(main_payload, ensure_ascii=False),
-            json.dumps(repair_payload, ensure_ascii=False),
-        ]
+    assert all(
+        field.lineage_id == QUALITY_REPAIR_LINEAGE_ID
+        for field in report.extraction.field_metadata.values()
     )
-
-    report = analyze(b"img", client=client)
-
-    assert report.status is LayerStatus.OK
-    assert len(client.calls) == 2
-    assert report.extraction is not None
-    assert report.extraction.items[0].unit_price == pytest.approx(125000.50)
-    assert [finding.code for finding in report.findings] == ["L3_DIGIT_TAMPERING"]
-    finding = report.findings[0]
-    assert finding.severity is Severity.HIGH
-    assert finding.detail_fa == "مشاهده اولیه"
-    assert finding.evidence["location_hint"] == "مبلغ کل"
-
-
-def test_quality_repair_deduplicates_keeps_original_and_adds_new_anomalies() -> None:
-    main_payload = json.loads(_suspicious_zero_payload())
-    main_payload["visual_anomalies"] = [_anomaly(detail_fa="مشاهده اولیه")]
-    repair_payload = json.loads(_valid_payload())
-    repair_payload["visual_anomalies"] = [
-        _anomaly(title_fa="عنوان بازنویسی‌شده", detail_fa="مشاهده بازنویسی‌شده"),
-        _anomaly(
-            code="WHITE_OUT_ERASE",
-            title_fa="لکه سفید",
-            detail_fa="لکه سفید روی تاریخ دیده می‌شود.",
-            location_hint="تاریخ",
-        ),
-    ]
-    client = _ScriptedClient(
-        [
-            json.dumps(main_payload, ensure_ascii=False),
-            json.dumps(repair_payload, ensure_ascii=False),
-        ]
-    )
-
-    report = analyze(b"img", client=client)
-
-    assert report.status is LayerStatus.OK
-    assert [finding.code for finding in report.findings] == [
-        "L3_DIGIT_TAMPERING",
-        "L3_WHITE_OUT_ERASE",
-    ]
-    assert report.findings[0].detail_fa == "مشاهده اولیه"
-    assert report.findings[1].evidence["location_hint"] == "تاریخ"
-
-
-def test_schema_repair_preserves_salvaged_valid_visual_anomalies() -> None:
-    broken = json.loads(_valid_payload())
-    broken["extraction"]["items"][0]["unit_price"] = "نامشخص"
-    broken["visual_anomalies"] = [
-        _anomaly(detail_fa="مشاهده معتبر از پاسخ اول"),
-        {
-            "code": "WHITE_OUT_ERASE",
-            "severity": "critical",
-            "title_fa": "x",
-            "detail_fa": "y",
-        },
-    ]
-    repair_payload = json.loads(_valid_payload())
-    repair_payload["visual_anomalies"] = []
-    client = _ScriptedClient(
-        [
-            json.dumps(broken, ensure_ascii=False),
-            json.dumps(repair_payload, ensure_ascii=False),
-        ]
-    )
-
-    report = analyze(b"img", client=client)
-
-    assert report.status is LayerStatus.OK
-    assert len(client.calls) == 2
-    assert [finding.code for finding in report.findings] == ["L3_DIGIT_TAMPERING"]
-    assert report.findings[0].detail_fa == "مشاهده معتبر از پاسخ اول"
-
-
-def test_failed_json_repair_keeps_salvaged_visual_findings_on_error() -> None:
-    broken = json.loads(_valid_payload())
-    broken["extraction"]["items"][0]["unit_price"] = "نامشخص"
-    broken["visual_anomalies"] = [_anomaly(detail_fa="شاهد پاسخ نامعتبر")]
-    client = _ScriptedClient(
-        [json.dumps(broken, ensure_ascii=False), VLMError("offline")]
-    )
-
-    report = analyze(b"img", client=client)
-
-    assert report.status is LayerStatus.ERROR
-    assert report.extraction is None
-    assert report.narrative_fa is None
-    assert [finding.code for finding in report.findings] == ["L3_DIGIT_TAMPERING"]
-    assert report.findings[0].detail_fa == "شاهد پاسخ نامعتبر"
 
 
 def test_quality_repair_fixes_sequential_quantities() -> None:
@@ -762,25 +681,21 @@ def _role_swap_payload(*, swapped: bool) -> str:
     insurance, patient = (
         ("12031447", "30388453") if swapped else ("30388453", "12031447")
     )
-    payload = {
-        "extraction": {
-            "document_type": "medical_prescription",
-            "issue_date_raw": "1404/07/08",
-            "items": [],
-            "subtotal": "85979300",
-            "tax_and_fees": "336000",
-            "insurance_share": insurance,
-            "patient_copay": patient,
-            "non_covered_total": "43559400",
-            "payable_total": "55926847",
-            "declared_total": "55926847",
-            "stamps": [],
-            "handwritten": False,
-        },
-        "visual_anomalies": [],
-        "narrative_fa": "سند دارای اجزای پرداخت است.",
-    }
-    return json.dumps(payload, ensure_ascii=False)
+    return _valid_payload(
+        extraction=_extraction_dict(
+            document_type="medical_prescription",
+            issue_date_raw="1404/07/08",
+            items=[],
+            subtotal="85979300",
+            tax_and_fees="336000",
+            insurance_share=insurance,
+            patient_copay=patient,
+            non_covered_total="43559400",
+            payable_total="55926847",
+            declared_total="55926847",
+            stamps=[],
+        )
+    )
 
 
 def test_analyze_quality_repair_fixes_swapped_payment_roles() -> None:
@@ -829,171 +744,27 @@ def test_analyze_unresolved_role_swap_is_flagged_not_silently_swapped() -> None:
     assert codes == ["PAYMENT_ROLE_SWAP_SUSPECTED"]
 
 
-def _mixed_script_payload() -> str:
-    payload = json.loads(_valid_payload())
-    payload["extraction"]["holder_name"] = "سارا محمدی"
-    payload["extraction"]["national_id_raw"] = "۰۴۹۹۳۷۰۸۹۹"
-    payload["extraction"]["invoice_number"] = "A-123"
-    payload["extraction"]["issue_date_raw"] = "1405/09/26"
-    return json.dumps(payload, ensure_ascii=False)
-
-
-_SCRIPT_MIXED = json.dumps(
-    {
-        "national_id_raw": "۰۴۹۹۳۷۰۸۹۹",
-        "invoice_number": "A-123",
-        "issue_date_raw": "1405/09/26",
-    },
-    ensure_ascii=False,
-)
-_SCRIPT_UNIFORM = json.dumps(
-    {
-        "national_id_raw": "0499370899",
-        "invoice_number": "A-123",
-        "issue_date_raw": "1405/09/26",
-    },
-    ensure_ascii=False,
-)
-
-
-def test_analyze_script_check_detects_mixed_digit_scripts_from_focused_pass() -> None:
-    client = _ScriptedClient([_mixed_script_payload(), _SCRIPT_MIXED])
-    trace: list[dict[str, object]] = []
-
-    report = analyze(b"img", client=client, script_check=True, trace=trace)
-
-    assert report.status is LayerStatus.OK
-    assert len(client.calls) == 2
-    assert [entry["stage"] for entry in trace] == ["main", "digit_scripts"]
-    second_system = client.calls[1]["system_prompt"]
-    second_user = client.calls[1]["user_prompt"]
-    assert isinstance(second_system, str)
-    assert isinstance(second_user, str)
-    assert "تبدیل نکن" in second_system
-    assert "national_id_raw" in second_user
-    finding = next(
-        f for f in report.findings if f.code == "L3_NUMERAL_SCRIPT_INCONSISTENCY"
-    )
-    assert report.subcheck_status["digit_scripts"] is CheckStatus.FOUND
-    assert report.subcheck_status["typography"] is CheckStatus.SKIPPED
-    assert finding.severity.value == "high"
-    assert finding.layer == 3
-    assert finding.evidence["source"] == "digit_script_pass"
-    assert finding.evidence["scripts"] == ["latin", "persian"]
-    assert finding.evidence["field_scripts"]["national_id_raw"] == ["persian"]
-    assert "فارسی" in finding.detail_fa
-
-
-def test_analyze_script_check_uniform_scripts_no_finding() -> None:
-    client = _ScriptedClient([_mixed_script_payload(), _SCRIPT_UNIFORM])
-
-    report = analyze(b"img", client=client, script_check=True)
-
-    assert len(client.calls) == 2
-    assert report.findings == []
-    assert report.subcheck_status["digit_scripts"] is CheckStatus.PASSED
-
-
-def test_analyze_script_check_error_is_soft() -> None:
-    client = _ScriptedClient([_mixed_script_payload(), VLMError("timeout")])
-
-    report = analyze(b"img", client=client, script_check=True)
-
-    assert report.status is LayerStatus.OK
-    assert len(client.calls) == 2
-    assert report.findings == []
-    assert report.subcheck_status["digit_scripts"] is CheckStatus.ERROR
-
-
-def test_analyze_script_check_invalid_json_is_soft() -> None:
-    client = _ScriptedClient([_mixed_script_payload(), "not json"])
-
-    report = analyze(b"img", client=client, script_check=True)
-
-    assert report.status is LayerStatus.OK
-    assert len(client.calls) == 2
-    assert report.findings == []
-    assert report.subcheck_status["digit_scripts"] is CheckStatus.ERROR
-
-
-def test_analyze_script_check_disabled_by_default() -> None:
-    client = _ScriptedClient([_mixed_script_payload()])
-
-    report = analyze(b"img", client=client)
-
-    assert len(client.calls) == 1
-    assert report.findings == []
-    assert report.subcheck_status["digit_scripts"] is CheckStatus.SKIPPED
-
-
-def test_analyze_script_check_not_applicable_when_fewer_than_two_raw_fields() -> None:
-    payload = json.loads(_valid_payload())
-    payload["extraction"]["invoice_number"] = None
-    payload["extraction"]["issue_date_raw"] = None
-    client = _ScriptedClient([json.dumps(payload, ensure_ascii=False)])
-
-    report = analyze(b"img", client=client, script_check=True)
-
-    assert report.status is LayerStatus.OK
-    assert len(client.calls) == 1
-    assert report.subcheck_status["digit_scripts"] is CheckStatus.NOT_APPLICABLE
-
-
-def test_analyze_script_check_empty_focused_response_is_not_applicable() -> None:
-    empty_scripts = json.dumps(
-        {"national_id_raw": None, "invoice_number": None, "issue_date_raw": None}
-    )
-    client = _ScriptedClient([_mixed_script_payload(), empty_scripts])
-
-    report = analyze(b"img", client=client, script_check=True)
-
-    assert report.status is LayerStatus.OK
-    assert len(client.calls) == 2
-    assert report.findings == []
-    assert report.subcheck_status["digit_scripts"] is CheckStatus.NOT_APPLICABLE
-
-
-def test_analyze_script_check_skips_when_visual_anomaly_already_reported() -> None:
-    payload = json.loads(_mixed_script_payload())
-    payload["visual_anomalies"] = [
-        {
-            "code": "NUMERAL_SCRIPT_INCONSISTENCY",
-            "severity": "high",
-            "title_fa": "ناهمگونی خط ارقام در سند",
-            "detail_fa": "کد ملی فارسی و بقیه اعداد انگلیسی است.",
-            "location_hint": "فیلد کد ملی",
-        }
-    ]
-    client = _ScriptedClient([json.dumps(payload, ensure_ascii=False)])
-
-    report = analyze(b"img", client=client, script_check=True)
-
-    assert len(client.calls) == 1
-    assert [f.code for f in report.findings] == ["L3_NUMERAL_SCRIPT_INCONSISTENCY"]
-    assert report.subcheck_status["digit_scripts"] is CheckStatus.FOUND
-
-
 def _payable_copy_payload(*, copied: bool) -> str:
-    payload = json.loads(_valid_payload())
-    extraction = payload["extraction"]
-    extraction["holder_name"] = "سارا محمدی"
-    extraction["items"] = [
-        {
-            "description": "دارو",
-            "quantity": "1",
-            "unit_price": "315000",
-            "line_total": "315000",
-            "insurance_share": "220500",
-            "patient_share": "94500",
-        }
-    ]
-    extraction["subtotal"] = "315000"
-    extraction["tax_and_fees"] = "15000"
-    extraction["insurance_share"] = "220500"
-    extraction["patient_copay"] = "109500" if copied else None
-    extraction["payable_total"] = "109500"
-    extraction["declared_total"] = "109500"
-    return json.dumps(payload, ensure_ascii=False)
+    extraction = _extraction_dict(
+        holder_name="سارا محمدی",
+        items=[
+            {
+                "description": "دارو",
+                "quantity": "1",
+                "unit_price": "315000",
+                "line_total": "315000",
+                "insurance_share": "220500",
+                "patient_share": "94500",
+            }
+        ],
+        subtotal="315000",
+        tax_and_fees="15000",
+        insurance_share="220500",
+        patient_copay="109500" if copied else None,
+        payable_total="109500",
+        declared_total="109500",
+    )
+    return _valid_payload(extraction=extraction)
 
 
 def test_analyze_quality_repair_fixes_payable_copied_into_patient_copay() -> None:
@@ -1036,15 +807,15 @@ def test_analyze_correct_payable_without_patient_copay_needs_no_repair() -> None
 
 
 def test_analyze_flags_share_column_copied_into_line_total() -> None:
-    payload = json.loads(_valid_payload())
-    payload["extraction"]["items"][0]["quantity"] = "10"
-    payload["extraction"]["items"][0]["unit_price"] = "1000"
-    payload["extraction"]["items"][0]["line_total"] = "1000"
-    payload["extraction"]["items"][0]["insurance_share"] = "1000"
-    payload["extraction"]["items"][0]["patient_share"] = "0"
-    payload["extraction"]["declared_total"] = "1000"
+    extraction = _extraction_dict()
+    extraction["items"][0]["quantity"] = "10"
+    extraction["items"][0]["unit_price"] = "1000"
+    extraction["items"][0]["line_total"] = "1000"
+    extraction["items"][0]["insurance_share"] = "1000"
+    extraction["items"][0]["patient_share"] = "0"
+    extraction["declared_total"] = "1000"
     client = _ScriptedClient(
-        [json.dumps(payload, ensure_ascii=False), _valid_payload()]
+        [_valid_payload(extraction=extraction), _valid_payload()]
     )
 
     report = analyze(b"img", client=client)
@@ -1055,3 +826,12 @@ def test_analyze_flags_share_column_copied_into_line_total() -> None:
     assert isinstance(repair_prompt, str)
     assert "insurance_share" in repair_prompt
     assert report.findings == []
+
+
+def test_analyze_rejects_removed_visual_pass_arguments() -> None:
+    client = _ScriptedClient([_valid_payload()])
+    with pytest.raises(TypeError):
+        analyze(b"img", client=client, typography_check=True)  # type: ignore[call-arg]
+    with pytest.raises(TypeError):
+        analyze(b"img", client=client, script_check=True)  # type: ignore[call-arg]
+    assert client.calls == []

@@ -1,0 +1,105 @@
+{
+  "extraction": {
+    "document_type": "police_report",
+    "vendor_name": "پلیس راهور",
+    "invoice_number": "PR-1405-0912",
+    "issue_date_raw": "1405/09/26",
+    "items": [],
+    "subtotal": null,
+    "discount": null,
+    "tax_and_fees": null,
+    "insurance_share": null,
+    "payable_total": null,
+    "declared_total": null,
+    "stamps": [
+      "مهر پلیس راهور"
+    ],
+    "handwritten": false
+  },
+  "field_metadata": {
+    "holder_name": {
+      "value_raw": null,
+      "value_normalized": null,
+      "bbox_normalized": null,
+      "read_status": "MISSING",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "national_id_raw": {
+      "value_raw": null,
+      "value_normalized": null,
+      "bbox_normalized": null,
+      "read_status": "MISSING",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "invoice_number": {
+      "value_raw": "PR-1405-0912",
+      "value_normalized": "PR-1405-0912",
+      "bbox_normalized": null,
+      "read_status": "READABLE",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "issue_date_raw": {
+      "value_raw": "1405/09/26",
+      "value_normalized": "1405/09/26",
+      "bbox_normalized": null,
+      "read_status": "READABLE",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "subtotal": {
+      "value_raw": null,
+      "value_normalized": null,
+      "bbox_normalized": null,
+      "read_status": "MISSING",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "discount": {
+      "value_raw": null,
+      "value_normalized": null,
+      "bbox_normalized": null,
+      "read_status": "MISSING",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "tax_and_fees": {
+      "value_raw": null,
+      "value_normalized": null,
+      "bbox_normalized": null,
+      "read_status": "MISSING",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "insurance_share": {
+      "value_raw": null,
+      "value_normalized": null,
+      "bbox_normalized": null,
+      "read_status": "MISSING",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "patient_copay": {
+      "value_raw": null,
+      "value_normalized": null,
+      "bbox_normalized": null,
+      "read_status": "MISSING",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "non_covered_total": {
+      "value_raw": null,
+      "value_normalized": null,
+      "bbox_normalized": null,
+      "read_status": "MISSING",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "payable_total": {
+      "value_raw": null,
+      "value_normalized": null,
+      "bbox_normalized": null,
+      "read_status": "MISSING",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "declared_total": {
+      "value_raw": null,
+      "value_normalized": null,
+      "bbox_normalized": null,
+      "read_status": "MISSING",
+      "lineage_id": "vlm-a-extraction"
+    }
+  }
+}

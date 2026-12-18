@@ -1,0 +1,11 @@
+{
+  "assessment": "SUSPICIOUS",
+  "summary_fa": "گواهی پزشکی با مهر پزشک دیده می‌شود؛ نام بیمار با فونت و اندازه‌ای متفاوت از بقیهٔ متن درج شده است و سند غیرمالی نیازمند بررسی انسانی است.",
+  "key_evidence_ids": [
+    "ev-l4-1"
+  ],
+  "conflicts": [],
+  "missing_evidence": [],
+  "recommended_public_action": "UNDER_REVIEW",
+  "recommended_internal_priority": "MEDIUM"
+}

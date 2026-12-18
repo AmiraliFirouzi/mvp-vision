@@ -7,6 +7,7 @@ Layer 0 to 4 models plus the final ``AnalysisReport``.
 from __future__ import annotations
 
 import json
+import math
 from datetime import UTC, datetime
 from decimal import Decimal
 from enum import StrEnum
@@ -77,6 +78,15 @@ class VerificationStatus(StrEnum):
 # All layer-3 VLM-A findings and the layer-4 checks derived from its extraction
 # share this lineage so they can never become independent policy groups.
 VLM_A_LINEAGE_ID = "vlm-a-extraction"
+
+
+class ReadStatus(StrEnum):
+    """How reliably VLM-A read an important extracted field (plan §6.3)."""
+
+    READABLE = "READABLE"
+    UNREADABLE = "UNREADABLE"
+    MISSING = "MISSING"
+    AMBIGUOUS = "AMBIGUOUS"
 
 
 class DocumentType(StrEnum):
@@ -424,6 +434,41 @@ class InvoiceItem(StrictModel):
     patient_share: Decimal | None = None
 
 
+class ExtractedField(StrictModel):
+    """Location/read metadata for one important field read by VLM-A (plan §6.3)."""
+
+    value_raw: str | None = None
+    value_normalized: str | None = None
+    bbox_normalized: tuple[float, float, float, float] | None = None
+    read_status: ReadStatus
+    lineage_id: str = Field(min_length=1)
+
+    @field_validator("lineage_id")
+    @classmethod
+    def _non_blank_lineage(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("lineage_id must not be blank")
+        return value
+
+    @field_validator("bbox_normalized")
+    @classmethod
+    def _valid_bbox_normalized(
+        cls, value: tuple[float, float, float, float] | None
+    ) -> tuple[float, float, float, float] | None:
+        if value is None:
+            return None
+        x, y, w, h = value
+        if not all(math.isfinite(number) for number in value):
+            raise ValueError("bbox_normalized must contain finite numbers")
+        if x < 0 or y < 0 or w <= 0 or h <= 0:
+            raise ValueError(
+                "bbox_normalized must be (x, y, w, h) with x,y >= 0 and w,h > 0"
+            )
+        if x + w > 1.0 or y + h > 1.0:
+            raise ValueError("bbox_normalized must stay within [0, 1]")
+        return value
+
+
 class InvoiceExtraction(StrictModel):
     """Structured claim extracted by the VLM, not ground truth; layer 4 audits it.
 
@@ -456,6 +501,16 @@ class InvoiceExtraction(StrictModel):
     declared_total: Decimal | None = None
     stamps: list[str] = Field(default_factory=list)
     handwritten: bool = False
+    field_metadata: dict[str, ExtractedField] = Field(default_factory=dict)
+
+    @field_validator("field_metadata")
+    @classmethod
+    def _valid_field_metadata_keys(
+        cls, value: dict[str, ExtractedField]
+    ) -> dict[str, ExtractedField]:
+        if any(not key.strip() for key in value):
+            raise ValueError("field_metadata keys must not be blank")
+        return value
 
 
 class VisualAnomaly(StrictModel):
@@ -479,16 +534,17 @@ class VisualAnomaly(StrictModel):
 
 
 class Layer3Report(StrictModel):
-    """Layer-3 VLM result.
+    """Layer-3 VLM-A extraction-only result (updated plan §6.2).
 
-    ``subcheck_status`` records the independent outcome of optional focused
-    passes (``typography``, ``digit_scripts``) so an ERROR/SKIPPED/NOT_APPLICABLE
-    pass is distinguishable from a PASSED pass with no finding (ADR-054).
+    VLM-A no longer returns visual anomalies or analytical narrative; visual
+    assessment belongs to VLM-B. ``findings`` may still carry deterministic
+    extraction-quality warnings produced in Python (not visual forgery claims).
+    ``subcheck_status`` is kept for schema compatibility with older reports and
+    future extraction checks; it is empty for the extraction-only flow.
     """
 
     status: LayerStatus = LayerStatus.OK
     extraction: InvoiceExtraction | None = None
-    narrative_fa: str | None = None
     model: str
     mock: bool
     latency_ms: int = Field(default=0, ge=0)

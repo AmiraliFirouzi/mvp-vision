@@ -11,6 +11,7 @@ that includes ``audit_checks``, ``missing_checks``, ``classical_evidence``
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 from dataclasses import dataclass, field
@@ -47,11 +48,84 @@ class VLMReviewInput:
     sheet_png: bytes
     panels: list[str] = field(default_factory=list)
     crops: list[ReviewCrop] = field(default_factory=list)
+    review_key: str = ""
 
 
 def build_review_text(package: EvidencePackage) -> str:
     """Serialize the EvidencePackage as prompt text for VLM-B."""
     return json.dumps(package.model_dump(mode="json"), ensure_ascii=False, indent=2)
+
+
+def _stable_review_payload(payload: dict[str, object]) -> dict[str, object]:
+    """Project the package onto run-independent, meaningful review inputs."""
+    evidence: list[dict[str, object]] = []
+    raw_evidence = payload.get("classical_evidence")
+    if isinstance(raw_evidence, list):
+        for raw_item in raw_evidence:
+            if not isinstance(raw_item, dict):
+                continue
+            if raw_item.get("code") == "L0_DUPLICATE_CANDIDATE":
+                # Archive state must not change which demo sidecar replays.
+                continue
+            item = {
+                key: value
+                for key, value in raw_item.items()
+                if key != "image_artifact_path"
+            }
+            raw_metrics = item.get("raw_metrics")
+            if isinstance(raw_metrics, dict):
+                item["raw_metrics"] = {
+                    key: value
+                    for key, value in raw_metrics.items()
+                    if "path" not in key.lower()
+                    and key not in {"filename", "doc_id"}
+                }
+            evidence.append(item)
+    raw_quality = payload.get("image_quality")
+    quality: dict[str, object] = {}
+    if isinstance(raw_quality, dict):
+        quality = {
+            key: value
+            for key, value in raw_quality.items()
+            if key not in {"heatmap_path", "overlay_path"}
+        }
+    return {
+        "extraction": payload.get("extraction"),
+        "audit_checks": payload.get("audit_checks") or [],
+        "missing_checks": payload.get("missing_checks") or [],
+        "analysis_coverage": payload.get("analysis_coverage"),
+        "classical_evidence": evidence,
+        "image_quality": quality,
+    }
+
+
+def review_key_from_payload(payload: dict[str, object]) -> str:
+    """Return the stable mock replay key for a review package payload."""
+    stable = _stable_review_payload(payload)
+    canonical = json.dumps(
+        stable,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def stable_review_key(package: EvidencePackage) -> str:
+    """Stable content key for VLM-B mock replay (independent of analysis_id)."""
+    return review_key_from_payload(package.model_dump(mode="json"))
+
+
+def extract_review_payload(user_prompt: str) -> dict[str, object] | None:
+    """Extract the EvidencePackage JSON embedded in a VLM-B user prompt."""
+    start = user_prompt.find("{")
+    if start == -1:
+        return None
+    try:
+        payload, _ = json.JSONDecoder().raw_decode(user_prompt[start:])
+    except ValueError:
+        return None
+    return payload if isinstance(payload, dict) else None
 
 
 def collect_review_crops(
@@ -213,4 +287,5 @@ def prepare_vlm_review_input(
         sheet_png=sheet_png,
         panels=panels,
         crops=crops,
+        review_key=stable_review_key(package),
     )

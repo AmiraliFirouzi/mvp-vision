@@ -1,0 +1,12 @@
+{
+  "assessment": "HIGH_SUSPICION",
+  "summary_fa": "صورت‌حساب بیمارستان با مهر رسمی دیده می‌شود، اما لکهٔ سفید پاک‌کن روی رقم مبلغ قابل پرداخت و ناسازگاری مالی با ناحیهٔ مشکوک پیکسلی هم‌راستاست.",
+  "key_evidence_ids": [
+    "ev-pixel-erasure",
+    "ev-l4-1"
+  ],
+  "conflicts": [],
+  "missing_evidence": [],
+  "recommended_public_action": "UNDER_REVIEW",
+  "recommended_internal_priority": "HIGH"
+}

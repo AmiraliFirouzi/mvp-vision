@@ -14,6 +14,7 @@ from fraudguard.schemas import (
     EvidenceItem,
     EvidenceKind,
     EvidencePackage,
+    InvoiceExtraction,
     Severity,
     VerificationStatus,
 )
@@ -22,6 +23,7 @@ from fraudguard.vlm.review_input import (
     build_review_text,
     collect_review_crops,
     prepare_vlm_review_input,
+    stable_review_key,
 )
 
 
@@ -209,6 +211,46 @@ def test_prepare_vlm_review_input_uses_existing_files_and_skips_missing(
         overlay_file=tmp_path / "missing-overlay.png",
     )
     assert without_files.panels == ["original", "crop:ev-pixel-ela"]
+
+
+def test_stable_review_key_ignores_analysis_id_paths_and_archive_state() -> None:
+    package = _package()
+    first = stable_review_key(package)
+    updated = package.model_copy(
+        update={
+            "analysis_id": "another-run-id",
+            "image_quality": {
+                **package.image_quality,
+                "heatmap_path": "artifacts/another/heatmap.png",
+                "overlay_path": "artifacts/another/overlay.png",
+            },
+            "classical_evidence": [
+                package.classical_evidence[0].model_copy(
+                    update={"image_artifact_path": "artifacts/another/overlay.png"}
+                )
+            ],
+        }
+    )
+    assert stable_review_key(updated) == first
+
+    changed = package.model_copy(
+        update={"extraction": InvoiceExtraction(vendor_name="فروشندهٔ دیگر")}
+    )
+    assert stable_review_key(changed) != first
+
+
+def test_prepare_vlm_review_input_uses_stable_analysis_id_independent_key() -> None:
+    package = _package()
+    rgb = _rgb()
+    first = prepare_vlm_review_input(package=package, rgb=rgb)
+    second = prepare_vlm_review_input(
+        package=package.model_copy(update={"analysis_id": "other-analysis"}),
+        rgb=rgb,
+    )
+    assert first.review_key
+    assert first.review_key == second.review_key
+    assert first.review_key == stable_review_key(package)
+    assert len(first.review_key) == 64
 
 
 def test_prepare_vlm_review_input_handles_corrupt_artifacts(tmp_path: Path) -> None:

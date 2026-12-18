@@ -1,0 +1,12 @@
+{
+  "assessment": "HIGH_SUSPICION",
+  "summary_fa": "فاکتور تعمیرگاه با نشانهٔ ویرایشگر در متادیتا و ناسازگاری جمع ردیف اجرت دیده می‌شود؛ دو شاهد مستقل (متادیتا و ممیزی مالی) شک قوی ایجاد می‌کنند.",
+  "key_evidence_ids": [
+    "ev-l1-1",
+    "ev-l4-1"
+  ],
+  "conflicts": [],
+  "missing_evidence": [],
+  "recommended_public_action": "UNDER_REVIEW",
+  "recommended_internal_priority": "HIGH"
+}

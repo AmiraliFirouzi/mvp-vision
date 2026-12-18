@@ -1,0 +1,109 @@
+{
+  "extraction": {
+    "document_type": "medical_certificate",
+    "vendor_name": "دکتر سارا محمدی",
+    "holder_name": "Maryam Rezaei",
+    "national_id_raw": "0499370899",
+    "invoice_number": "MC-1405-118",
+    "issue_date_raw": "1405/09/26",
+    "items": [],
+    "subtotal": null,
+    "discount": null,
+    "tax_and_fees": null,
+    "insurance_share": null,
+    "patient_copay": null,
+    "non_covered_total": null,
+    "payable_total": null,
+    "declared_total": null,
+    "stamps": [
+      "مهر پزشک"
+    ],
+    "handwritten": false
+  },
+  "field_metadata": {
+    "holder_name": {
+      "value_raw": "Maryam Rezaei",
+      "value_normalized": "Maryam Rezaei",
+      "bbox_normalized": null,
+      "read_status": "READABLE",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "national_id_raw": {
+      "value_raw": "0499370899",
+      "value_normalized": "0499370899",
+      "bbox_normalized": null,
+      "read_status": "READABLE",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "invoice_number": {
+      "value_raw": "MC-1405-118",
+      "value_normalized": "MC-1405-118",
+      "bbox_normalized": null,
+      "read_status": "READABLE",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "issue_date_raw": {
+      "value_raw": "1405/09/26",
+      "value_normalized": "1405/09/26",
+      "bbox_normalized": null,
+      "read_status": "READABLE",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "subtotal": {
+      "value_raw": null,
+      "value_normalized": null,
+      "bbox_normalized": null,
+      "read_status": "MISSING",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "discount": {
+      "value_raw": null,
+      "value_normalized": null,
+      "bbox_normalized": null,
+      "read_status": "MISSING",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "tax_and_fees": {
+      "value_raw": null,
+      "value_normalized": null,
+      "bbox_normalized": null,
+      "read_status": "MISSING",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "insurance_share": {
+      "value_raw": null,
+      "value_normalized": null,
+      "bbox_normalized": null,
+      "read_status": "MISSING",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "patient_copay": {
+      "value_raw": null,
+      "value_normalized": null,
+      "bbox_normalized": null,
+      "read_status": "MISSING",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "non_covered_total": {
+      "value_raw": null,
+      "value_normalized": null,
+      "bbox_normalized": null,
+      "read_status": "MISSING",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "payable_total": {
+      "value_raw": null,
+      "value_normalized": null,
+      "bbox_normalized": null,
+      "read_status": "MISSING",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "declared_total": {
+      "value_raw": null,
+      "value_normalized": null,
+      "bbox_normalized": null,
+      "read_status": "MISSING",
+      "lineage_id": "vlm-a-extraction"
+    }
+  }
+}

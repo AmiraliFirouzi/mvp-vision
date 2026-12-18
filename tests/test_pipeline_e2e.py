@@ -47,7 +47,6 @@ from fraudguard.vlm.openai_compatible import OpenAICompatibleVLMClient
 CLEAN_TOTAL = Decimal("250001.00")
 CLEAN_DATE = "1405/09/26"
 TODAY = date(2026, 12, 17)
-NARRATIVE = "مهر فروشنده در پایین سند دیده می‌شود."
 _SEVERITY_RANK = {"info": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
 
 
@@ -86,7 +85,6 @@ def _payload(
     unit_price: str = "125000.50",
     line_total: str = "250001.00",
     declared_total: str = "250001.00",
-    narrative: str = NARRATIVE,
 ) -> str:
     return json.dumps(
         {
@@ -106,7 +104,15 @@ def _payload(
                 "stamps": ["مهر داروخانه"],
                 "handwritten": False,
             },
-            "narrative_fa": narrative,
+            "field_metadata": {
+                "payable_total": {
+                    "value_raw": declared_total,
+                    "value_normalized": declared_total,
+                    "bbox_normalized": [0.2, 0.8, 0.5, 0.08],
+                    "read_status": "READABLE",
+                    "lineage_id": "vlm-a-extraction",
+                }
+            },
         },
         ensure_ascii=False,
     )
@@ -218,7 +224,9 @@ def test_full_pipeline_with_scripted_vlm_approves_clean_invoice(tmp_path: Path) 
     assert "- وضعیت کاربر: موقتاً در دسترس نیست" in report.plain_report_fa
     assert "- نتیجه داخلی: نتیجه‌گیری نامشخص" in report.plain_report_fa
     assert "تصمیم پیشنهادی" not in report.plain_report_fa
-    assert "مشاهدات بصری اولیهٔ VLM-A" in report.plain_report_fa
+    assert "مشاهدات بصری اولیهٔ VLM-A" not in report.plain_report_fa
+    assert report.layer3.extraction is not None
+    assert report.layer3.extraction.field_metadata["payable_total"].read_status.value == "READABLE"
 
     entries = PhashArchive(settings.archive_path).entries()
     assert [entry.doc_id for entry in entries] == ["run-clean-1"]
@@ -535,7 +543,7 @@ def test_evidence_package_includes_layer3_and_layer4_findings_for_vlm_b() -> Non
         if item.code.startswith("L4_")
     ]
     assert l3_ids == ["ev-l3-1", "ev-l3-2", "ev-l3-3", "ev-l3-4"]
-    assert l4_ids == ["ev-l4-5", "ev-l4-6"]
+    assert l4_ids == ["ev-l4-1", "ev-l4-2"]
     review_text = build_review_text(package)
     for code in (
         "L3_STAMP_SIGNATURE_SUSPICIOUS",
@@ -950,7 +958,6 @@ def test_tdata_style_comma_amounts_and_deleted_zero_end_in_reject_without_repair
                 "stamps": [],
                 "handwritten": False,
             },
-            "narrative_fa": "مهر فروشنده در پایین سند دیده می‌شود.",
         },
         ensure_ascii=False,
     )
@@ -1029,7 +1036,6 @@ def test_tampered_pharmacy_prescription_is_rejected(tmp_path: Path) -> None:
                 "stamps": ["مهر داروخانه"],
                 "handwritten": False,
             },
-            "narrative_fa": "نسخه داروخانه با مهر سازمان دیده می‌شود.",
         },
         ensure_ascii=False,
     )
@@ -1092,7 +1098,6 @@ def test_healthy_pharmacy_prescription_is_not_flagged_without_review(tmp_path: P
                 "stamps": [],
                 "handwritten": False,
             },
-            "narrative_fa": "نسخه داروخانه با مهر سازمان دیده می‌شود.",
         },
         ensure_ascii=False,
     )
@@ -1130,7 +1135,6 @@ def test_police_report_is_manual_review_not_approve(tmp_path: Path) -> None:
                 "stamps": ["مهر پلیس"],
                 "handwritten": False,
             },
-            "narrative_fa": "برگه کروکی پلیس با مهر رسمی دیده می‌شود.",
         },
         ensure_ascii=False,
     )
@@ -1184,30 +1188,26 @@ def test_mixed_numeral_script_in_extraction_requires_review(tmp_path: Path) -> N
     assert "ناهمگونی خط ارقام در فیلدهای سند" in report.plain_report_fa
 
 
-def test_scripted_name_font_and_mixed_digit_script_fraud_never_approves(
+def test_mixed_numeral_script_plus_vlm_b_visual_review_never_approves(
     tmp_path: Path,
 ) -> None:
-    settings = _settings(tmp_path)
+    settings = _settings(tmp_path, vlm_review_enabled=True)
     payload = json.loads(_payload())
     payload["extraction"]["holder_name"] = "سارا محمدی"
     payload["extraction"]["national_id_raw"] = "۰۴۹۹۳۷۰۸۹۹"
-    payload["visual_anomalies"] = [
-        {
-            "code": "NAME_FONT_MISMATCH",
-            "severity": "high",
-            "title_fa": "فونت نام بیمه‌شده ناهمگون است",
-            "detail_fa": "فونت نام بیمه‌شده با بقیه کلمات سند متفاوت است.",
-            "location_hint": "بخش نام بیمه‌شده",
-        },
-        {
-            "code": "NUMERAL_SCRIPT_INCONSISTENCY",
-            "severity": "high",
-            "title_fa": "ناهمگونی خط ارقام در سند",
-            "detail_fa": "کد ملی فارسی است در حالی که بقیه اعداد سند انگلیسی هستند.",
-            "location_hint": "فیلد کد ملی",
-        },
-    ]
-    client = _ScriptedClient(json.dumps(payload, ensure_ascii=False))
+    review = _review_json(
+        assessment="SUSPICIOUS",
+        summary_fa=(
+            "کد ملی با خط متفاوت است و در بررسی بصری، فونت نام بیمه‌شده "
+            "ناهمگون به نظر می‌رسد."
+        ),
+        key_evidence_ids=["ev-l4-1"],
+        recommended_public_action="UNDER_REVIEW",
+        recommended_internal_priority="MEDIUM",
+    )
+    client = _ReviewScriptedClient(
+        [json.dumps(payload, ensure_ascii=False), review]
+    )
 
     report = run_analysis(
         _request(),
@@ -1219,17 +1219,14 @@ def test_scripted_name_font_and_mixed_digit_script_fraud_never_approves(
 
     assert report.layer4.math_ok is True
     codes = {finding.code for finding in report.findings}
-    assert {
-        "L3_NAME_FONT_MISMATCH",
-        "L3_NUMERAL_SCRIPT_INCONSISTENCY",
-        "L4_NUMERAL_SCRIPT_MISMATCH",
-    } <= codes
-    assert "L3_FONT_MISMATCH" not in codes
+    assert "L4_NUMERAL_SCRIPT_MISMATCH" in codes
+    assert "L3_NAME_FONT_MISMATCH" not in codes
+    assert "L3_NUMERAL_SCRIPT_INCONSISTENCY" not in codes
+    assert report.vlm_review is not None
+    assert "فونت نام" in report.vlm_review.summary_fa
     assert report.public_result.status.value == "UNDER_REVIEW"
     assert report.internal_result.verdict.value == "SUSPICIOUS"
     assert "- نتیجه داخلی: مشکوک" in report.plain_report_fa
-    assert "فونت نام بیمه‌شده ناهمگون است" in report.plain_report_fa
-    assert "ناهمگونی خط ارقام در فیلدهای سند" in report.plain_report_fa
 
 
 def test_second_identical_upload_is_flagged_and_requires_review(tmp_path: Path) -> None:
@@ -1340,27 +1337,12 @@ class _QueueClient(VLMClient):
         return item
 
 
-def test_pipeline_script_check_adds_finding_and_trace(tmp_path: Path) -> None:
-    settings = _settings(
-        tmp_path,
-        vlm_script_check=True,
-        vlm_typography_check=False,
-        store_raw_vlm=True,
-    )
+def test_vlm_a_trace_contains_only_extraction_call(tmp_path: Path) -> None:
+    settings = _settings(tmp_path, store_raw_vlm=True)
     main_payload = json.loads(_payload())
     main_payload["extraction"]["holder_name"] = "سارا محمدی"
     main_payload["extraction"]["national_id_raw"] = "۰۴۹۹۳۷۰۸۹۹"
-    script_payload = json.dumps(
-        {
-            "national_id_raw": "۰۴۹۹۳۷۰۸۹۹",
-            "invoice_number": "A-123",
-            "issue_date_raw": "1405/09/26",
-        },
-        ensure_ascii=False,
-    )
-    client = _QueueClient(
-        [json.dumps(main_payload, ensure_ascii=False), script_payload]
-    )
+    client = _QueueClient([json.dumps(main_payload, ensure_ascii=False)])
 
     report = run_analysis(
         _request(claim_id="CLM-SCRIPT"),
@@ -1370,22 +1352,25 @@ def test_pipeline_script_check_adds_finding_and_trace(tmp_path: Path) -> None:
         today=TODAY,
     )
 
-    assert client.calls == 2
-    assert "L3_NUMERAL_SCRIPT_INCONSISTENCY" in {
+    assert client.calls == 1
+    assert report.layer3.subcheck_status == {}
+    assert "L3_NUMERAL_SCRIPT_INCONSISTENCY" not in {
         finding.code for finding in report.findings
     }
     raw_path = settings.artifacts_dir / "run-script" / "vlm_raw.json"
     raw = json.loads(raw_path.read_text(encoding="utf-8"))
-    assert [call["stage"] for call in raw["calls"]] == ["main", "digit_scripts"]
+    assert [call["stage"] for call in raw["calls"]] == ["main"]
 
 
 def test_vlm_raw_artifact_is_written_and_sanitized(tmp_path: Path) -> None:
     secret = "custom-secret-value-987654"
     google_shape = "AIza" + "B" * 35
     settings = _settings(tmp_path, vlm_api_key=secret, store_raw_vlm=True)
-    payload = _payload(
-        narrative=f"echo {secret} api_key=plain123 {google_shape}"
-    )
+    payload_data = json.loads(_payload())
+    payload_data["extraction"]["stamps"] = [
+        f"echo {secret} api_key=plain123 {google_shape}"
+    ]
+    payload = json.dumps(payload_data, ensure_ascii=False)
 
     report = run_analysis(
         _request(),
@@ -1465,7 +1450,6 @@ def test_raw_vlm_off_by_default_masks_pii_when_enabled_and_prunes_old_artifacts(
                 "stamps": ["مهر داروخانه"],
                 "handwritten": False,
             },
-            "narrative_fa": "بیمار سارا محمدی داروی استامینوفن مصرف کرده است.",
         },
         ensure_ascii=False,
     )
@@ -1507,8 +1491,8 @@ def test_raw_vlm_off_by_default_masks_pii_when_enabled_and_prunes_old_artifacts(
         assert (
             stored_json["layer3"]["extraction"]["items"][0]["description"] == "***"
         )
-        assert stored_json["layer3"]["narrative_fa"] == "***"
-        assert "***" in stored_json["plain_report_fa"]
+        assert "narrative_fa" not in stored_json["layer3"]
+        assert "سارا محمدی" not in stored_json["plain_report_fa"]
 
     opt_in_settings = _settings(
         tmp_path,
@@ -1544,7 +1528,7 @@ def test_raw_vlm_off_by_default_masks_pii_when_enabled_and_prunes_old_artifacts(
     assert response["extraction"]["items"][0]["description"] == "***"
     assert response["extraction"]["items"][0]["line_total"] == "250001.00"
     assert response["extraction"]["stamps"] == ["***"]
-    assert response["narrative_fa"] == "***"
+    assert "narrative_fa" not in response
 
 
 def test_failed_vlm_analysis_is_not_archived(tmp_path: Path) -> None:
@@ -1612,7 +1596,6 @@ def test_vlm_failure_degrades_to_error_and_marks_analysis_insufficient(
     assert len(client.calls) == 1
     assert report.layer3.status is LayerStatus.ERROR
     assert report.layer3.extraction is None
-    assert report.layer3.narrative_fa is None
     assert report.layer3.findings == []
     assert report.layer4.status is LayerStatus.OK
     assert report.layer4.math_ok is None
@@ -1725,7 +1708,9 @@ def test_mock_mode_default_uses_mock_vlm_without_network(
     sidecar_dir = tmp_path / "sidecars"
     sidecar_dir.mkdir()
     digest = hashlib.sha256(image).hexdigest()
-    (sidecar_dir / f"{digest}.mock.json").write_text(_payload(), encoding="utf-8")
+    (sidecar_dir / f"{digest}.vlm-a.mock.json").write_text(
+        _payload(), encoding="utf-8"
+    )
     settings = _settings(tmp_path, vlm_mock_sidecar_dir=sidecar_dir)
 
     report = run_analysis(
@@ -1738,11 +1723,53 @@ def test_mock_mode_default_uses_mock_vlm_without_network(
     assert report.layer3.status is LayerStatus.OK
     assert report.layer3.mock is True
     assert report.layer3.model == "mock-vlm"
-    assert report.layer3.narrative_fa
-    assert not any(ch.isdigit() for ch in report.layer3.narrative_fa)
-    assert "مشاهدات بصری اولیهٔ VLM-A" in report.plain_report_fa
+    assert report.layer3.extraction is not None
+    assert report.layer3.extraction.field_metadata["payable_total"].read_status.value == "READABLE"
+    assert "visual_anomalies" not in report.layer3.extraction.model_dump()
+    assert "مشاهدات بصری اولیهٔ VLM-A" not in report.plain_report_fa
     assert report.plain_report_fa.splitlines()[1] == "شناسه ادعا: CLM-MOCK"
     assert AnalysisReport.model_validate_json(report.model_dump_json()) == report
+
+
+def test_mock_mode_missing_vlm_b_sidecar_records_explicit_review_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def _forbidden(*args: object, **kwargs: object) -> None:
+        raise AssertionError("OpenAI-compatible client must not be built in mock mode")
+
+    monkeypatch.setattr(vlm_factory, "OpenAICompatibleVLMClient", _forbidden)
+    image = _invoice_image()
+    sidecar_dir = tmp_path / "sidecars"
+    sidecar_dir.mkdir()
+    digest = hashlib.sha256(image).hexdigest()
+    (sidecar_dir / f"{digest}.vlm-a.mock.json").write_text(
+        _payload(), encoding="utf-8"
+    )
+    settings = _settings(
+        tmp_path,
+        vlm_mock_sidecar_dir=sidecar_dir,
+        vlm_review_enabled=True,
+    )
+
+    report = run_analysis(
+        AnalysisRequest(file_bytes=image, claim_id="CLM-MOCK-NO-B"),
+        settings=settings,
+        run_id="run-mock-missing-b",
+        today=TODAY,
+    )
+
+    assert report.layer3.status is LayerStatus.OK
+    assert report.vlm_review is None
+    assert report.public_result.status.value != "NO_SIGNIFICANT_SIGNAL"
+    assert report.internal_result.verdict.value == "INCONCLUSIVE"
+    assert report.vlm_review_model == "mock-vlm"
+    assert report.vlm_review_mock is True
+    missing = next(
+        conflict
+        for conflict in report.internal_result.conflicts
+        if conflict["type"] == "vlm_review_missing"
+    )
+    assert "mock vlm-b sidecar not found" in missing["detail"]
 
 
 def test_mock_mode_missing_sidecar_fails_softly_without_fabricated_data(
@@ -1763,7 +1790,6 @@ def test_mock_mode_missing_sidecar_fails_softly_without_fabricated_data(
 
     assert report.layer3.status is LayerStatus.ERROR
     assert report.layer3.extraction is None
-    assert report.layer3.narrative_fa is None
     assert report.layer3.mock is True
     assert report.layer3.model == "mock-vlm"
     assert report.layer4.status is LayerStatus.SKIPPED
@@ -2166,7 +2192,9 @@ def test_pipeline_does_not_send_layer1_metadata_or_editor_markers_to_vlm(
     assert "متادیتا" not in user_prompt
 
 
-def test_scripted_white_out_erase_anomaly_never_approves(tmp_path: Path) -> None:
+def test_vlm_a_visual_anomaly_output_is_rejected_not_turned_into_finding(
+    tmp_path: Path,
+) -> None:
     settings = _settings(tmp_path)
     payload = json.loads(_payload())
     payload["visual_anomalies"] = [
@@ -2188,17 +2216,14 @@ def test_scripted_white_out_erase_anomaly_never_approves(tmp_path: Path) -> None
         today=TODAY,
     )
 
-    assert report.layer4.math_ok is True
-    assert report.layer4.findings == []
-    finding = next(f for f in report.findings if f.code == "L3_WHITE_OUT_ERASE")
-    assert finding.layer == 3
-    assert finding.severity.value == "high"
+    assert report.layer3.status is LayerStatus.ERROR
+    assert report.layer3.extraction is None
+    assert not any(f.code.startswith("L3_") for f in report.findings)
     assert report.public_result.status.value == "TEMPORARILY_UNAVAILABLE"
     assert report.public_result.status.value != "NO_SIGNIFICANT_SIGNAL"
     assert report.internal_result.verdict.value == "INCONCLUSIVE"
     assert not hasattr(report, "decision")
-    assert "نتیجه داخلی: نتیجه‌گیری نامشخص" in report.plain_report_fa
-    assert "لکه سفید پاک‌کن روی رقم" in report.plain_report_fa
+    assert "لکه سفید پاک‌کن روی رقم" not in report.plain_report_fa
 
 
 def test_injected_archive_instance_is_used(tmp_path: Path) -> None:
@@ -2237,9 +2262,6 @@ def test_pipeline_saves_source_document_metadata_and_can_opt_out(tmp_path: Path)
     assert report.policy_version == "policy-v2"
     assert set(report.prompt_versions) == {
         "vlm_a_extraction",
-        "vlm_a_digit_scripts",
-        "typography_locator",
-        "typography_comparator",
         "vlm_b_review",
     }
     assert all(len(value) == 12 for value in report.prompt_versions.values())

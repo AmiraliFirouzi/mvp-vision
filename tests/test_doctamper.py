@@ -552,7 +552,6 @@ def _clean_payload() -> str:
                 "stamps": ["مهر داروخانه"],
                 "handwritten": False,
             },
-            "narrative_fa": "مهر فروشنده در پایین سند دیده می‌شود.",
         },
         ensure_ascii=False,
     )

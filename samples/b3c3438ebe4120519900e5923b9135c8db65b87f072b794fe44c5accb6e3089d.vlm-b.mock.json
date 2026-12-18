@@ -1,0 +1,11 @@
+{
+  "assessment": "SUSPICIOUS",
+  "summary_fa": "فاکتور عمومی انگلیسی با مهر آزمایشگاه دیده می‌شود؛ نقش‌های سهم بیمه‌گر و سهم بیمار در استخراج مبهم یا جابه‌جاست و نیازمند بررسی انسانی است.",
+  "key_evidence_ids": [
+    "subtotal_payable"
+  ],
+  "conflicts": [],
+  "missing_evidence": [],
+  "recommended_public_action": "UNDER_REVIEW",
+  "recommended_internal_priority": "MEDIUM"
+}

@@ -1,0 +1,124 @@
+{
+  "extraction": {
+    "document_type": "medical_prescription",
+    "vendor_name": "CityCare Pharmacy",
+    "holder_name": "Nima Rezaei",
+    "national_id_raw": "0499370899",
+    "invoice_number": "RX-2026-071",
+    "issue_date_raw": "2026-12-12",
+    "items": [
+      {
+        "description": "Amoxicillin 500mg",
+        "quantity": "2",
+        "unit_price": "150000",
+        "line_total": "300000",
+        "insurance_share": "200000",
+        "patient_share": "100000"
+      },
+      {
+        "description": "Ibuprofen 400mg",
+        "quantity": "1",
+        "unit_price": "200000",
+        "line_total": "200000",
+        "insurance_share": "120000",
+        "patient_share": "80000"
+      }
+    ],
+    "subtotal": "500000",
+    "discount": null,
+    "tax_and_fees": "20000",
+    "insurance_share": "320000",
+    "patient_copay": "180000",
+    "non_covered_total": null,
+    "payable_total": "250000",
+    "declared_total": "250000",
+    "stamps": [],
+    "handwritten": false
+  },
+  "field_metadata": {
+    "holder_name": {
+      "value_raw": "Nima Rezaei",
+      "value_normalized": "Nima Rezaei",
+      "bbox_normalized": null,
+      "read_status": "READABLE",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "national_id_raw": {
+      "value_raw": "0499370899",
+      "value_normalized": "0499370899",
+      "bbox_normalized": null,
+      "read_status": "READABLE",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "invoice_number": {
+      "value_raw": "RX-2026-071",
+      "value_normalized": "RX-2026-071",
+      "bbox_normalized": null,
+      "read_status": "READABLE",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "issue_date_raw": {
+      "value_raw": "2026-12-12",
+      "value_normalized": "2026-12-12",
+      "bbox_normalized": null,
+      "read_status": "READABLE",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "subtotal": {
+      "value_raw": "500000",
+      "value_normalized": "500000",
+      "bbox_normalized": null,
+      "read_status": "READABLE",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "discount": {
+      "value_raw": null,
+      "value_normalized": null,
+      "bbox_normalized": null,
+      "read_status": "MISSING",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "tax_and_fees": {
+      "value_raw": "20000",
+      "value_normalized": "20000",
+      "bbox_normalized": null,
+      "read_status": "READABLE",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "insurance_share": {
+      "value_raw": "320000",
+      "value_normalized": "320000",
+      "bbox_normalized": null,
+      "read_status": "READABLE",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "patient_copay": {
+      "value_raw": "180000",
+      "value_normalized": "180000",
+      "bbox_normalized": null,
+      "read_status": "READABLE",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "non_covered_total": {
+      "value_raw": null,
+      "value_normalized": null,
+      "bbox_normalized": null,
+      "read_status": "MISSING",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "payable_total": {
+      "value_raw": "250000",
+      "value_normalized": "250000",
+      "bbox_normalized": null,
+      "read_status": "READABLE",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "declared_total": {
+      "value_raw": "250000",
+      "value_normalized": "250000",
+      "bbox_normalized": null,
+      "read_status": "READABLE",
+      "lineage_id": "vlm-a-extraction"
+    }
+  }
+}

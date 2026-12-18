@@ -132,7 +132,6 @@ def test_pipeline_logs_do_not_leak_extraction_pii_or_names_in_filename(
                 "stamps": ["مهر داروخانه"],
                 "handwritten": False,
             },
-            "narrative_fa": "بیمار سارا محمدی داروی استامینوفن مصرف کرده است.",
         },
         ensure_ascii=False,
     )

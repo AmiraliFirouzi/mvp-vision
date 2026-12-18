@@ -1,11 +1,17 @@
-"""Generate the reproducible insurance demo samples and their mock sidecars.
+"""Generate the reproducible insurance demo samples and role-specific mock sidecars.
 
 Run from anywhere:
     .\\.venv\\Scripts\\python.exe scripts\\make_demo_samples.py
 
-The images are synthetic (PIL/numpy) and deterministic: the same script produces
-the same JPEG bytes and therefore the same SHA-256 sidecar filenames used by
-``MockVLMClient(sidecar_dir=Path("samples"))``.
+The images are synthetic (PIL/numpy) and deterministic. Each sample gets:
+
+* ``{source_sha256}.vlm-a.mock.json``: extraction-only VLM-A payload
+  (``extraction`` + ``field_metadata``, no visual anomalies/narrative);
+* ``{stable_review_key}.vlm-b.mock.json``: VLM-B ``VLMReviewResult`` replay
+  keyed by the stable review package content (not by run_id or PNG bytes).
+
+The script seeds the same mock pipeline with the shared client factory to
+obtain the stable review key, so UI, Golden Set and tests replay identical data.
 """
 
 from __future__ import annotations
@@ -14,6 +20,8 @@ import hashlib
 import io
 import json
 import sys
+import tempfile
+from datetime import date
 from pathlib import Path
 
 import numpy as np
@@ -22,6 +30,21 @@ from PIL import Image, ImageDraw, ImageFont
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_OUTPUT_DIR = ROOT / "samples"
 SAMPLE_DATE = "1405/09/26"
+_SAMPLE_TODAY = date(2026, 12, 17)
+_IMPORTANT_FIELDS = (
+    "holder_name",
+    "national_id_raw",
+    "invoice_number",
+    "issue_date_raw",
+    "subtotal",
+    "discount",
+    "tax_and_fees",
+    "insurance_share",
+    "patient_copay",
+    "non_covered_total",
+    "payable_total",
+    "declared_total",
+)
 
 # ---------------------------------------------------------------------------
 # Minimal Persian shaper (Pillow on this machine has no libraqm)
@@ -254,8 +277,6 @@ def _sample_pharmacy_clean() -> tuple[bytes, dict[str, object]]:
             "stamps": ["مهر سازمان بیمه"],
             "handwritten": False,
         },
-        "visual_anomalies": [],
-        "narrative_fa": "نسخه داروخانه با اقلام چاپی، مهر سازمان بیمه و جمع‌های منظم دیده می‌شود.",
     }
     return _encode_jpeg(image, exif=_clean_camera_exif(), quality=92), payload
 
@@ -347,11 +368,6 @@ def _sample_auto_repair_edited() -> tuple[bytes, dict[str, object]]:
             "stamps": ["مهر تعمیرگاه"],
             "handwritten": False,
         },
-        "visual_anomalies": [],
-        "narrative_fa": (
-            "فاکتور تعمیرگاه با مهر و امضا دیده می‌شود و ارقام اجرت با قیمت واحد "
-            "هم‌خوان نیست."
-        ),
     }
     return _encode_jpeg(image, exif=exif, quality=88), payload
 
@@ -445,19 +461,6 @@ def _sample_hospital_paint_erased() -> tuple[bytes, dict[str, object]]:
             "stamps": ["مهر بیمارستان"],
             "handwritten": False,
         },
-        "visual_anomalies": [
-            {
-                "code": "WHITE_OUT_ERASE",
-                "severity": "high",
-                "title_fa": "لکه سفید پاک‌کن روی رقم مبلغ",
-                "detail_fa": "لکه سفید تخت روی رقم اول مبلغ قابل پرداخت دیده می‌شود.",
-                "location_hint": "ستون مبلغ قابل پرداخت",
-            }
-        ],
-        "narrative_fa": (
-            "صورت‌حساب بیمارستان روی کاغذ عکاسی‌شده با مهر رسمی دیده می‌شود و "
-            "روی رقم مبلغ قابل پرداخت لکه سفید وجود دارد."
-        ),
     }
     return _encode_jpeg(photo, exif=_clean_camera_exif(), quality=92), payload
 
@@ -535,11 +538,6 @@ def _sample_police_report() -> tuple[bytes, dict[str, object]]:
             "stamps": ["مهر پلیس راهور"],
             "handwritten": False,
         },
-        "visual_anomalies": [],
-        "narrative_fa": (
-            "برگه گزارش حادثه پلیس با شرح تصادف و مهر رسمی دیده می‌شود و جدول مالی "
-            "ندارد."
-        ),
     }
     return _encode_jpeg(image, exif=_clean_camera_exif(), quality=92), payload
 
@@ -639,10 +637,6 @@ def _sample_english_general_invoice_clean() -> tuple[bytes, dict[str, object]]:
             "stamps": ["Northside Clinic Stamp"],
             "handwritten": False,
         },
-        "visual_anomalies": [],
-        "narrative_fa": (
-            "فاکتور عمومی انگلیسی با اقلام، مالیات و سهم‌های بیمه‌گر و بیمار دیده می‌شود."
-        ),
     }
     return _encode_jpeg(image, exif=_clean_camera_exif(), quality=92), payload
 
@@ -742,11 +736,6 @@ def _sample_english_invoice_roles_swapped() -> tuple[bytes, dict[str, object]]:
             "stamps": ["Riverside Lab Stamp"],
             "handwritten": False,
         },
-        "visual_anomalies": [],
-        "narrative_fa": (
-            "فاکتور عمومی انگلیسی با مهر آزمایشگاه دیده می‌شود و مبلغ قابل پرداخت "
-            "با سهم بیمار و مبلغ غیر بیمه‌ای هم‌خوان است."
-        ),
     }
     return _encode_jpeg(image, exif=_clean_camera_exif(), quality=92), payload
 
@@ -845,22 +834,6 @@ def _sample_whatsapp_digit_tamper() -> tuple[bytes, dict[str, object]]:
             "stamps": [],
             "handwritten": False,
         },
-        "visual_anomalies": [
-            {
-                "code": "DIGIT_TAMPERING",
-                "severity": "high",
-                "title_fa": "دست‌کاری رقم مبلغ قابل پرداخت",
-                "detail_fa": (
-                    "رقم اول مبلغ قابل پرداخت با ضخامت و فونت متفاوت از بقیه ارقام "
-                    "دیده می‌شود."
-                ),
-                "location_hint": "ستون مبلغ قابل پرداخت",
-            }
-        ],
-        "narrative_fa": (
-            "رسید داروخانه با مهر و اقلام دیده می‌شود و رقم مبلغ قابل پرداخت با بقیه "
-            "ارقام تفاوت ظاهری دارد."
-        ),
     }
     return raw, payload
 
@@ -924,21 +897,6 @@ def _sample_medical_certificate_font_mismatch() -> tuple[bytes, dict[str, object
             "stamps": ["مهر پزشک"],
             "handwritten": False,
         },
-        "visual_anomalies": [
-            {
-                "code": "NAME_FONT_MISMATCH",
-                "severity": "high",
-                "title_fa": "فونت نام بیمار ناهمگون است",
-                "detail_fa": (
-                    "نام بیمار با فونت و اندازه‌ای متفاوت از بقیه متن گواهی چاپ شده است."
-                ),
-                "location_hint": "بخش نام بیمار",
-            }
-        ],
-        "narrative_fa": (
-            "گواهی پزشکی با مهر پزشک و متن فارسی دیده می‌شود و نام بیمار با فونت "
-            "متفاوت از بقیه متن درج شده است."
-        ),
     }
     return _encode_jpeg(image, exif=_clean_camera_exif(), quality=92), payload
 
@@ -954,22 +912,202 @@ _BUILDERS = (
     ("08_medical_certificate_font_mismatch.jpg", _sample_medical_certificate_font_mismatch),
 )
 
+_REVIEW_CASES: dict[str, dict[str, object]] = {
+    "01_pharmacy_clean.jpg": {
+        "assessment": "NO_SIGNIFICANT_SIGNAL",
+        "summary_fa": (
+            "نسخهٔ داروخانه با اقلام چاپی، مهر سازمان بیمه و جمع‌های منظم دیده می‌شود؛ "
+            "در بررسی بصری و شواهد مالی نشانهٔ قابل توجهی مشاهده نشد."
+        ),
+        "public_action": "NO_SIGNIFICANT_SIGNAL",
+        "priority": "LOW",
+        "use_strong_ids": True,
+    },
+    "02_auto_repair_edited_exif.jpg": {
+        "assessment": "HIGH_SUSPICION",
+        "summary_fa": (
+            "فاکتور تعمیرگاه با نشانهٔ ویرایشگر در متادیتا و ناسازگاری جمع ردیف اجرت "
+            "دیده می‌شود؛ دو شاهد مستقل (متادیتا و ممیزی مالی) شک قوی ایجاد می‌کنند."
+        ),
+        "public_action": "UNDER_REVIEW",
+        "priority": "HIGH",
+        "use_strong_ids": True,
+    },
+    "03_hospital_paint_erased.jpg": {
+        "assessment": "HIGH_SUSPICION",
+        "summary_fa": (
+            "صورت‌حساب بیمارستان با مهر رسمی دیده می‌شود، اما لکهٔ سفید پاک‌کن روی رقم "
+            "مبلغ قابل پرداخت و ناسازگاری مالی با ناحیهٔ مشکوک پیکسلی هم‌راستاست."
+        ),
+        "public_action": "UNDER_REVIEW",
+        "priority": "HIGH",
+        "use_strong_ids": True,
+    },
+    "04_police_report.jpg": {
+        "assessment": "SUSPICIOUS",
+        "summary_fa": (
+            "برگهٔ گزارش حادثهٔ پلیس با مهر رسمی دیده می‌شود و جدول مالی ندارد؛ "
+            "سند غیرمالی برای بررسی انسانی ثبت می‌شود."
+        ),
+        "public_action": "UNDER_REVIEW",
+        "priority": "MEDIUM",
+        "evidence_codes": ["L4_NON_FINANCIAL_DOCUMENT"],
+    },
+    "05_english_general_invoice_clean.jpg": {
+        "assessment": "NO_SIGNIFICANT_SIGNAL",
+        "summary_fa": (
+            "فاکتور عمومی انگلیسی با اقلام، مالیات و سهم‌های بیمه‌گر و بیمار دیده می‌شود؛ "
+            "در بررسی بصری و شواهد مالی ناهنجاری قابل توجهی مشاهده نشد."
+        ),
+        "public_action": "NO_SIGNIFICANT_SIGNAL",
+        "priority": "LOW",
+        "use_strong_ids": True,
+    },
+    "06_english_invoice_roles_swapped.jpg": {
+        "assessment": "SUSPICIOUS",
+        "summary_fa": (
+            "فاکتور عمومی انگلیسی با مهر آزمایشگاه دیده می‌شود؛ نقش‌های سهم بیمه‌گر و سهم "
+            "بیمار در استخراج مبهم یا جابه‌جاست و نیازمند بررسی انسانی است."
+        ),
+        "public_action": "UNDER_REVIEW",
+        "priority": "MEDIUM",
+        "use_strong_ids": True,
+    },
+    "07_whatsapp_pharmacy_digit_tamper.jpg": {
+        "assessment": "SUSPICIOUS",
+        "summary_fa": (
+            "رسید داروخانه با مهر و اقلام دیده می‌شود و رقم مبلغ قابل پرداخت با بقیهٔ "
+            "ارقام تفاوت ظاهری دارد؛ ناسازگاری مالی نیز با آن هم‌راستاست."
+        ),
+        "public_action": "UNDER_REVIEW",
+        "priority": "MEDIUM",
+        "use_strong_ids": True,
+    },
+    "08_medical_certificate_font_mismatch.jpg": {
+        "assessment": "SUSPICIOUS",
+        "summary_fa": (
+            "گواهی پزشکی با مهر پزشک دیده می‌شود؛ نام بیمار با فونت و اندازه‌ای متفاوت "
+            "از بقیهٔ متن درج شده است و سند غیرمالی نیازمند بررسی انسانی است."
+        ),
+        "public_action": "UNDER_REVIEW",
+        "priority": "MEDIUM",
+        "evidence_codes": ["L4_NON_FINANCIAL_DOCUMENT"],
+    },
+}
+
+
+def _mock_a_payload(extraction: dict[str, object]) -> dict[str, object]:
+    metadata: dict[str, object] = {}
+    for field_name in _IMPORTANT_FIELDS:
+        value = extraction.get(field_name)
+        value_text = None if value is None else str(value)
+        metadata[field_name] = {
+            "value_raw": value_text,
+            "value_normalized": value_text,
+            "bbox_normalized": None,
+            "read_status": "READABLE" if value is not None else "MISSING",
+            "lineage_id": "vlm-a-extraction",
+        }
+    return {"extraction": extraction, "field_metadata": metadata}
+
+
+def _review_evidence_ids(
+    package: object, config: dict[str, object]
+) -> list[str]:
+    from fraudguard.policy import _strong_evidence_groups
+    from fraudguard.schemas import CheckStatus
+
+    if config.get("use_strong_ids"):
+        groups = _strong_evidence_groups(package)  # type: ignore[arg-type]
+        return [ids[0] for ids in groups.values()]
+    wanted = [str(code) for code in config.get("evidence_codes", [])]  # type: ignore[union-attr]
+    found: list[str] = []
+    checks = {
+        check.check_name
+        for check in package.audit_checks  # type: ignore[attr-defined]
+        if check.status is CheckStatus.FOUND
+    }
+    for item in package.classical_evidence:  # type: ignore[attr-defined]
+        if item.code in wanted and item.evidence_id not in found:
+            found.append(item.evidence_id)
+    for code in wanted:
+        if code in checks and code not in found:
+            found.append(code)
+    return found
+
+
+def _write_vlm_b_sidecar(
+    output_dir: Path, image_bytes: bytes, filename: str
+) -> Path:
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from fraudguard.config import Settings
+    from fraudguard.pipeline import run_analysis
+    from fraudguard.schemas import AnalysisRequest
+    from fraudguard.vlm.review_input import stable_review_key
+
+    config = _REVIEW_CASES[filename]
+    with tempfile.TemporaryDirectory() as tmp:
+        settings = Settings(
+            _env_file=None,
+            vlm_mock_mode=True,
+            vlm_mock_sidecar_dir=output_dir,
+            vlm_review_enabled=False,
+            artifacts_dir=Path(tmp) / "artifacts",
+            archive_path=Path(tmp) / "archive.json",
+            doctamper_enabled=False,
+        )
+        report = run_analysis(
+            AnalysisRequest(file_bytes=image_bytes),
+            settings=settings,
+            run_id="generate-sample",
+            today=_SAMPLE_TODAY,
+        )
+        package = report.evidence_package
+        if package is None:
+            raise RuntimeError("generated sample analysis produced no evidence package")
+        key = stable_review_key(package)
+        payload: dict[str, object] = {
+            "assessment": config["assessment"],
+            "summary_fa": config["summary_fa"],
+            "key_evidence_ids": _review_evidence_ids(package, config),
+            "conflicts": [],
+            "missing_evidence": [],
+            "recommended_public_action": config["public_action"],
+            "recommended_internal_priority": config["priority"],
+        }
+    sidecar_path = output_dir / f"{key}.vlm-b.mock.json"
+    sidecar_path.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+    return sidecar_path
+
 
 def generate_samples(output_dir: Path) -> list[Path]:
     output_dir.mkdir(parents=True, exist_ok=True)
-    for stale in output_dir.glob("*.mock.json"):
-        stale.unlink()
+    for pattern in ("*.vlm-a.mock.json", "*.vlm-b.mock.json", "*.mock.json"):
+        for stale in output_dir.glob(pattern):
+            stale.unlink()
     generated: list[Path] = []
     for filename, builder in _BUILDERS:
         image_bytes, payload = builder()
         image_path = output_dir / filename
         image_path.write_bytes(image_bytes)
         digest = hashlib.sha256(image_bytes).hexdigest()
-        sidecar_path = output_dir / f"{digest}.mock.json"
-        sidecar_path.write_text(
-            json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        a_sidecar = output_dir / f"{digest}.vlm-a.mock.json"
+        extraction = payload["extraction"]
+        assert isinstance(extraction, dict)
+        a_sidecar.write_text(
+            json.dumps(
+                _mock_a_payload(extraction), ensure_ascii=False, indent=2
+            )
+            + "\n",
+            encoding="utf-8",
         )
-        generated.extend([image_path, sidecar_path])
+        generated.extend([image_path, a_sidecar])
+    for filename, _builder in _BUILDERS:
+        image_bytes = (output_dir / filename).read_bytes()
+        generated.append(_write_vlm_b_sidecar(output_dir, image_bytes, filename))
     return generated
 
 

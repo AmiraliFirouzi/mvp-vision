@@ -1,0 +1,126 @@
+{
+  "extraction": {
+    "document_type": "general_invoice",
+    "vendor_name": "Northside Clinic",
+    "holder_name": "Sara Ahmadi",
+    "national_id_raw": "0499370899",
+    "invoice_number": "INV-2026-045",
+    "issue_date_raw": "2026-12-10",
+    "items": [
+      {
+        "description": "Consultation",
+        "quantity": "1",
+        "unit_price": "900000",
+        "line_total": "900000",
+        "insurance_share": "600000",
+        "patient_share": "300000"
+      },
+      {
+        "description": "Lab tests",
+        "quantity": "2",
+        "unit_price": "250000",
+        "line_total": "500000",
+        "insurance_share": "100000",
+        "patient_share": "400000"
+      }
+    ],
+    "subtotal": "1400000",
+    "discount": null,
+    "tax_and_fees": "60000",
+    "insurance_share": "700000",
+    "patient_copay": "300000",
+    "non_covered_total": "400000",
+    "payable_total": "760000",
+    "declared_total": "760000",
+    "stamps": [
+      "Northside Clinic Stamp"
+    ],
+    "handwritten": false
+  },
+  "field_metadata": {
+    "holder_name": {
+      "value_raw": "Sara Ahmadi",
+      "value_normalized": "Sara Ahmadi",
+      "bbox_normalized": null,
+      "read_status": "READABLE",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "national_id_raw": {
+      "value_raw": "0499370899",
+      "value_normalized": "0499370899",
+      "bbox_normalized": null,
+      "read_status": "READABLE",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "invoice_number": {
+      "value_raw": "INV-2026-045",
+      "value_normalized": "INV-2026-045",
+      "bbox_normalized": null,
+      "read_status": "READABLE",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "issue_date_raw": {
+      "value_raw": "2026-12-10",
+      "value_normalized": "2026-12-10",
+      "bbox_normalized": null,
+      "read_status": "READABLE",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "subtotal": {
+      "value_raw": "1400000",
+      "value_normalized": "1400000",
+      "bbox_normalized": null,
+      "read_status": "READABLE",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "discount": {
+      "value_raw": null,
+      "value_normalized": null,
+      "bbox_normalized": null,
+      "read_status": "MISSING",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "tax_and_fees": {
+      "value_raw": "60000",
+      "value_normalized": "60000",
+      "bbox_normalized": null,
+      "read_status": "READABLE",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "insurance_share": {
+      "value_raw": "700000",
+      "value_normalized": "700000",
+      "bbox_normalized": null,
+      "read_status": "READABLE",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "patient_copay": {
+      "value_raw": "300000",
+      "value_normalized": "300000",
+      "bbox_normalized": null,
+      "read_status": "READABLE",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "non_covered_total": {
+      "value_raw": "400000",
+      "value_normalized": "400000",
+      "bbox_normalized": null,
+      "read_status": "READABLE",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "payable_total": {
+      "value_raw": "760000",
+      "value_normalized": "760000",
+      "bbox_normalized": null,
+      "read_status": "READABLE",
+      "lineage_id": "vlm-a-extraction"
+    },
+    "declared_total": {
+      "value_raw": "760000",
+      "value_normalized": "760000",
+      "bbox_normalized": null,
+      "read_status": "READABLE",
+      "lineage_id": "vlm-a-extraction"
+    }
+  }
+}

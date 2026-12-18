@@ -26,12 +26,16 @@ def build_vlm_client(
 
     Role-specific ``vlm_a_*``/``vlm_b_*`` fields override the base ``vlm_*``
     settings field by field. ``sidecar_dir`` overrides the mock sidecar folder.
+    In mock mode, role A/B decode their own sidecar contracts (extraction vs
+    review), so two roles can return different recorded responses.
     """
+    if role not in {"a", "b"}:
+        raise ValueError("VLM role must be 'a' or 'b'")
     if settings.vlm_mock_mode:
         configured = (
             Path(sidecar_dir) if sidecar_dir is not None else settings.vlm_mock_sidecar_dir
         )
-        return MockVLMClient(sidecar_dir=configured)
+        return MockVLMClient(sidecar_dir=configured, role=role)
     connection = settings.vlm_connection(role)
     return OpenAICompatibleVLMClient(
         base_url=connection.base_url,

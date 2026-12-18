@@ -63,7 +63,6 @@ def _payload(
                 "stamps": ["مهر داروخانه"],
                 "handwritten": False,
             },
-            "narrative_fa": "مهر فروشنده در پایین سند دیده می‌شود.",
         },
         ensure_ascii=False,
     )
