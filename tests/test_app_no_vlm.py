@@ -198,6 +198,30 @@ def test_file_structure_and_metadata_counters_render(tmp_path: Path) -> None:
     _assert_no_forbidden_ui_text(metadata_html + structure_html)
 
 
+def test_line_candidate_table_renders_metric_values(tmp_path: Path) -> None:
+    from fraudguard.offline_config import OfflineSettings
+    from fraudguard.offline_pipeline import run_offline_analysis
+    from fraudguard.offline_schemas import OfflineAnalysisRequest
+
+    settings = OfflineSettings(
+        artifacts_dir=tmp_path / "artifacts",
+        archive_path=tmp_path / "data" / "archive.json",
+        log_dir=tmp_path / "logs",
+    )
+    report = run_offline_analysis(
+        OfflineAnalysisRequest(file_bytes=_doc_image(tamper=True)),
+        settings=settings,
+        run_id="dash-line-table",
+    )
+
+    table_html = app.render_line_candidates_html(report)
+    assert "در برابر" in table_html
+    assert "قاعدهٔ کاندید" in table_html
+    assert "کالیبره‌نشده" in app._OVERLAY_CAPTION
+    assert "کادر نارنجی" in app._OVERLAY_CAPTION
+    _assert_no_forbidden_ui_text(table_html + app._OVERLAY_CAPTION)
+
+
 def test_initial_layout_is_clean_offline_without_vlm_or_claim_inputs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -379,6 +403,8 @@ def test_tampered_document_shows_line_candidate_and_limitations(
     assert "L2_LINE_CONSISTENCY" in joined
     assert "کالیبره‌نشده" in joined
     assert "ناهمگونی خطوط سند" in joined
+    assert "کاندیدهای ناهمگونی خطوط (کمکی و کالیبره‌نشده)" in joined
+    assert "در برابر" in joined
     _assert_no_forbidden_ui_text(_page_text(at))
 
 

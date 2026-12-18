@@ -452,6 +452,18 @@ def test_offline_pipeline_enables_extreme_geometry_candidate_on_font_mismatch_de
     assert all(item.evidence_id not in strong_ids for item in package_items)
     assert report.internal_result.content_checked is False
     assert any(finding.code == "L2_LINE_CONSISTENCY" for finding in report.findings)
+    overlay = np.asarray(
+        Image.open(tmp_path / "artifacts" / "off-font-demo" / "overlay.png").convert(
+            "RGB"
+        )
+    )
+    amber_rgb = (255, 200, 0)
+    assert any(
+        item.bbox is not None
+        and tuple(int(channel) for channel in overlay[item.bbox[1], item.bbox[0]])
+        == amber_rgb
+        for item in items
+    )
 
 
 def test_metadata_summary_includes_structural_file_structure(tmp_path: Path) -> None:

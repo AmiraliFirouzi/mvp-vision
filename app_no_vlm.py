@@ -41,6 +41,7 @@ from fraudguard.report import finding_location_fa, humanize_identifiers_fa
 from fraudguard.schemas import (
     ArchiveEntry,
     CheckStatus,
+    EvidenceItem,
     Finding,
     Layer1Report,
     LayerStatus,
@@ -64,6 +65,10 @@ SOURCE_SAMPLE = "انتخاب نمونه"
 SAMPLES_DIR = Path("samples")
 STATE_REPORT = "fg_offline_report"
 _IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png"}
+_OVERLAY_CAPTION = (
+    "کادر قرمز: نواحی مشکوک به دست‌کاری پیکسلی · کادر نارنجی: کاندید ناهمگونی "
+    "خطوط (کمکی و کالیبره‌نشده)"
+)
 
 _SEVERITY_LABELS: dict[Severity, str] = {
     Severity.INFO: "اطلاعاتی",
@@ -610,6 +615,85 @@ def render_hotspots_table_html(report: OfflineAnalysisReport) -> str:
     )
 
 
+def _candidate_rule_label(raw_metrics: dict[str, object]) -> str:
+    rule = raw_metrics.get("candidate_rule")
+    if rule == "extreme_geometry":
+        return "انحراف شدید هندسی یک شاخص"
+    if rule == "multi_metric":
+        return "چند شاخص"
+    if rule:
+        return humanize_identifiers_fa(str(rule))
+    return "—"
+
+
+def _candidate_metrics_text(item: EvidenceItem) -> str:
+    raw_metrics = item.raw_metrics if isinstance(item.raw_metrics, dict) else {}
+    flagged = raw_metrics.get("flagged_metrics")
+    if not isinstance(flagged, list):
+        flagged = []
+    comparisons = raw_metrics.get("comparisons")
+    if not isinstance(comparisons, dict):
+        comparisons = {}
+    parts: list[str] = []
+    for metric in flagged:
+        metric_name = str(metric)
+        comparison = comparisons.get(metric_name)
+        if isinstance(comparison, dict):
+            value = format_number_fa(
+                round(float(comparison.get("value", 0.0)), 2)
+            )
+            reference = format_number_fa(
+                round(float(comparison.get("reference_median", 0.0)), 2)
+            )
+            relative = format_number_fa(
+                round(float(comparison.get("relative_deviation", 0.0)), 2)
+            )
+            robust_z = format_number_fa(
+                round(float(comparison.get("robust_z", 0.0)), 2)
+            )
+            parts.append(
+                f"{metric_name}: {value} در برابر {reference} "
+                f"(انحراف {relative}، z={robust_z})"
+            )
+        else:
+            parts.append(metric_name)
+    if not parts:
+        return "—"
+    return "؛ ".join(parts)
+
+
+def render_line_candidates_html(report: OfflineAnalysisReport) -> str:
+    rows: list[tuple[str, str, str, str]] = []
+    for item in report.line_consistency_candidates:
+        raw_metrics = item.raw_metrics if isinstance(item.raw_metrics, dict) else {}
+        line_index = raw_metrics.get("line_index")
+        line_text = format_number_fa(line_index) if line_index is not None else "—"
+        if item.bbox is not None:
+            bbox_text = "(" + "، ".join(
+                format_number_fa(value) for value in item.bbox
+            ) + ")"
+        else:
+            bbox_text = "—"
+        rows.append(
+            (
+                line_text,
+                bbox_text,
+                _candidate_rule_label(raw_metrics),
+                _candidate_metrics_text(item),
+            )
+        )
+    return render_table_html(
+        headers=(
+            "خط",
+            "محدوده (x، y، w، h)",
+            "قاعدهٔ کاندید",
+            "شاخص‌های علامت‌خورده (مقدار در برابر مرجع)",
+        ),
+        rows=rows,
+        empty_text="کاندید ناهمگونی خطی ثبت نشد.",
+    )
+
+
 def render_metadata_summary_html(report: OfflineAnalysisReport) -> str:
     layer1 = report.layer1
     summary = report.metadata_summary
@@ -1145,13 +1229,13 @@ def render_review_tab(settings: OfflineSettings) -> None:
             if thumbnail is not None:
                 st.image(
                     thumbnail,
-                    caption="کادر قرمز: نواحی مشکوک به دست‌کاری پیکسلی",
+                    caption=_OVERLAY_CAPTION,
                     width="content",
                 )
             else:
                 st.image(
                     str(overlay_path),
-                    caption="کادر قرمز: نواحی مشکوک به دست‌کاری پیکسلی",
+                    caption=_OVERLAY_CAPTION,
                     width="stretch",
                 )
         else:
@@ -1252,6 +1336,14 @@ def render_technical_tab(settings: OfflineSettings) -> None:
                 "</div>",
                 unsafe_allow_html=True,
             )
+
+    if report.line_consistency_candidates:
+        st.markdown(
+            '<div class="fg-subsection-title">'
+            "کاندیدهای ناهمگونی خطوط (کمکی و کالیبره‌نشده)</div>",
+            unsafe_allow_html=True,
+        )
+        st.markdown(render_line_candidates_html(report), unsafe_allow_html=True)
 
     with st.expander("فهرست شواهد تحلیل‌گرها", expanded=False):
         st.markdown(

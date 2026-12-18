@@ -23,6 +23,7 @@ from fraudguard.imaging import load_image
 from fraudguard.layers import layer0_quality, layer1_metadata, layer2_pixel
 from fraudguard.offline_config import OfflineSettings
 from fraudguard.offline_metadata import inspect_file_structure
+from fraudguard.offline_overlay import annotate_overlay
 from fraudguard.offline_policy import POLICY_VERSION, evaluate_offline_policy
 from fraudguard.offline_report import compose_offline_report
 from fraudguard.offline_schemas import (
@@ -437,6 +438,16 @@ def run_offline_analysis(
     line_candidates = [
         _sanitize_evidence_item(item) for item in line_candidates
     ]
+    if line_candidates and layer2.overlay_path is not None:
+        overlay_file = active_settings.artifacts_dir / run_id / "overlay.png"
+        if overlay_file.is_file():
+            try:
+                annotate_overlay(overlay_file, line_candidates)
+            except Exception:
+                logger.exception(
+                    "offline overlay line annotation failed run_id=%s; continuing",
+                    run_id,
+                )
 
     durations = {
         "layer0": duration0,
