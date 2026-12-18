@@ -119,7 +119,9 @@ def _assert_no_forbidden_ui_text(text: str) -> None:
         "api_key",
         "API key",
         "تایپوگرافی",
-        "ممیزی",
+        "ممیزی عددی",
+        "ممیزی قطعی",
+        "ممیزی محتوایی",
         "بدون نشانه تقلب",
         "تأیید سالم",
         "سند سالم",
@@ -187,12 +189,12 @@ def test_initial_layout_is_clean_offline_without_vlm_or_claim_inputs(
     assert len(at.text_input) == 0
     assert [expander.label for expander in at.expander] == ["لاگ سیستم"]
     assert at.button(key="analyze_button").disabled is True
-    assert at.button(key="analyze_button").label == "غربالگری کلاسیک فاکتور"
+    assert at.button(key="analyze_button").label == "بررسی فاکتور"
     assert len(at.image) == 0
 
     joined = _markdown(at)
     assert app.OFFLINE_BADGE_LABEL in joined
-    assert "محتوای سند خوانده نمی‌شود" in joined
+    assert "بدون خواندن محتوای سند" in joined
     assert "به‌تنهایی سند را سالم اعلام نمی‌کند" in joined
     assert "هنوز تحلیلی انجام نشده است" in joined
     assert "هنوز نتیجه‌ای برای بررسی ثبت نشده است" in joined
@@ -223,29 +225,28 @@ def test_upload_analyzes_and_renders_offline_cards_evidence_and_tabs(
     assert "نتیجهٔ سیاست غربالگری کلاسیک" in joined
     assert "نیازمند بررسی محتوایی/انسانی" in joined
     assert "محتوا بررسی نشده" in joined
-    assert "fg-content-warning" in joined
     assert "fg-public-card" in joined
-    assert "fg-public-warn" in joined
-    assert "وضعیت درخواست شما (غربالگری کلاسیک)" in joined
+    assert "fg-public-review" in joined
+    assert "وضعیت درخواست شما" in joined
+    assert "در حال بررسی" in joined
     assert "fg-internal-strip" in joined
-    assert "خلاصهٔ شواهد کلاسیک" in joined
-    assert "دلایل و یافته‌های کلاسیک" in joined
-    assert "جدول شواهد و محدودیت‌ها" in joined
-    assert "fg-info-box" in joined
-    assert "محدودیت‌های این نسخه" in joined
-    assert "خط لوله غربالگری کلاسیک" in joined
-    assert "بررسی محتوا (انجام نشده)" in joined
-    assert "وضعیت لایه‌های کلاسیک" in joined
-    assert "امتیاز و وضعیت تحلیل‌گرهای پیکسلی" in joined
-    assert "نقشه حرارتی و overlay" in joined
-    assert "کاندیدهای ناهمگونی خطوط سند (L2_LINE_CONSISTENCY)" in joined
-    assert "متادیتا (EXIF / XMP / تاریخچه)" in joined
-    assert "بستهٔ شواهد کلاسیک (EvidencePackage)" in joined
+    assert "خلاصهٔ تحلیل" in joined
+    assert "دلایل و یافته‌ها" in joined
+    assert "خط لوله تحلیل (کلاسیک/آفلاین بدون VLM)" in joined
+    assert "امتیاز تحلیل‌گرهای پیکسلی" in joined
+    assert "نقشه حرارتی تلفیقی" in joined
+    assert "متادیتا (EXIF / XMP)" in joined
     assert "سوابق تکراری و آرشیو" in joined
     assert "آرشیو pHash" in joined
     assert "L1_METADATA_MISSING" in joined
-    for section in ("نتیجهٔ سیاست غربالگری کلاسیک", "EvidencePackage"):
-        assert section in joined
+    assert "محدودیت‌های این نسخه" not in joined
+    assert "جدول شواهد و محدودیت‌ها" not in joined
+    assert "شاخص‌های ناهمسان" not in joined
+    assert "بستهٔ شواهد کلاسیک (EvidencePackage)" not in joined
+    expander_labels = [expander.label for expander in at.expander]
+    assert "فهرست شواهد تحلیل‌گرها" in expander_labels
+    assert "JSON خام گزارش" in expander_labels
+    assert "لاگ سیستم" in expander_labels
 
     assert set(data) >= {
         "analysis_id",
@@ -346,8 +347,7 @@ def test_tampered_document_shows_line_candidate_and_limitations(
     joined = _markdown(at)
     assert "L2_LINE_CONSISTENCY" in joined
     assert "کالیبره‌نشده" in joined
-    assert "شاخص‌های ناهمسان" in joined
-    assert "خطوط مرجع" in joined
+    assert "ناهمگونی خطوط سند" in joined
     _assert_no_forbidden_ui_text(_page_text(at))
 
 
@@ -370,7 +370,7 @@ def test_editor_marker_document_shows_classical_suspicion_without_healthy_claim(
     joined = _markdown(at)
     assert "مشکوک بر پایهٔ شواهد کلاسیک" in joined
     assert "L1_EDITOR_MARKERS" in joined
-    assert "نیازمند بررسی کارشناس" in joined
+    assert "در حال بررسی" in joined
     assert "محتوای سند" in joined and "بررسی نشده" in joined
     _assert_no_forbidden_ui_text(_page_text(at))
 

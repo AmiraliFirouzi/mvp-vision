@@ -11,13 +11,13 @@ from fraudguard.offline_schemas import (
 )
 from fraudguard.persian import to_persian_digits
 from fraudguard.report import finding_location_fa, humanize_identifiers_fa
-from fraudguard.schemas import Severity
+from fraudguard.schemas import LayerStatus, MetadataState, Severity
 
 _TITLE = "گزارش غربالگری کلاسیک سند (نسخهٔ آفلاین بدون VLM)"
 
 _PUBLIC_STATUS_LABELS: dict[OfflinePublicStatus, str] = {
-    OfflinePublicStatus.CLASSICAL_REVIEW_SUGGESTED: "نیازمند بررسی کارشناس",
-    OfflinePublicStatus.CONTENT_REVIEW_REQUIRED: "نیازمند بررسی محتوایی/انسانی",
+    OfflinePublicStatus.CLASSICAL_REVIEW_SUGGESTED: "در حال بررسی",
+    OfflinePublicStatus.CONTENT_REVIEW_REQUIRED: "در حال بررسی",
     OfflinePublicStatus.RESUBMIT_REQUIRED: "نیاز به تصویر واضح‌تر",
     OfflinePublicStatus.TEMPORARILY_UNAVAILABLE: "موقتاً در دسترس نیست",
 }
@@ -47,6 +47,12 @@ _SEVERITY_LABELS: dict[Severity, str] = {
     Severity.HIGH: "بالا",
     Severity.CRITICAL: "بحرانی",
 }
+_METADATA_LABELS: dict[MetadataState, str] = {
+    MetadataState.INTACT: "دارای متادیتای دوربین",
+    MetadataState.EDITED: "دارای نشانهٔ ویرایش",
+    MetadataState.STRIPPED_MESSENGER: "حذف‌شده (پیام‌رسان)",
+    MetadataState.STRIPPED_UNKNOWN: "حذف‌شده/نامشخص",
+}
 _ERROR_LABELS_FA: dict[str, str] = {
     "layer0_failed": "بررسی کیفیت تصویر/تکرار با خطا متوقف شد",
     "layer1_failed": "بررسی متادیتا با خطا متوقف شد",
@@ -55,7 +61,7 @@ _ERROR_LABELS_FA: dict[str, str] = {
 }
 
 
-def _finding_line(report: OfflineAnalysisReport, finding) -> str:
+def _finding_line(finding) -> str:
     label = _SEVERITY_LABELS[finding.severity]
     detail = humanize_identifiers_fa(finding.detail_fa)
     location = finding_location_fa(finding)
@@ -66,10 +72,15 @@ def _finding_line(report: OfflineAnalysisReport, finding) -> str:
 
 
 def compose_offline_report(report: OfflineAnalysisReport) -> str:
-    """Compose a conservative Persian text report from an offline result."""
+    """Compose a concise conservative Persian text report from an offline result."""
     public = report.public_result
     internal = report.internal_result
     coverage = to_persian_digits(f"{internal.classical_coverage * 100:.0f}")
+    metadata_label = (
+        "نامشخص (خطا در بررسی متادیتا)"
+        if report.layer1.status is LayerStatus.ERROR
+        else _METADATA_LABELS[report.layer1.metadata_state]
+    )
     lines: list[str] = [_TITLE]
     if report.claim_id and report.claim_id.strip():
         lines.append(f"شناسه ادعا: {report.claim_id.strip()}")
@@ -77,19 +88,17 @@ def compose_offline_report(report: OfflineAnalysisReport) -> str:
         [
             "",
             "نتیجه کلی",
-            f"- وضعیت عمومی: {_PUBLIC_STATUS_LABELS[public.status]}",
-            f"- حکم غربالگری کلاسیک: {_VERDICT_LABELS[internal.verdict]}",
-            f"- اولویت بررسی انسانی: {_PRIORITY_LABELS[internal.priority]}",
-            f"- وضعیت بررسی‌های کلاسیک: {_ANALYSIS_STATUS_LABELS[internal.analysis_status]}",
-            f"- پوشش بررسی‌های کلاسیک: {coverage}٪",
-            "- بررسی محتوا: محتوا و فیلدهای سند در این نسخه بررسی نشده‌اند.",
-            f"- پیام عمومی: {public.message_fa}",
+            f"- وضعیت کاربر: {_PUBLIC_STATUS_LABELS[public.status]}",
+            f"- نتیجه داخلی: {_VERDICT_LABELS[internal.verdict]}",
+            f"- اولویت بررسی: {_PRIORITY_LABELS[internal.priority]}",
+            f"- وضعیت تحلیل: {_ANALYSIS_STATUS_LABELS[internal.analysis_status]}",
+            f"- پوشش شواهد کلاسیک: {coverage}٪",
+            "- بررسی محتوا: محتوای سند در این نسخه بررسی نشده؛ بررسی محتوایی/انسانی الزامی است.",
+            f"- وضعیت متادیتا: {metadata_label}",
             "",
-            "محدودیت‌ها",
+            "یافته‌ها",
         ]
     )
-    lines.extend(f"- {item}" for item in report.limitations_fa)
-    lines.extend(["", "یافته‌ها و کاندیدهای کلاسیک"])
     if report.findings:
         high_count = sum(
             1
@@ -97,30 +106,15 @@ def compose_offline_report(report: OfflineAnalysisReport) -> str:
             if finding.severity in (Severity.HIGH, Severity.CRITICAL)
         )
         lines.append(
-            f"- جمع‌بندی: {to_persian_digits(str(len(report.findings)))} مورد ثبت شد "
+            f"- جمع‌بندی: {to_persian_digits(str(len(report.findings)))} یافته ثبت شد "
             f"(شدت بالا/بحرانی: {to_persian_digits(str(high_count))})."
         )
-        lines.extend(_finding_line(report, finding) for finding in report.findings)
+        lines.extend(_finding_line(finding) for finding in report.findings)
     else:
         lines.append(
-            "- هیچ یافته یا کاندید کلاسیکی ثبت نشد؛ این وضعیت به معنی تأیید سلامت سند "
-            "نیست و بررسی محتوایی/انسانی الزامی است."
+            "یافتهٔ کلاسیکی ثبت نشد؛ این وضعیت به معنی تأیید سلامت سند نیست و بررسی "
+            "محتوایی/انسانی الزامی است."
         )
-    lines.extend(
-        [
-            "",
-            "خلاصهٔ شواهد کلاسیک",
-            "- تعداد شواهد ثبت‌شده: "
-            f"{to_persian_digits(str(len(report.evidence_package.classical_evidence)))}",
-            f"- گروه‌های شاهد قوی: "
-            f"{to_persian_digits(str(len(internal.strong_evidence_groups)))}",
-            f"- کاندیدهای کمکی/غیرقوی: {to_persian_digits(str(len(internal.weak_evidence_ids)))}",
-            f"- نواحی مشکوک پیکسلی (hotspots): {to_persian_digits(str(len(report.hotspots)))}",
-            f"- کاندیدهای ناهمگونی خطوط: "
-            f"{to_persian_digits(str(len(report.line_consistency_candidates)))}",
-            f"- اقدام پیشنهادی: {internal.suggested_action_fa}",
-        ]
-    )
     if report.errors:
         failed = "، ".join(_ERROR_LABELS_FA.get(code, code) for code in report.errors)
         lines.extend(["", f"توجه: برخی بررسی‌ها با خطا مواجه شدند: {failed}"])

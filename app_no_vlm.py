@@ -1,7 +1,11 @@
 """Streamlit dashboard for the standalone classical (VLM-free) edition.
 
-Uses only offline settings/pipeline/schemas, classical layers and the offline
-policy; it never imports the VLM pipeline, VLM clients or ``.env`` settings.
+Mirrors the main dashboard flow/tabs without any VLM UI: the customer tab only
+shows the conservative public status and uploaded document, the expert tab
+shows the classical screening summary/findings, and the technical tab shows the
+classical pipeline, detector scores, hotspots/heatmap, evidence, metadata,
+archive, raw JSON and logs. It never imports ``.env``/VLM settings or the VLM
+pipeline/clients.
 """
 
 from __future__ import annotations
@@ -24,7 +28,6 @@ from fraudguard.offline_config import OfflineSettings
 from fraudguard.offline_dashboard_css import GLOBAL_CSS
 from fraudguard.offline_pipeline import run_offline_analysis
 from fraudguard.offline_schemas import (
-    CONTENT_NOT_CHECKED_FA,
     OfflineAnalysisReport,
     OfflineAnalysisRequest,
     OfflineAnalysisStatus,
@@ -47,9 +50,9 @@ from fraudguard.schemas import (
 
 logger = logging.getLogger("fraudguard.app_no_vlm")
 
-APP_TITLE = "سامانه غربالگری کلاسیک فاکتور بیمه"
+APP_TITLE = "سامانه کلاسیک تشخیص جعل و ممیزی فاکتور بیمه"
 DECISION_SUPPORT_LABEL = "ابزار کمک‌تصمیم"
-APP_TAGLINE = "بررسی شواهد فایل و تصویر بدون خواندن محتوا؛ خروجی فقط غربالگری اولیه است."
+APP_TAGLINE = "ارسال فاکتور، مشاهدهٔ نتیجهٔ اولیه و بررسی گزارش در یک داشبورد ساده."
 OFFLINE_BADGE_LABEL = "نسخهٔ کلاسیک/آفلاین بدون VLM"
 TAB_UPLOAD = "ثبت و پیگیری سند"
 TAB_REVIEW = "بررسی کارشناس"
@@ -78,7 +81,7 @@ _METADATA_LABELS: dict[MetadataState, str] = {
 _LAYER_LABELS: dict[int, str] = {
     0: "کیفیت تصویر",
     1: "متادیتا",
-    2: "تحلیل پیکسلی کلاسیک",
+    2: "تحلیل پیکسلی",
 }
 _STATUS_LABELS: dict[LayerStatus, str] = {
     LayerStatus.OK: "موفق",
@@ -87,28 +90,28 @@ _STATUS_LABELS: dict[LayerStatus, str] = {
     LayerStatus.SKIPPED: "ردشده",
 }
 _OFFLINE_PUBLIC_STATUS_LABELS: dict[OfflinePublicStatus, str] = {
-    OfflinePublicStatus.CLASSICAL_REVIEW_SUGGESTED: "نیازمند بررسی کارشناس",
-    OfflinePublicStatus.CONTENT_REVIEW_REQUIRED: "نیازمند بررسی محتوایی/انسانی",
+    OfflinePublicStatus.CLASSICAL_REVIEW_SUGGESTED: "در حال بررسی",
+    OfflinePublicStatus.CONTENT_REVIEW_REQUIRED: "در حال بررسی",
     OfflinePublicStatus.RESUBMIT_REQUIRED: "نیاز به تصویر واضح‌تر",
     OfflinePublicStatus.TEMPORARILY_UNAVAILABLE: "موقتاً در دسترس نیست",
 }
 _OFFLINE_PUBLIC_STATUS_TONES: dict[OfflinePublicStatus, str] = {
     OfflinePublicStatus.CLASSICAL_REVIEW_SUGGESTED: "review",
-    OfflinePublicStatus.CONTENT_REVIEW_REQUIRED: "warn",
+    OfflinePublicStatus.CONTENT_REVIEW_REQUIRED: "review",
     OfflinePublicStatus.RESUBMIT_REQUIRED: "warn",
     OfflinePublicStatus.TEMPORARILY_UNAVAILABLE: "muted",
 }
 _OFFLINE_PUBLIC_NEXT_STEPS: dict[OfflinePublicStatus, str] = {
     OfflinePublicStatus.CLASSICAL_REVIEW_SUGGESTED: (
-        "نتیجه فقط غربالگری کلاسیک است؛ بررسی محتوایی و انسانی سند الزامی است."
+        "نیازی به ارسال مجدد نیست؛ نتیجه پس از بررسی کارشناس اعلام می‌شود."
     ),
     OfflinePublicStatus.CONTENT_REVIEW_REQUIRED: (
-        "بررسی محتوایی و انسانی سند در این نسخه انجام نشده و باید جداگانه انجام شود."
+        "نیازی به ارسال مجدد نیست؛ نتیجه پس از بررسی کارشناس اعلام می‌شود."
     ),
     OfflinePublicStatus.RESUBMIT_REQUIRED: (
         "لطفاً تصویر واضح‌تری از کل سند بارگذاری کنید."
     ),
-    OfflinePublicStatus.TEMPORARILY_UNAVAILABLE: "لطفاً کمی بعد دوباره تلاش کنید.",
+    OfflinePublicStatus.TEMPORARILY_UNAVAILABLE: "لطفاً چند دقیقهٔ دیگر دوباره تلاش کنید.",
 }
 _OFFLINE_VERDICT_LABELS: dict[OfflineVerdict, str] = {
     OfflineVerdict.CLASSICAL_SUSPICION: "مشکوک بر پایهٔ شواهد کلاسیک",
@@ -124,9 +127,9 @@ _OFFLINE_PRIORITY_LABELS: dict[OfflinePriority, str] = {
     OfflinePriority.CRITICAL: "بحرانی",
 }
 _OFFLINE_ANALYSIS_STATUS_LABELS: dict[OfflineAnalysisStatus, str] = {
-    OfflineAnalysisStatus.CLASSICAL_COMPLETE: "بررسی‌های کلاسیک کامل",
-    OfflineAnalysisStatus.CLASSICAL_PARTIAL: "بررسی‌های کلاسیک ناقص",
-    OfflineAnalysisStatus.CLASSICAL_INSUFFICIENT: "بررسی‌های کلاسیک ناکافی",
+    OfflineAnalysisStatus.CLASSICAL_COMPLETE: "کامل",
+    OfflineAnalysisStatus.CLASSICAL_PARTIAL: "ناقص",
+    OfflineAnalysisStatus.CLASSICAL_INSUFFICIENT: "ناکافی",
     OfflineAnalysisStatus.FAILED: "ناموفق",
 }
 _POLICY_CARD_CLASSES: dict[OfflineVerdict, str] = {
@@ -169,20 +172,18 @@ _DETECTOR_LABELS: dict[str, tuple[str, bool]] = {
 _CHECK_LABELS_FA: dict[str, str] = {
     "layer0_quality": "کیفیت تصویر",
     "layer1_metadata": "متادیتا",
-    "layer2_pixel": "تحلیل پیکسلی کلاسیک",
+    "layer2_pixel": "تحلیل پیکسلی",
     "line_consistency": "خودسازگاری خطوط سند",
 }
 _ERROR_LABELS_FA: dict[str, str] = {
     "layer0_failed": "بررسی کیفیت تصویر/تکرار با خطا متوقف شد",
     "layer1_failed": "بررسی متادیتا با خطا متوقف شد",
-    "layer2_failed": "تحلیل پیکسلی کلاسیک با خطا متوقف شد",
-    "line_consistency_failed": "تحلیل خودسازگاری خطوط سند با خطا متوقف شد",
+    "layer2_failed": "تحلیل پیکسلی با خطا متوقف شد",
+    "line_consistency_failed": "بررسی خودسازگاری خطوط با خطا متوقف شد",
 }
 OFFLINE_BANNER_TEXT = (
-    "در این نسخه محتوای سند خوانده نمی‌شود (بدون OCR/استخراج)؛ خروجی صرفاً غربالگری "
-    "شواهد فایل/تصویر است و به‌تنهایی سند را سالم اعلام نمی‌کند. جمع‌ها، تاریخ‌ها، "
-    "اعتبار کد ملی، جابه‌جایی نقش‌ها و تغییر متن به‌صورت محتوایی تأیید نمی‌شوند و "
-    "بررسی محتوایی/انسانی الزامی است."
+    "بدون خواندن محتوای سند؛ خروجی صرفاً غربالگری شواهد فایل/تصویر است و "
+    "به‌تنهایی سند را سالم اعلام نمی‌کند."
 )
 
 
@@ -274,12 +275,6 @@ def format_datetime_fa(value: datetime) -> str:
     return to_persian_digits(value.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC"))
 
 
-def _format_bbox(bbox: tuple[int, int, int, int] | None) -> str:
-    if bbox is None:
-        return "—"
-    return "(" + "، ".join(format_number_fa(value) for value in bbox) + ")"
-
-
 def resolve_artifact_path(
     report: OfflineAnalysisReport, recorded_path: str | None, artifacts_dir: Path
 ) -> Path | None:
@@ -322,12 +317,12 @@ def render_decision_card_html(report: OfflineAnalysisReport) -> str:
         f'<div class="fg-decision">{verdict}</div>'
         '<div class="fg-pill-row">'
         f'<span class="fg-pill">اولویت بررسی: <b>{priority}</b></span>'
-        f'<span class="fg-pill">وضعیت بررسی‌های کلاسیک: <b>{analysis}</b></span>'
+        f'<span class="fg-pill">وضعیت تحلیل: <b>{analysis}</b></span>'
         '<span class="fg-offline-chip">محتوا بررسی نشده</span>'
         "</div>"
         "</div>"
         '<div class="fg-score-box">'
-        '<div class="fg-score-label">پوشش بررسی‌های کلاسیک</div>'
+        '<div class="fg-score-label">پوشش شواهد کلاسیک</div>'
         f'<div class="fg-score-value">{coverage}<span>٪</span></div>'
         '<div class="fg-score-track">'
         f'<div class="fg-score-fill" style="width: {coverage_pct}%"></div>'
@@ -372,7 +367,7 @@ def render_result_bar_html(report: OfflineAnalysisReport) -> str:
     created = html.escape(format_datetime_fa(report.created_at))
     return (
         '<div class="fg-result-bar" dir="rtl">'
-        '<span class="fg-mini-chip fg-mini-chip-accent">نتیجه آخرین تحلیل آفلاین</span>'
+        '<span class="fg-mini-chip fg-mini-chip-accent">نتیجه آخرین تحلیل</span>'
         f'<span class="fg-mini-chip">شناسه اجرا: <b dir="ltr">{analysis_id}</b></span>'
         '<span class="fg-mini-chip">حالت: <b>کلاسیک/آفلاین بدون VLM</b></span>'
         f'<span class="fg-mini-chip">زمان ثبت: {created}</span>'
@@ -403,35 +398,6 @@ def render_table_html(
     )
 
 
-def layer_overview_rows(
-    report: OfflineAnalysisReport,
-) -> list[tuple[int, LayerStatus, int | None, str]]:
-    statuses: list[tuple[int, LayerStatus]] = [
-        (0, report.layer0.status),
-        (1, report.layer1.status),
-        (2, report.layer2.status),
-    ]
-    rows: list[tuple[int, LayerStatus, int | None, str]] = []
-    for index, status in statuses:
-        duration = report.durations_ms.get(f"layer{index}")
-        if index == 0:
-            note = f"مقیاس تاری: {format_score(report.layer0.blur_score)}"
-            if report.layer0.duplicate_candidates:
-                duplicate_count = format_number_fa(
-                    len(report.layer0.duplicate_candidates)
-                )
-                note += f" · تکرار آرشیو: {duplicate_count}"
-        elif index == 1:
-            note = metadata_state_label(report.layer1)
-        else:
-            note = (
-                f"نواحی مشکوک: {format_number_fa(len(report.layer2.hotspots))} · "
-                f"امتیاز پیکسلی: {format_score(report.layer2.pixel_risk)}"
-            )
-        rows.append((index, status, duration, note))
-    return rows
-
-
 def _line_consistency_status(report: OfflineAnalysisReport) -> LayerStatus:
     status = report.evidence_package.check_statuses.get("line_consistency")
     if status is CheckStatus.ERROR:
@@ -443,78 +409,52 @@ def _line_consistency_status(report: OfflineAnalysisReport) -> LayerStatus:
     return LayerStatus.SKIPPED
 
 
-def _pipeline_meta(
-    *,
-    duration_ms: int | None,
-    extra_html: str = "",
-) -> str:
-    parts: list[str] = []
-    if duration_ms is not None:
-        parts.append(f"زمان: {format_number_fa(duration_ms)} میلی‌ثانیه")
-    if extra_html:
-        parts.append(extra_html)
-    meta = " · ".join(parts) if parts else "—"
+def _pipeline_meta(*, duration_ms: int | None) -> str:
+    meta = (
+        f"زمان: {format_number_fa(duration_ms)} میلی‌ثانیه"
+        if duration_ms is not None
+        else "—"
+    )
     return f'<div class="fg-pipeline-meta">{meta}</div>'
 
 
 def render_pipeline_overview_html(report: OfflineAnalysisReport) -> str:
-    line_status = _line_consistency_status(report)
     steps: list[dict[str, object]] = [
         {
             "num": "۱",
             "title": "کیفیت تصویر",
-            "desc": "کنترل تاری و جست‌وجوی سند تکراری در آرشیو pHash",
+            "desc": "کنترل وضوح و جست‌وجوی سند تکراری در آرشیو",
             "status": report.layer0.status,
             "meta": _pipeline_meta(duration_ms=report.durations_ms.get("layer0")),
         },
         {
             "num": "۲",
             "title": "متادیتا",
-            "desc": "بررسی EXIF/XMP، تاریخچهٔ ویرایش، نشانه‌های ویرایشگر و ناهنجاری زمانی",
+            "desc": "بررسی EXIF/XMP و نشانه‌های فایل",
             "status": report.layer1.status,
             "meta": _pipeline_meta(duration_ms=report.durations_ms.get("layer1")),
         },
         {
             "num": "۳",
             "title": "تحلیل پیکسلی کلاسیک",
-            "desc": "ELA، SRM، پاک‌کن سند، آمار/رنگ، Copy-Move و Resampling (کمکی)",
+            "desc": "تحلیل نواحی مشکوک پیکسلی سند",
             "status": report.layer2.status,
             "meta": _pipeline_meta(duration_ms=report.durations_ms.get("layer2")),
         },
         {
             "num": "۴",
             "title": "خودسازگاری خطوط سند",
-            "desc": "کاندید ناهمگونی ظاهری/نویز خطوط بدنه نسبت به سایر خطوط همان سند",
-            "status": line_status,
+            "desc": "بررسی ناهمگونی ظاهری خطوط متن",
+            "status": _line_consistency_status(report),
             "meta": _pipeline_meta(
-                duration_ms=report.durations_ms.get("line_consistency"),
-                extra_html=(
-                    '<span class="fg-chip">کاندید: '
-                    f"{format_number_fa(len(report.line_consistency_candidates))}</span>"
-                ),
-            ),
-        },
-        {
-            "num": "۵",
-            "title": "بررسی محتوا (انجام نشده)",
-            "desc": (
-                "خواندن محتوا/OCR در این نسخه فعال نیست؛ بررسی محتوایی و انسانی سند "
-                "الزامی است."
-            ),
-            "status": LayerStatus.SKIPPED,
-            "meta": _pipeline_meta(
-                duration_ms=None,
-                extra_html='<span class="fg-offline-chip">محتوا بررسی نشده</span>',
+                duration_ms=report.durations_ms.get("line_consistency")
             ),
         },
     ]
     cards: list[str] = []
     for step in steps:
         status = step["status"]
-        if step["title"] == "بررسی محتوا (انجام نشده)":
-            status_label = "انجام نشده"
-        else:
-            status_label = layer_status_label(status)  # type: ignore[arg-type]
+        status_label = layer_status_label(status)  # type: ignore[arg-type]
         status_class = html.escape(status.value)  # type: ignore[union-attr]
         cards.append(
             '<div class="fg-pipeline-card">'
@@ -531,40 +471,59 @@ def render_pipeline_overview_html(report: OfflineAnalysisReport) -> str:
     return f'<div class="fg-pipeline-grid" dir="rtl">{"".join(cards)}</div>'
 
 
-def render_layers_table_html(report: OfflineAnalysisReport) -> str:
-    body_parts: list[str] = []
-    for index, status, duration, note in layer_overview_rows(report):
-        duration_text = (
-            f"{format_number_fa(duration)} میلی‌ثانیه" if duration is not None else "—"
+def render_detector_scores_html(report: OfflineAnalysisReport) -> str:
+    scores = report.layer2.detector_scores
+    if not scores:
+        return (
+            '<div class="fg-empty-inline" dir="rtl">'
+            "امتیاز تحلیل‌گری برای این اجرا ثبت نشد."
+            "</div>"
         )
-        status_label = html.escape(layer_status_label(status))
-        status_class = html.escape(status.value)
-        layer_label = html.escape(_LAYER_LABELS[index])
-        note_html = html.escape(note) if note else "—"
-        body_parts.append(
-            "<tr>"
-            f"<td>لایه {to_persian_digits(str(index))} — {layer_label}</td>"
-            f'<td><span class="fg-status fg-status-{status_class}">{status_label}</span></td>'
-            f"<td>{html.escape(duration_text)}</td>"
-            f"<td>{note_html}</td>"
-            "</tr>"
+    evidence_by_source = {
+        item.source: item for item in report.layer2.detector_evidence
+    }
+    cards: list[str] = []
+    for method, score in scores.items():
+        label, auxiliary = _DETECTOR_LABELS.get(
+            method, (humanize_identifiers_fa(method), False)
         )
-    return (
-        '<div class="fg-table-wrap" dir="rtl">'
-        '<table class="fg-table"><thead><tr>'
-        "<th>لایه</th><th>وضعیت</th><th>زمان</th><th>توضیح</th>"
-        "</tr></thead><tbody>"
-        + "".join(body_parts)
-        + "</tbody></table></div>"
-    )
+        evidence = evidence_by_source.get(f"pixel_{method}")
+        not_applicable = evidence is not None and (
+            evidence.status is CheckStatus.NOT_APPLICABLE or not evidence.applicable
+        )
+        tags: list[str] = []
+        if auxiliary:
+            tags.append("کمکی")
+        if not_applicable:
+            tags.append("قابل اجرا نبود")
+        elif evidence is not None and evidence.status is CheckStatus.ERROR:
+            tags.append("خطا")
+        tag = (
+            f'<span class="fg-detector-tag">{" · ".join(tags)}</span>'
+            if tags
+            else ""
+        )
+        value = (
+            "—"
+            if auxiliary or not_applicable
+            else format_number_fa(round(float(score), 1))
+        )
+        cards.append(
+            '<div class="fg-detector-card">'
+            f'<span class="fg-detector-name">{html.escape(label)}{tag}</span>'
+            f'<span class="fg-detector-score">{html.escape(value)}</span>'
+            "</div>"
+        )
+    return f'<div class="fg-detector-grid" dir="rtl">{"".join(cards)}</div>'
 
 
 def render_hotspots_table_html(report: OfflineAnalysisReport) -> str:
     rows: list[tuple[str, str, str]] = []
     for hotspot in report.layer2.hotspots:
+        bbox_text = "(" + "، ".join(format_number_fa(value) for value in hotspot.bbox) + ")"
         rows.append(
             (
-                _format_bbox(hotspot.bbox),
+                bbox_text,
                 format_number_fa(round(hotspot.score, 2)),
                 hotspot.method,
             )
@@ -572,52 +531,7 @@ def render_hotspots_table_html(report: OfflineAnalysisReport) -> str:
     return render_table_html(
         headers=("محدوده (x، y، w، h)", "امتیاز", "روش"),
         rows=rows,
-        empty_text="ناحیه مشکوکی در تحلیل پیکسلی ثبت نشد.",
-    )
-
-
-def render_detectors_table_html(report: OfflineAnalysisReport) -> str:
-    scores = report.layer2.detector_scores
-    evidence_by_source = {
-        item.source: item for item in report.layer2.detector_evidence
-    }
-    rows: list[tuple[str, str, str, str, str]] = []
-    for method, score in scores.items():
-        label, auxiliary = _DETECTOR_LABELS.get(
-            method, (humanize_identifiers_fa(method), False)
-        )
-        evidence = evidence_by_source.get(f"pixel_{method}")
-        status_label = (
-            _CHECK_STATUS_LABELS.get(evidence.status, evidence.status.value)
-            if evidence is not None
-            else "—"
-        )
-        not_applicable = evidence is not None and (
-            evidence.status is CheckStatus.NOT_APPLICABLE or not evidence.applicable
-        )
-        score_value = (
-            "—"
-            if auxiliary or not_applicable
-            else format_number_fa(round(float(score), 1))
-        )
-        summary = (
-            humanize_identifiers_fa(evidence.summary_fa)
-            if evidence is not None
-            else "—"
-        )
-        rows.append(
-            (
-                label,
-                "کمکی" if auxiliary else "اصلی",
-                score_value,
-                status_label,
-                summary,
-            )
-        )
-    return render_table_html(
-        headers=("روش", "نوع", "امتیاز", "وضعیت", "توضیح"),
-        rows=rows,
-        empty_text="امتیاز تحلیل‌گری برای این اجرا ثبت نشد.",
+        empty_text="ناحیه مشکوکی ثبت نشد.",
     )
 
 
@@ -644,12 +558,6 @@ def render_metadata_summary_html(report: OfflineAnalysisReport) -> str:
             )
     else:
         chips.append('<span class="fg-chip">نشانهٔ پیام‌رسان: ندارد</span>')
-    chips.append(
-        '<span class="fg-chip">'
-        f"EXIF: {format_number_fa(len(layer1.exif))} · "
-        f"XMP: {format_number_fa(len(layer1.xmp))} · "
-        f"تاریخچهٔ XMP: {format_number_fa(len(layer1.xmp_history))}</span>"
-    )
     return f'<div class="fg-chip-row" dir="rtl">{"".join(chips)}</div>'
 
 
@@ -668,24 +576,6 @@ def render_xmp_table_html(report: OfflineAnalysisReport) -> str:
         headers=("فیلد", "مقدار"),
         rows=rows,
         empty_text="هیچ فیلد XMP استخراج نشد.",
-    )
-
-
-def render_xmp_history_table_html(report: OfflineAnalysisReport) -> str:
-    rows = [
-        (
-            event.get("action", "—"),
-            event.get("software_agent", "—"),
-            event.get("when", "—"),
-            event.get("instance_id", "—"),
-        )
-        for event in report.layer1.xmp_history
-        if isinstance(event, dict)
-    ]
-    return render_table_html(
-        headers=("اقدام", "نرم‌افزار", "زمان", "شناسهٔ نمونه"),
-        rows=rows,
-        empty_text="رویداد تاریخچهٔ XMP ثبت نشد.",
     )
 
 
@@ -773,7 +663,7 @@ def render_public_result_card_html(report: OfflineAnalysisReport) -> str:
     next_step = html.escape(_OFFLINE_PUBLIC_NEXT_STEPS[public.status])
     return (
         f'<div class="fg-public-card fg-public-{tone}" dir="rtl">'
-        '<div class="fg-public-kicker">وضعیت درخواست شما (غربالگری کلاسیک)</div>'
+        '<div class="fg-public-kicker">وضعیت درخواست شما</div>'
         f'<div class="fg-public-status">{label}</div>'
         f'<div class="fg-public-message">{message_html}</div>'
         '<div class="fg-public-meta">'
@@ -784,34 +674,14 @@ def render_public_result_card_html(report: OfflineAnalysisReport) -> str:
     )
 
 
-def render_content_not_checked_html() -> str:
-    return (
-        '<div class="fg-content-warning" dir="rtl">'
-        f"<b>محتوا بررسی نشده است:</b> {html.escape(CONTENT_NOT_CHECKED_FA)}"
-        "</div>"
-    )
-
-
-def render_limitations_html(report: OfflineAnalysisReport) -> str:
-    items = "".join(
-        f"<li>{html.escape(item)}</li>" for item in report.limitations_fa
-    )
-    return (
-        '<div class="fg-info-box" dir="rtl">'
-        '<div class="fg-subsection-title">محدودیت‌های این نسخه</div>'
-        f'<ul class="fg-limitation-list">{items}</ul>'
-        "</div>"
-    )
-
-
 def render_internal_result_strip_html(report: OfflineAnalysisReport) -> str:
     result = report.internal_result
     coverage = format_number_fa(round(result.classical_coverage * 100)) + "٪"
     items = [
-        ("حکم غربالگری کلاسیک", _OFFLINE_VERDICT_LABELS[result.verdict]),
+        ("نتیجهٔ داخلی", _OFFLINE_VERDICT_LABELS[result.verdict]),
         ("اولویت بررسی", _OFFLINE_PRIORITY_LABELS[result.priority]),
-        ("وضعیت بررسی‌های کلاسیک", _OFFLINE_ANALYSIS_STATUS_LABELS[result.analysis_status]),
-        ("پوشش بررسی‌های کلاسیک", coverage),
+        ("وضعیت تحلیل", _OFFLINE_ANALYSIS_STATUS_LABELS[result.analysis_status]),
+        ("پوشش شواهد", coverage),
     ]
     cards = "".join(
         '<div class="fg-internal-item">'
@@ -823,10 +693,6 @@ def render_internal_result_strip_html(report: OfflineAnalysisReport) -> str:
     chips = [
         '<span class="fg-offline-chip">محتوا بررسی نشده</span>',
         '<span class="fg-chip">نیاز به بازبینی انسانی</span>',
-        '<span class="fg-chip">'
-        f"گروه‌های شاهد قوی: {format_number_fa(len(result.strong_evidence_groups))}</span>",
-        '<span class="fg-chip">'
-        f"کاندیدهای کمکی/غیرقوی: {format_number_fa(len(result.weak_evidence_ids))}</span>",
     ]
     return (
         f'<div class="fg-internal-strip" dir="rtl">{cards}</div>'
@@ -846,20 +712,9 @@ def _source_label(source: str) -> str:
 
 def render_evidence_summary_html(package: OfflineEvidencePackage) -> str:
     chips = [
-        '<span class="fg-chip">پوشش بررسی‌های کلاسیک: '
-        f"{format_number_fa(round(package.classical_coverage * 100))}٪</span>",
-        '<span class="fg-offline-chip">محتوا بررسی نشده</span>',
+        '<span class="fg-chip">'
+        f"پوشش تحلیل: {format_number_fa(round(package.classical_coverage * 100))}٪</span>",
     ]
-    for name, status in package.check_statuses.items():
-        label = _CHECK_LABELS_FA.get(name, humanize_identifiers_fa(name))
-        status_label = _CHECK_STATUS_LABELS.get(status, status.value)
-        css = "fg-chip fg-chip-warn" if status in (
-            CheckStatus.ERROR,
-            CheckStatus.NOT_APPLICABLE,
-        ) else "fg-chip"
-        chips.append(
-            f'<span class="{css}">{html.escape(label)}: {html.escape(status_label)}</span>'
-        )
     if package.missing_checks:
         labels = "، ".join(
             html.escape(_CHECK_LABELS_FA.get(item, humanize_identifiers_fa(item)))
@@ -878,60 +733,22 @@ def render_evidence_table_html(package: OfflineEvidencePackage) -> str:
     if not package.classical_evidence:
         return (
             '<div class="fg-empty-inline" dir="rtl">'
-            "شاهد ساخت‌یافته‌ای در بستهٔ شواهد کلاسیک ثبت نشده است."
+            "شاهد ساخت‌یافته‌ای در بستهٔ شواهد ثبت نشده است."
             "</div>"
         )
-    rows: list[tuple[str, ...]] = []
-    for item in package.classical_evidence:
-        limitation = item.limitations_fa or "—"
-        rows.append(
-            (
-                _source_label(item.source),
-                item.code,
-                _CHECK_STATUS_LABELS.get(item.status, item.status.value),
-                severity_label(item.severity),
-                _format_bbox(item.bbox),
-                item.lineage_id,
-                humanize_identifiers_fa(item.summary_fa),
-                limitation,
-            )
+    rows = [
+        (
+            _source_label(item.source),
+            _CHECK_STATUS_LABELS.get(item.status, item.status.value),
+            severity_label(item.severity),
+            humanize_identifiers_fa(item.summary_fa),
         )
+        for item in package.classical_evidence
+    ]
     return render_table_html(
-        headers=(
-            "منبع",
-            "کد",
-            "وضعیت",
-            "شدت",
-            "محدوده",
-            "تبار",
-            "توضیح",
-            "محدودیت",
-        ),
+        headers=("منبع", "وضعیت", "شدت", "توضیح"),
         rows=rows,
-        empty_text="شاهد ساخت‌یافته‌ای در بستهٔ شواهد کلاسیک ثبت نشده است.",
-    )
-
-
-def render_line_candidates_table_html(report: OfflineAnalysisReport) -> str:
-    rows: list[tuple[str, ...]] = []
-    for candidate in report.line_consistency_candidates:
-        metrics = candidate.raw_metrics
-        flagged = metrics.get("flagged_metrics") or []
-        flagged_text = "، ".join(str(item) for item in flagged) if flagged else "—"
-        line_index = metrics.get("line_index")
-        rows.append(
-            (
-                format_number_fa(line_index) if line_index is not None else "—",
-                _format_bbox(candidate.bbox),
-                flagged_text,
-                format_number_fa(int(metrics.get("reference_line_count", 0) or 0)),
-                candidate.limitations_fa or "—",
-            )
-        )
-    return render_table_html(
-        headers=("خط", "محدوده", "شاخص‌های ناهمسان", "خطوط مرجع", "محدودیت"),
-        rows=rows,
-        empty_text="کاندید ناهمگونی خطی در این سند ثبت نشد.",
+        empty_text="شاهد ساخت‌یافته‌ای در بستهٔ شواهد ثبت نشده است.",
     )
 
 
@@ -953,13 +770,6 @@ def _image_thumbnail_bytes(
         return None
 
 
-def _humanize_summary_text(report: OfflineAnalysisReport, text: str) -> str:
-    rendered = humanize_identifiers_fa(text)
-    for finding in sorted(report.findings, key=lambda item: len(item.code), reverse=True):
-        rendered = rendered.replace(finding.code, finding.title_fa)
-    return rendered
-
-
 def _render_customer_result_preview(
     report: OfflineAnalysisReport,
     settings: OfflineSettings,
@@ -968,23 +778,6 @@ def _render_customer_result_preview(
     sample_path: Path | None,
 ) -> None:
     st.markdown(render_public_result_card_html(report), unsafe_allow_html=True)
-    st.markdown(render_content_not_checked_html(), unsafe_allow_html=True)
-    findings_count = format_number_fa(len(report.findings))
-    st.markdown(
-        f'<div class="fg-section-title">دلایل کلاسیک ({findings_count} مورد)</div>',
-        unsafe_allow_html=True,
-    )
-    if report.findings:
-        for finding in report.findings:
-            st.markdown(render_finding_card_html(finding), unsafe_allow_html=True)
-    else:
-        st.markdown(
-            '<div class="fg-empty-inline" dir="rtl">'
-            "یافتهٔ کلاسیکی ثبت نشد؛ این وضعیت به معنی تأیید سلامت سند نیست و بررسی "
-            "محتوایی/انسانی الزامی است."
-            "</div>",
-            unsafe_allow_html=True,
-        )
     document_path = resolve_source_document_path(report, settings.artifacts_dir)
     preview: bytes | str | None = None
     if document_path is not None:
@@ -1000,20 +793,19 @@ def _render_customer_result_preview(
         else:
             st.image(preview, caption="تصویر سند ارسالی", width="stretch")
     st.caption(
-        "جزئیات شواهد کلاسیک در تب «بررسی کارشناس» و وضعیت فنی در تب "
+        "گزارش کارشناسی در تب «بررسی کارشناس» و جزئیات فنی در تب "
         "«جزئیات فنی و لاگ‌ها» ثبت شده است."
     )
 
 
 def render_customer_tab(settings: OfflineSettings) -> None:
     st.markdown(
-        '<div class="fg-section-title">ارسال فاکتور برای غربالگری کلاسیک</div>',
+        '<div class="fg-section-title">ارسال فاکتور برای بررسی</div>',
         unsafe_allow_html=True,
     )
     st.markdown(
         '<div class="fg-panel-lead">'
-        "تصویر فاکتور را بارگذاری کنید تا شواهد فایل و تصویر به‌صورت کلاسیک غربالگری "
-        "شوند. محتوای سند در این نسخه خوانده نمی‌شود."
+        "تصویر فاکتور را بارگذاری کنید تا وضعیت اولیهٔ آن را ببینید."
         "</div>",
         unsafe_allow_html=True,
     )
@@ -1062,7 +854,7 @@ def render_customer_tab(settings: OfflineSettings) -> None:
 
             has_source = uploaded_bytes is not None or sample_path is not None
             analyze_clicked = st.button(
-                "غربالگری کلاسیک فاکتور",
+                "بررسی فاکتور",
                 type="primary",
                 key="analyze_button",
                 disabled=not has_source,
@@ -1077,7 +869,7 @@ def render_customer_tab(settings: OfflineSettings) -> None:
                 uploaded_bytes=uploaded_bytes,
                 sample_path=sample_path,
             )
-            with st.spinner("در حال غربالگری کلاسیک فاکتور..."):
+            with st.spinner("در حال بررسی فاکتور..."):
                 new_report = run_offline_analysis(request, settings=settings)
         except (UnreadableImageError, FileNotFoundError, ValueError) as exc:
             clear_stored_report()
@@ -1111,10 +903,9 @@ def render_customer_tab(settings: OfflineSettings) -> None:
                 '<div class="fg-flow-step"><span class="fg-step-num">۱</span>'
                 "<span>تصویر فاکتور را بارگذاری کنید یا یک نمونه انتخاب کنید.</span></div>"
                 '<div class="fg-flow-step"><span class="fg-step-num">۲</span>'
-                "<span>دکمهٔ «غربالگری کلاسیک فاکتور» را بزنید.</span></div>"
+                "<span>دکمهٔ «بررسی فاکتور» را بزنید.</span></div>"
                 '<div class="fg-flow-step"><span class="fg-step-num">۳</span>'
-                "<span>وضعیت درخواست، محدودیت‌ها و شواهد کلاسیک همین‌جا نمایش "
-                "داده می‌شود.</span></div>"
+                "<span>وضعیت درخواست و کد پیگیری همین‌جا نمایش داده می‌شود.</span></div>"
                 "</div>",
                 unsafe_allow_html=True,
             )
@@ -1128,8 +919,8 @@ def render_review_tab(settings: OfflineSettings) -> None:
                 icon="📋",
                 title="هنوز نتیجه‌ای برای بررسی ثبت نشده است",
                 text=(
-                    "پس از ارسال سند در تب «ثبت و پیگیری سند»، خلاصهٔ غربالگری کلاسیک، "
-                    "دلایل، متادیتا و نواحی مشکوک اینجا نمایش داده می‌شود."
+                    "پس از ارسال سند در تب «ثبت و پیگیری سند»، خلاصهٔ تحلیل، "
+                    "دلایل و نواحی مشکوک اینجا نمایش داده می‌شود."
                 ),
             ),
             unsafe_allow_html=True,
@@ -1138,20 +929,18 @@ def render_review_tab(settings: OfflineSettings) -> None:
     report = stored
     st.markdown(render_decision_card_html(report), unsafe_allow_html=True)
     st.markdown(render_internal_result_strip_html(report), unsafe_allow_html=True)
-    st.markdown(render_content_not_checked_html(), unsafe_allow_html=True)
 
     summary_col, visual_col = st.columns([1.65, 0.75], gap="large")
     with summary_col:
         st.markdown(
-            '<div class="fg-section-title">خلاصهٔ شواهد کلاسیک</div>',
+            '<div class="fg-section-title">خلاصهٔ تحلیل</div>',
             unsafe_allow_html=True,
         )
-        summary_text = _humanize_summary_text(report, report.plain_report_fa)
+        summary_text = humanize_identifiers_fa(report.plain_report_fa)
         st.markdown(
             f'<div class="fg-report" dir="rtl">{html.escape(summary_text)}</div>',
             unsafe_allow_html=True,
         )
-        st.markdown(render_limitations_html(report), unsafe_allow_html=True)
     with visual_col:
         st.markdown(
             '<div class="fg-section-title">نمای سند</div>',
@@ -1184,7 +973,7 @@ def render_review_tab(settings: OfflineSettings) -> None:
 
     findings_count = format_number_fa(len(report.findings))
     st.markdown(
-        f'<div class="fg-section-title">دلایل و یافته‌های کلاسیک ({findings_count} مورد)</div>',
+        f'<div class="fg-section-title">دلایل و یافته‌ها ({findings_count} مورد)</div>',
         unsafe_allow_html=True,
     )
     if report.findings:
@@ -1200,54 +989,6 @@ def render_review_tab(settings: OfflineSettings) -> None:
             "</div>",
             unsafe_allow_html=True,
         )
-
-    st.markdown(
-        '<div class="fg-section-title">متادیتا (EXIF / XMP / تاریخچه)</div>',
-        unsafe_allow_html=True,
-    )
-    st.markdown(render_metadata_summary_html(report), unsafe_allow_html=True)
-    anomalies_html = render_timestamp_anomalies_html(report)
-    if anomalies_html:
-        st.markdown(
-            '<div class="fg-subsection-title">ناهنجاری‌های زمانی</div>',
-            unsafe_allow_html=True,
-        )
-        st.markdown(anomalies_html, unsafe_allow_html=True)
-
-    st.markdown(
-        '<div class="fg-section-title">نواحی مشکوک و کاندیدهای خطی</div>',
-        unsafe_allow_html=True,
-    )
-    hotspots_col, lines_col = st.columns(2, gap="large")
-    with hotspots_col:
-        st.markdown(
-            '<div class="fg-subsection-title">نواحی مشکوک (hotspots)</div>',
-            unsafe_allow_html=True,
-        )
-        st.markdown(render_hotspots_table_html(report), unsafe_allow_html=True)
-    with lines_col:
-        st.markdown(
-            '<div class="fg-subsection-title">کاندیدهای L2_LINE_CONSISTENCY</div>',
-            unsafe_allow_html=True,
-        )
-        st.markdown(render_line_candidates_table_html(report), unsafe_allow_html=True)
-
-    st.markdown(
-        '<div class="fg-section-title">جدول شواهد و محدودیت‌ها</div>',
-        unsafe_allow_html=True,
-    )
-    st.markdown(
-        render_evidence_summary_html(report.evidence_package), unsafe_allow_html=True
-    )
-    st.markdown(
-        render_evidence_table_html(report.evidence_package), unsafe_allow_html=True
-    )
-
-    st.markdown(
-        '<div class="fg-section-title">سوابق تکراری آرشیو</div>',
-        unsafe_allow_html=True,
-    )
-    st.markdown(render_duplicates_table_html(report), unsafe_allow_html=True)
 
 
 def render_log_expander(settings: OfflineSettings) -> None:
@@ -1269,9 +1010,8 @@ def render_technical_tab(settings: OfflineSettings) -> None:
                 icon="🔬",
                 title="هنوز تحلیلی انجام نشده است",
                 text=(
-                    "پس از غربالگری سند، وضعیت لایه‌های کلاسیک، متادیتا، "
-                    "تحلیل‌گرهای پیکسلی، کاندیدهای خطی، شواهد، آرشیو و لاگ سیستم در این "
-                    "تب نمایش داده می‌شود."
+                    "پس از بررسی سند، جدول خط لوله، متادیتا، شواهد تحلیل‌گرها، "
+                    "آرشیو و لاگ سیستم در این تب نمایش داده می‌شود."
                 ),
             ),
             unsafe_allow_html=True,
@@ -1282,28 +1022,20 @@ def render_technical_tab(settings: OfflineSettings) -> None:
     artifacts_dir = settings.artifacts_dir
     st.markdown(render_result_bar_html(report), unsafe_allow_html=True)
     st.markdown(
-        '<div class="fg-section-title">خط لوله غربالگری کلاسیک</div>',
+        '<div class="fg-section-title">خط لوله تحلیل (کلاسیک/آفلاین بدون VLM)</div>',
         unsafe_allow_html=True,
     )
     st.markdown(render_pipeline_overview_html(report), unsafe_allow_html=True)
 
     if report.errors:
-        failed = "، ".join(
-            _ERROR_LABELS_FA.get(code, code) for code in report.errors
-        )
-        st.warning(f"برخی بررسی‌های کلاسیک با خطا مواجه شدند: {failed}")
+        failed = "، ".join(_ERROR_LABELS_FA.get(code, code) for code in report.errors)
+        st.warning(f"برخی بررسی‌ها با خطا مواجه شدند: {failed}")
 
     st.markdown(
-        '<div class="fg-section-title">وضعیت لایه‌های کلاسیک</div>',
+        '<div class="fg-section-title">امتیاز تحلیل‌گرهای پیکسلی</div>',
         unsafe_allow_html=True,
     )
-    st.markdown(render_layers_table_html(report), unsafe_allow_html=True)
-
-    st.markdown(
-        '<div class="fg-section-title">امتیاز و وضعیت تحلیل‌گرهای پیکسلی</div>',
-        unsafe_allow_html=True,
-    )
-    st.markdown(render_detectors_table_html(report), unsafe_allow_html=True)
+    st.markdown(render_detector_scores_html(report), unsafe_allow_html=True)
 
     hotspots_col, heatmap_col = st.columns([1.0, 1.15], gap="large")
     with hotspots_col:
@@ -1314,7 +1046,7 @@ def render_technical_tab(settings: OfflineSettings) -> None:
         st.markdown(render_hotspots_table_html(report), unsafe_allow_html=True)
     with heatmap_col:
         st.markdown(
-            '<div class="fg-section-title">نقشه حرارتی و overlay</div>',
+            '<div class="fg-section-title">نقشه حرارتی تلفیقی</div>',
             unsafe_allow_html=True,
         )
         heatmap_path = resolve_artifact_path(
@@ -1329,22 +1061,19 @@ def render_technical_tab(settings: OfflineSettings) -> None:
                 "</div>",
                 unsafe_allow_html=True,
             )
-        overlay_path = resolve_overlay_path(report, artifacts_dir)
-        if overlay_path is not None:
-            st.image(
-                str(overlay_path),
-                caption="overlay: کادر قرمز نواحی مشکوک پیکسلی",
-                width="stretch",
-            )
+
+    with st.expander("فهرست شواهد تحلیل‌گرها", expanded=False):
+        st.markdown(
+            render_evidence_summary_html(report.evidence_package),
+            unsafe_allow_html=True,
+        )
+        st.markdown(
+            render_evidence_table_html(report.evidence_package),
+            unsafe_allow_html=True,
+        )
 
     st.markdown(
-        '<div class="fg-section-title">کاندیدهای ناهمگونی خطوط سند (L2_LINE_CONSISTENCY)</div>',
-        unsafe_allow_html=True,
-    )
-    st.markdown(render_line_candidates_table_html(report), unsafe_allow_html=True)
-
-    st.markdown(
-        '<div class="fg-section-title">متادیتا (EXIF / XMP / تاریخچه)</div>',
+        '<div class="fg-section-title">متادیتا (EXIF / XMP)</div>',
         unsafe_allow_html=True,
     )
     st.markdown(render_metadata_summary_html(report), unsafe_allow_html=True)
@@ -1355,11 +1084,6 @@ def render_technical_tab(settings: OfflineSettings) -> None:
             unsafe_allow_html=True,
         )
         st.markdown(anomalies_html, unsafe_allow_html=True)
-    st.markdown(
-        '<div class="fg-subsection-title">تاریخچهٔ XMP</div>',
-        unsafe_allow_html=True,
-    )
-    st.markdown(render_xmp_history_table_html(report), unsafe_allow_html=True)
     exif_col, xmp_col = st.columns(2, gap="large")
     with exif_col:
         st.markdown('<div class="fg-subsection-title">EXIF</div>', unsafe_allow_html=True)
@@ -1367,17 +1091,6 @@ def render_technical_tab(settings: OfflineSettings) -> None:
     with xmp_col:
         st.markdown('<div class="fg-subsection-title">XMP</div>', unsafe_allow_html=True)
         st.markdown(render_xmp_table_html(report), unsafe_allow_html=True)
-
-    st.markdown(
-        '<div class="fg-section-title">بستهٔ شواهد کلاسیک (EvidencePackage)</div>',
-        unsafe_allow_html=True,
-    )
-    st.markdown(
-        render_evidence_summary_html(report.evidence_package), unsafe_allow_html=True
-    )
-    st.markdown(
-        render_evidence_table_html(report.evidence_package), unsafe_allow_html=True
-    )
 
     st.markdown(
         '<div class="fg-section-title">سوابق تکراری و آرشیو</div>',
