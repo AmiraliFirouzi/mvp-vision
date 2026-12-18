@@ -1,6 +1,6 @@
 /* ==========================================================================
-   Tejarat No — insurance invoice review dashboard
-   Design direction: paper ledger, ink-blue type, Tejarat No sapphire seal.
+   Insurance invoice review dashboard
+   Design direction: paper ledger, ink-blue type, sapphire seal.
    Design pass: unslop by Damir Sokolovsky (@heydamir), CC BY 4.0, adapted.
    ========================================================================== */
 
@@ -801,9 +801,32 @@ h1, h2, h3, h4, h5, h6 {
 }
 
 [data-testid="stExpander"] [data-testid="stExpanderDetails"] {
+  max-height: 440px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 4px 16px 16px !important;
   border-top: 1px solid var(--fg-border);
   background: transparent !important;
+  scrollbar-color: rgba(16, 24, 40, 0.24) transparent;
+  scrollbar-width: thin;
+}
+
+[data-testid="stExpander"] [data-testid="stExpanderDetails"]::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+[data-testid="stExpander"] [data-testid="stExpanderDetails"]::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+[data-testid="stExpander"] [data-testid="stExpanderDetails"]::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: rgba(16, 24, 40, 0.24);
+}
+
+[data-testid="stExpander"] [data-testid="stExpanderDetails"]::-webkit-scrollbar-thumb:hover {
+  background: rgba(16, 24, 40, 0.38);
 }
 
 /* Buttons */
@@ -903,10 +926,23 @@ h1, h2, h3, h4, h5, h6 {
 }
 
 [data-testid="stCode"] pre {
+  overflow-x: hidden !important;
   border: 1px solid var(--fg-border);
   border-radius: 10px !important;
   font-size: 12px !important;
   line-height: 1.7 !important;
+  white-space: pre-wrap !important;
+  overflow-wrap: anywhere !important;
+  word-break: break-word !important;
+}
+
+[data-testid="stCode"] pre code {
+  display: block !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  white-space: pre-wrap !important;
+  overflow-wrap: anywhere !important;
+  word-break: break-word !important;
 }
 
 [data-testid="stImage"] {
@@ -2036,6 +2072,7 @@ h1, h2, h3, h4, h5, h6 {
   }
 
   [data-testid="stExpander"] [data-testid="stExpanderDetails"] {
+    max-height: 60vh;
     padding: 4px 12px 12px !important;
   }
 }

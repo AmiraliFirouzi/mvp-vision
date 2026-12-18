@@ -1,4 +1,4 @@
-"""Regression guards for the Tejarat No dashboard design system and markup."""
+"""Regression guards for the insurance dashboard design system and markup."""
 
 from __future__ import annotations
 
@@ -43,6 +43,10 @@ def test_dashboard_stylesheet_uses_brand_tokens_and_avoids_slop() -> None:
     assert ":focus-visible" in css
     assert "@media (max-width: 720px)" in css
     assert '[data-testid="stTabsScrollRight"]' in css
+    assert '[data-testid="stExpanderDetails"]' in css
+    assert "max-height: 440px" in css
+    assert "overflow-y: auto" in css
+    assert "white-space: pre-wrap" in css
 
     for slop in (
         "linear-gradient(",
@@ -73,7 +77,8 @@ def test_initial_dashboard_shows_brand_mark_and_no_emoji(
     markdown = "\n".join(item.value for item in at.markdown)
     header = next(item.value for item in at.markdown if 'class="fg-hero"' in item.value)
     assert 'class="fg-brand-mark"' in header
-    assert "بیمه تجارت نو" in header
+    assert '<span class="fg-brand-name">بیمه</span>' in header
+    assert "تجارت نو" not in markdown
     assert "ابزار کمک‌تصمیم" in header
     assert "class=\"fg-weave-rule\"" in header
     assert 'class="fg-empty-icon"' in markdown
