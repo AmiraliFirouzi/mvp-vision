@@ -22,6 +22,7 @@ from fraudguard.archive import PhashArchive
 from fraudguard.imaging import load_image
 from fraudguard.layers import layer0_quality, layer1_metadata, layer2_pixel
 from fraudguard.offline_config import OfflineSettings
+from fraudguard.offline_metadata import inspect_file_structure
 from fraudguard.offline_policy import POLICY_VERSION, evaluate_offline_policy
 from fraudguard.offline_report import compose_offline_report
 from fraudguard.offline_schemas import (
@@ -501,6 +502,13 @@ def run_offline_analysis(
     public_result, internal_result = evaluate_offline_policy(
         package, is_blurry=layer0.is_blurry
     )
+    try:
+        file_structure = inspect_file_structure(raw, info.format)
+    except Exception:
+        logger.exception(
+            "offline file structure inspection failed run_id=%s; continuing", run_id
+        )
+        file_structure = {}
     metadata_summary = OfflineMetadataSummary(
         metadata_state=layer1.metadata_state,
         exif_fields_count=len(layer1.exif),
@@ -512,6 +520,7 @@ def run_offline_analysis(
         dimension_mismatch_detected=any(
             finding.code == "L1_DIMENSION_MISMATCH" for finding in findings
         ),
+        file_structure=file_structure,
     )
     report = OfflineAnalysisReport(
         schema_version=1,

@@ -452,3 +452,38 @@ def test_offline_pipeline_enables_extreme_geometry_candidate_on_font_mismatch_de
     assert all(item.evidence_id not in strong_ids for item in package_items)
     assert report.internal_result.content_checked is False
     assert any(finding.code == "L2_LINE_CONSISTENCY" for finding in report.findings)
+
+
+def test_metadata_summary_includes_structural_file_structure(tmp_path: Path) -> None:
+    jpeg_settings = _settings(tmp_path / "jpeg")
+    jpeg_raw = _editor_jpeg()
+    jpeg_report = run_offline_analysis(
+        OfflineAnalysisRequest(file_bytes=jpeg_raw),
+        settings=jpeg_settings,
+        run_id="off-structure-jpeg",
+    )
+    jpeg_structure = jpeg_report.metadata_summary.file_structure
+    assert jpeg_structure["format"] == "JPEG"
+    assert jpeg_structure["size_bytes"] == len(jpeg_raw)
+    assert jpeg_structure["jpeg"]["eoi_found"] is True
+    assert jpeg_structure["jpeg"]["quantization_table_count"] >= 1
+    assert "jpeg:app0" in jpeg_structure["jpeg"]["segments"]
+    stored_jpeg = json.loads(
+        (tmp_path / "jpeg" / "artifacts" / "off-structure-jpeg" / "report.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert stored_jpeg["metadata_summary"]["file_structure"]["format"] == "JPEG"
+
+    png_settings = _settings(tmp_path / "png")
+    png_report = run_offline_analysis(
+        OfflineAnalysisRequest(file_bytes=_doc_png(tamper=False)),
+        settings=png_settings,
+        run_id="off-structure-png",
+    )
+    png_structure = png_report.metadata_summary.file_structure
+    assert png_structure["format"] == "PNG"
+    assert png_structure["png"]["iend_found"] is True
+    assert png_structure["png"]["chunks"]["IEND"] == 1
+    assert png_structure["png"]["chunks"]["IDAT"] >= 1
+    assert png_structure["trailing_bytes"] == 0

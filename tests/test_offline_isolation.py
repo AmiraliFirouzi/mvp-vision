@@ -16,6 +16,7 @@ OFFLINE_MODULES = (
     ROOT / "src" / "fraudguard" / "offline_policy.py",
     ROOT / "src" / "fraudguard" / "offline_report.py",
     ROOT / "src" / "fraudguard" / "offline_pipeline.py",
+    ROOT / "src" / "fraudguard" / "offline_metadata.py",
     ROOT / "src" / "fraudguard" / "offline_api.py",
     ROOT / "src" / "fraudguard" / "offline_dashboard_css.py",
     ROOT / "api_no_vlm.py",
@@ -94,8 +95,11 @@ socket.create_connection = _blocked
 
 # These pure modules must not even pull fraudguard.config/pipeline/vlm.
 import fraudguard.offline_config as offline_config
+import fraudguard.offline_metadata as offline_metadata
 import fraudguard.offline_policy as offline_policy
 import fraudguard.offline_schemas as offline_schemas
+
+assert hasattr(offline_metadata, "inspect_file_structure")
 
 early_forbidden = (
     "fraudguard.vlm",

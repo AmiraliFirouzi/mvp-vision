@@ -171,6 +171,33 @@ def test_metadata_label_does_not_claim_healthy() -> None:
     assert "خطا" in error_label
 
 
+def test_file_structure_and_metadata_counters_render(tmp_path: Path) -> None:
+    from fraudguard.offline_config import OfflineSettings
+    from fraudguard.offline_pipeline import run_offline_analysis
+    from fraudguard.offline_schemas import OfflineAnalysisRequest
+
+    settings = OfflineSettings(
+        artifacts_dir=tmp_path / "artifacts",
+        archive_path=tmp_path / "data" / "archive.json",
+        log_dir=tmp_path / "logs",
+    )
+    report = run_offline_analysis(
+        OfflineAnalysisRequest(file_bytes=_doc_image()),
+        settings=settings,
+        run_id="dash-structure",
+    )
+
+    metadata_html = app.render_metadata_summary_html(report)
+    assert "فیلدهای EXIF" in metadata_html
+    assert "فیلدهای XMP" in metadata_html
+    structure_html = app.render_file_structure_html(report)
+    assert "PNG" in structure_html
+    assert "IEND" in structure_html
+    assert "IDAT" in structure_html
+    assert "دادهٔ پس از پایان تصویر" in structure_html
+    _assert_no_forbidden_ui_text(metadata_html + structure_html)
+
+
 def test_initial_layout_is_clean_offline_without_vlm_or_claim_inputs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -236,6 +263,10 @@ def test_upload_analyzes_and_renders_offline_cards_evidence_and_tabs(
     assert "امتیاز تحلیل‌گرهای پیکسلی" in joined
     assert "نقشه حرارتی تلفیقی" in joined
     assert "متادیتا (EXIF / XMP)" in joined
+    assert "ساختار فایل (JPEG / PNG)" in joined
+    assert "فیلدهای EXIF" in joined
+    assert "فیلدهای XMP" in joined
+    assert data["metadata_summary"]["file_structure"]["format"] == "PNG"
     assert "سوابق تکراری و آرشیو" in joined
     assert "آرشیو pHash" in joined
     assert "L1_METADATA_MISSING" in joined

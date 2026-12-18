@@ -612,11 +612,35 @@ def render_hotspots_table_html(report: OfflineAnalysisReport) -> str:
 
 def render_metadata_summary_html(report: OfflineAnalysisReport) -> str:
     layer1 = report.layer1
+    summary = report.metadata_summary
     state = html.escape(metadata_state_label(layer1))
     state_class = (
         "fg-chip fg-chip-warn" if layer1.status is not LayerStatus.OK else "fg-chip fg-chip-ok"
     )
     chips = [f'<span class="{state_class}">وضعیت متادیتا: {state}</span>']
+    chips.append(
+        f'<span class="fg-chip">فیلدهای EXIF: '
+        f"{format_number_fa(summary.exif_fields_count)}</span>"
+    )
+    chips.append(
+        f'<span class="fg-chip">فیلدهای XMP: '
+        f"{format_number_fa(summary.xmp_fields_count)}</span>"
+    )
+    if summary.xmp_history_events:
+        chips.append(
+            f'<span class="fg-chip fg-chip-warn">رویدادهای تاریخچهٔ XMP: '
+            f"{format_number_fa(summary.xmp_history_events)}</span>"
+        )
+    if summary.timestamp_anomalies_count:
+        chips.append(
+            f'<span class="fg-chip fg-chip-warn">ناهنجاری‌های زمانی: '
+            f"{format_number_fa(summary.timestamp_anomalies_count)}</span>"
+        )
+    if summary.dimension_mismatch_detected:
+        chips.append(
+            '<span class="fg-chip fg-chip-warn">'
+            "ناهمخوانی ابعاد اعلام‌شدهٔ EXIF با تصویر</span>"
+        )
     if layer1.editor_markers:
         for marker in layer1.editor_markers:
             chips.append(
@@ -634,6 +658,97 @@ def render_metadata_summary_html(report: OfflineAnalysisReport) -> str:
     else:
         chips.append('<span class="fg-chip">نشانهٔ پیام‌رسان: ندارد</span>')
     return f'<div class="fg-chip-row" dir="rtl">{"".join(chips)}</div>'
+
+
+def _format_count_map(values: object) -> str:
+    if not isinstance(values, dict) or not values:
+        return "ندارد"
+    return "، ".join(
+        f"{name}×{format_number_fa(int(count))}"
+        for name, count in values.items()
+    )
+
+
+def render_file_structure_html(report: OfflineAnalysisReport) -> str:
+    structure = report.metadata_summary.file_structure
+    rows: list[tuple[str, str]] = []
+    if structure:
+        fmt = str(structure.get("format", "UNKNOWN"))
+        rows.append(("قالب فایل", fmt))
+        rows.append(
+            ("حجم فایل (بایت)", format_number_fa(int(structure.get("size_bytes", 0))))
+        )
+        trailing = int(structure.get("trailing_bytes", 0))
+        rows.append(
+            (
+                "دادهٔ پس از پایان تصویر (بایت)",
+                format_number_fa(trailing),
+            )
+        )
+        jpeg = structure.get("jpeg")
+        if isinstance(jpeg, dict):
+            rows.append(
+                ("وضعیت پایان JPEG (EOI)", "یافت شد" if jpeg.get("eoi_found") else "یافت نشد")
+            )
+            rows.append(
+                (
+                    "تعداد جدول‌های کوانتیزاسیون",
+                    format_number_fa(int(jpeg.get("quantization_table_count", 0))),
+                )
+            )
+            if "luma_quantization_sum" in jpeg:
+                rows.append(
+                    (
+                        "مجموع جدول کوانتیزاسیون روشنایی",
+                        format_number_fa(int(jpeg["luma_quantization_sum"])),
+                    )
+                )
+            if "luma_quantization_min" in jpeg and "luma_quantization_max" in jpeg:
+                rows.append(
+                    (
+                        "بازهٔ جدول کوانتیزاسیون روشنایی",
+                        f"{format_number_fa(int(jpeg['luma_quantization_min']))}–"
+                        f"{format_number_fa(int(jpeg['luma_quantization_max']))}",
+                    )
+                )
+            if "chroma_quantization_sum" in jpeg:
+                rows.append(
+                    (
+                        "مجموع جدول کوانتیزاسیون رنگ",
+                        format_number_fa(int(jpeg["chroma_quantization_sum"])),
+                    )
+                )
+            rows.append(("بخش‌های APP/COM", _format_count_map(jpeg.get("segments"))))
+            rows.append(
+                (
+                    "تعداد کامنت‌های JPEG",
+                    format_number_fa(int(jpeg.get("comment_count", 0))),
+                )
+            )
+            rows.append(
+                (
+                    "حجم کامنت‌های JPEG (بایت)",
+                    format_number_fa(int(jpeg.get("comment_bytes", 0))),
+                )
+            )
+        png = structure.get("png")
+        if isinstance(png, dict):
+            rows.append(
+                ("وضعیت پایان PNG (IEND)", "یافت شد" if png.get("iend_found") else "یافت نشد")
+            )
+            rows.append(("بخش‌های PNG", _format_count_map(png.get("chunks"))))
+            text_keys = png.get("text_keys")
+            if isinstance(text_keys, list) and text_keys:
+                rows.append(
+                    ("کلیدهای متن PNG", "، ".join(str(key) for key in text_keys))
+                )
+            else:
+                rows.append(("کلیدهای متن PNG", "ندارد"))
+    return render_table_html(
+        headers=("ویژگی ساختاری", "مقدار"),
+        rows=rows,
+        empty_text="اطلاعات ساختاری فایل در دسترس نیست.",
+    )
 
 
 def render_exif_table_html(report: OfflineAnalysisReport) -> str:
@@ -1153,6 +1268,11 @@ def render_technical_tab(settings: OfflineSettings) -> None:
         unsafe_allow_html=True,
     )
     st.markdown(render_metadata_summary_html(report), unsafe_allow_html=True)
+    st.markdown(
+        '<div class="fg-subsection-title">ساختار فایل (JPEG / PNG)</div>',
+        unsafe_allow_html=True,
+    )
+    st.markdown(render_file_structure_html(report), unsafe_allow_html=True)
     anomalies_html = render_timestamp_anomalies_html(report)
     if anomalies_html:
         st.markdown(
