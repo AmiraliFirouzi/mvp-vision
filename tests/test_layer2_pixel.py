@@ -106,6 +106,7 @@ def test_layer2_detector_evidence_records_limitations_and_applicability(
         "pixel_residual_stats",
         "pixel_color_channels",
         "pixel_copy_move",
+        "pixel_resampling",
     }
     for method, item in items.items():
         short = method.removeprefix("pixel_")
@@ -123,6 +124,10 @@ def test_layer2_detector_evidence_records_limitations_and_applicability(
             assert item.applicability_reason_fa
         else:
             assert item.applicable is True
+        if method == "pixel_resampling":
+            assert item.status is CheckStatus.PASSED
+            assert "resampling" in item.summary_fa
+            assert item.raw_metrics["method"] == "alternating_neighbors_em"
     color_item = items["pixel_color_channels"]
     assert color_item.status is CheckStatus.NOT_APPLICABLE
     assert color_item.raw_metrics["blocks_valid"] == 0
@@ -171,6 +176,7 @@ def test_layer2_flat_digital_image_marks_srm_and_erasure_not_applicable(
         "pixel_residual_stats",
         "pixel_color_channels",
         "pixel_copy_move",
+        "pixel_resampling",
     ):
         item = items[source]
         assert item.status is CheckStatus.NOT_APPLICABLE
@@ -188,6 +194,7 @@ def test_layer2_flat_digital_image_marks_srm_and_erasure_not_applicable(
     assert report.detector_scores["residual_stats"] == 0.0
     assert report.detector_scores["color_channels"] == 0.0
     assert report.detector_scores["copy_move"] == 0.0
+    assert report.detector_scores["resampling"] == 0.0
     assert report.hotspots == []
 
 
@@ -291,6 +298,54 @@ def test_layer2_auxiliary_summaries_are_distinct_and_explain_high_srm_score(
     assert "آستانهٔ hotspot پیدا نشد" in srm_item.summary_fa
 
 
+def test_layer2_resampling_evidence_reports_candidate_blocks_as_auxiliary(
+    tmp_path: Path,
+) -> None:
+    import cv2
+
+    rng = np.random.default_rng(2)
+    yy, xx = np.mgrid[0:260, 0:340]
+    background = 230 + 8 * np.sin(xx / 17.0) + 5 * np.cos(yy / 13.0)
+    noisy = np.stack([background, background, background], axis=2) + rng.normal(
+        0, 5, size=(260, 340, 3)
+    )
+    image = Image.fromarray(noisy.clip(0, 255).astype(np.uint8))
+    draw = ImageDraw.Draw(image)
+    for index in range(6):
+        y = 15 + index * 28
+        draw.rectangle([15, y, 130 + (index % 2) * 40, y + 8], fill=(30, 30, 40))
+        draw.rectangle([190, y, 310 - (index % 3) * 30, y + 7], fill=(40, 30, 25))
+    draw.text((25, 200), "INVOICE 90210 - COPY DETECT", fill=(20, 20, 20))
+    for x in range(30, 310, 20):
+        draw.line([(x, 210), (x + 8, 245)], fill=(40, 40, 90), width=2)
+    original = np.asarray(image, dtype=np.uint8)
+    resized = cv2.resize(
+        original,
+        (int(original.shape[1] * 1.5), int(original.shape[0] * 1.5)),
+        interpolation=cv2.INTER_LINEAR,
+    )
+    settings = Settings(_env_file=None, artifacts_dir=tmp_path / "artifacts")
+
+    report = analyze(resized, settings, run_id="resampling-evidence", image_format="PNG")
+
+    item = next(
+        evidence
+        for evidence in report.detector_evidence
+        if evidence.source == "pixel_resampling"
+    )
+    assert item.status is CheckStatus.PASSED
+    assert item.severity is Severity.INFO
+    assert item.applicable is True
+    assert item.image_artifact_path is None
+    assert item.raw_metrics["score"] == 0.0
+    assert report.detector_scores["resampling"] == 0.0
+    assert item.raw_metrics["periodic_blocks"]
+    assert item.raw_metrics["regions"]
+    assert "resampling" in item.summary_fa
+    assert "بلوک تناوبی کاندید" in item.summary_fa
+    assert "آستانهٔ قطعی جعل" in item.summary_fa
+
+
 def test_layer2_copy_move_evidence_reports_cluster_as_medium_auxiliary(
     tmp_path: Path,
 ) -> None:
@@ -366,11 +421,13 @@ def test_layer2_clean_image_produces_no_hotspots(tmp_path: Path) -> None:
         "residual_stats",
         "color_channels",
         "copy_move",
+        "resampling",
     }
     assert all(0.0 <= score <= 100.0 for score in report.detector_scores.values())
     assert report.detector_scores["residual_stats"] == 0.0
     assert report.detector_scores["color_channels"] == 0.0
     assert report.detector_scores["copy_move"] == 0.0
+    assert report.detector_scores["resampling"] == 0.0
     assert report.heatmap_path == "artifacts/clean_run/heatmap.png"
     assert report.overlay_path == "artifacts/clean_run/overlay.png"
     assert not Path(report.heatmap_path).is_absolute()

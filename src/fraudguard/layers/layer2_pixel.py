@@ -16,6 +16,7 @@ from fraudguard.pixel.copy_move import CopyMoveDetector
 from fraudguard.pixel.ela import ELADetector
 from fraudguard.pixel.fusion import fuse
 from fraudguard.pixel.inpaint import DocumentErasureDetector
+from fraudguard.pixel.resampling import ResamplingDetector
 from fraudguard.pixel.srm import SRMDetector
 from fraudguard.pixel.statistics import LocalResidualStatisticsDetector
 from fraudguard.schemas import (
@@ -68,6 +69,7 @@ def analyze(
             LocalResidualStatisticsDetector(),
             ColorChannelDetector(),
             CopyMoveDetector(),
+            ResamplingDetector(),
         ]
     )
     auxiliary_methods = {
@@ -183,6 +185,40 @@ def _detector_evidence_item(
     if auxiliary:
         valid_blocks = result.raw_metrics.get("blocks_valid", 0)
         total_blocks = result.raw_metrics.get("blocks_total", 0)
+        if method == "resampling":
+            periodic = result.raw_metrics.get("periodic_blocks") or []
+            regions = result.raw_metrics.get("regions") or []
+            if periodic:
+                top_region = regions[0] if regions else {}
+                summary_fa = (
+                    f"روش resampling {len(periodic)} بلوک تناوبی کاندید در "
+                    f"{len(regions)} ناحیه یافت "
+                    f"(بیشترین کیفیت: {top_region.get('quality_label', '-')}، "
+                    f"دورهٔ غالب: {top_region.get('dominant_period_px', '-')}px، "
+                    f"جهت/مقیاس: {top_region.get('direction', '-')}/"
+                    f"{top_region.get('scale', '-')})؛ "
+                    "ویژگی کمکی برای VLM-B و نه آستانهٔ قطعی جعل."
+                )
+            else:
+                summary_fa = (
+                    "روش resampling الگوی تناوبی معناداری پیدا نکرد "
+                    f"(بلوک‌های تحلیل‌شده: "
+                    f"{result.raw_metrics.get('blocks_analyzed', 0)} از "
+                    f"{result.raw_metrics.get('blocks_total', 0)})."
+                )
+            return EvidenceItem(
+                evidence_id=f"ev-pixel-{method}",
+                source=f"pixel_{method}",
+                code=f"L2_DETECTOR_{method.upper()}",
+                status=CheckStatus.PASSED,
+                severity=Severity.INFO,
+                summary_fa=summary_fa,
+                raw_metrics=raw_metrics,
+                image_artifact_path=None,
+                applicable=True,
+                applicability_reason_fa=None,
+                limitations_fa=limitations,
+            )
         if method == "copy_move":
             clusters = result.raw_metrics.get("suspicious_clusters") or []
             if clusters:
