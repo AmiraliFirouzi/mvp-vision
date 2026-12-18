@@ -200,6 +200,7 @@ def _evaluate_one(
         line_findings, line_evidence = analyze_document_lines(
             rgb,
             image_size=(image_info.width, image_info.height),
+            extreme_geometry_outlier=True,
         )
         record["line_consistency"] = {
             "candidate_count": len(line_findings),

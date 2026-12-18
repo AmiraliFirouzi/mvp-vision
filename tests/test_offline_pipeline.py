@@ -411,3 +411,44 @@ def test_offline_pipeline_uses_existing_sqlite_archive_and_migrates_legacy_json(
     entries = archive.entries()
     assert [entry.doc_id for entry in entries] == ["legacy-doc", "off-archive"]
     assert entries[1].source == "offline"
+
+
+def test_offline_pipeline_enables_extreme_geometry_candidate_on_font_mismatch_demo(
+    tmp_path: Path,
+) -> None:
+    sample = (
+        Path(__file__).resolve().parents[1]
+        / "samples"
+        / "08_medical_certificate_font_mismatch.jpg"
+    )
+    report = run_offline_analysis(
+        OfflineAnalysisRequest(file_bytes=sample.read_bytes()),
+        settings=_settings(tmp_path),
+        run_id="off-font-demo",
+        source="offline_test",
+    )
+
+    items = [
+        item
+        for item in report.line_consistency_candidates
+        if item.source == "pixel_line_consistency"
+    ]
+    assert items
+    assert any(
+        item.raw_metrics.get("extreme_geometry_outlier") is True for item in items
+    )
+    package_items = [
+        item
+        for item in report.evidence_package.classical_evidence
+        if item.source == "pixel_line_consistency"
+    ]
+    assert package_items
+    strong_ids = {
+        evidence_id
+        for group in report.internal_result.strong_evidence_groups
+        for evidence_id in group
+    }
+    assert all(item.evidence_id not in strong_ids for item in items)
+    assert all(item.evidence_id not in strong_ids for item in package_items)
+    assert report.internal_result.content_checked is False
+    assert any(finding.code == "L2_LINE_CONSISTENCY" for finding in report.findings)

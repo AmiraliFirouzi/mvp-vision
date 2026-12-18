@@ -410,6 +410,7 @@ def run_offline_analysis(
         line_findings, line_candidates = line_consistency.analyze_document_lines(
             rgb,
             image_size=(info.width, info.height),
+            extreme_geometry_outlier=True,
         )
     except Exception:
         logger.exception("offline line consistency failed run_id=%s; continuing", run_id)

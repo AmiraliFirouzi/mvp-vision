@@ -47,12 +47,34 @@ _ROBUST_Z = 3.0
 _HEADER_EXCLUSION_RATIO = 0.12
 _FOOTER_EXCLUSION_RATIO = 0.18
 _MAX_CANDIDATES = 3
+_EXTREME_GEOMETRY_METRICS = frozenset(
+    {"glyph_width_median", "glyph_height_median", "stroke_width_median"}
+)
+_EXTREME_RELATIVE_DEVIATION = 1.0
+_EXTREME_ROBUST_Z = 4.0
+
+
+def _has_extreme_geometry_outlier(
+    comparisons: dict[str, dict[str, float | bool]],
+) -> bool:
+    for metric_name in _EXTREME_GEOMETRY_METRICS:
+        values = comparisons.get(metric_name)
+        if not isinstance(values, dict):
+            continue
+        if (
+            abs(float(values.get("relative_deviation", 0.0)))
+            >= _EXTREME_RELATIVE_DEVIATION
+            and abs(float(values.get("robust_z", 0.0))) >= _EXTREME_ROBUST_Z
+        ):
+            return True
+    return False
 
 
 def analyze_document_lines(
     rgb: np.ndarray,
     *,
     image_size: tuple[int, int] | None = None,
+    extreme_geometry_outlier: bool = False,
 ) -> tuple[list[Finding], list[EvidenceItem]]:
     """Return auxiliary candidate findings/evidence for outlier body text lines.
 
@@ -60,6 +82,11 @@ def analyze_document_lines(
     returned; clean documents return empty lists (no PASSED items are emitted
     to avoid mock sidecar churn and package noise). Results are uncalibrated
     auxiliary MEDIUM candidates, never strong policy evidence.
+
+    When ``extreme_geometry_outlier`` is enabled (used by the offline/VLM-free
+    edition), a single extreme glyph geometry outlier (relative deviation
+    >= 1.0 and robust z >= 4.0 for glyph width/height or stroke width) can also
+    qualify a body line even if fewer than three metrics are flagged.
     """
     if (
         not isinstance(rgb, np.ndarray)
@@ -101,7 +128,7 @@ def analyze_document_lines(
     heights = [max(1, line[3] - line[1] + 1) for line in lines]
 
     candidates: list[
-        tuple[int, list[int], dict[str, dict[str, float | bool]], list[str]]
+        tuple[int, list[int], dict[str, dict[str, float | bool]], list[str], bool]
     ] = []
     for index, (_x0, y0, _x1, y1) in enumerate(lines):
         if y1 < _HEADER_EXCLUSION_RATIO * height:
@@ -125,9 +152,14 @@ def analyze_document_lines(
             rules=METRIC_RULES,
             robust_z_threshold=_ROBUST_Z,
         )
-        if len(flagged) < _MIN_CANDIDATE_METRICS:
+        extreme_geometry = extreme_geometry_outlier and _has_extreme_geometry_outlier(
+            comparisons
+        )
+        if len(flagged) < _MIN_CANDIDATE_METRICS and not extreme_geometry:
             continue
-        candidates.append((index, reference_indices, comparisons, flagged))
+        candidates.append(
+            (index, reference_indices, comparisons, flagged, extreme_geometry)
+        )
     if not candidates:
         return [], []
 
@@ -135,10 +167,11 @@ def analyze_document_lines(
     selected = sorted(candidates[:_MAX_CANDIDATES], key=lambda item: item[0])
     findings: list[Finding] = []
     evidence_items: list[EvidenceItem] = []
-    for index, reference_indices, comparisons, flagged in selected:
+    for index, reference_indices, comparisons, flagged, extreme_geometry in selected:
         x0, y0, x1, y1 = lines[index]
         bbox = (x0, y0, x1 - x0 + 1, y1 - y0 + 1)
         line_number = index + 1
+        multi_metric = len(flagged) >= _MIN_CANDIDATE_METRICS
         raw_metrics: dict[str, Any] = {
             "method": "document_line_self_consistency",
             "line_index": line_number,
@@ -149,6 +182,8 @@ def analyze_document_lines(
             "comparisons": comparisons,
             "flagged_metrics": flagged,
             "candidate": True,
+            "candidate_rule": "multi_metric" if multi_metric else "extreme_geometry",
+            "extreme_geometry_outlier": extreme_geometry,
             "thresholds": {
                 "min_lines": _MIN_LINES,
                 "min_reference_lines": _MIN_REFERENCE_LINES,
@@ -156,6 +191,9 @@ def analyze_document_lines(
                 "robust_z": _ROBUST_Z,
                 "header_exclusion_ratio": _HEADER_EXCLUSION_RATIO,
                 "footer_exclusion_ratio": _FOOTER_EXCLUSION_RATIO,
+                "extreme_geometry_outlier_enabled": extreme_geometry_outlier,
+                "extreme_relative_deviation": _EXTREME_RELATIVE_DEVIATION,
+                "extreme_robust_z": _EXTREME_ROBUST_Z,
             },
         }
         evidence_items.append(
@@ -179,17 +217,25 @@ def analyze_document_lines(
                 verification_status=VerificationStatus.NOT_REQUIRED,
             )
         )
+        if not multi_metric:
+            rule_phrase = (
+                "کاندید بر پایهٔ انحراف شدید هندسی یک شاخص (عرض/ارتفاع/ضخامت گلیف) "
+                "ثبت شد. "
+            )
+        else:
+            rule_phrase = ""
         findings.append(
             Finding(
                 code=CODE,
                 severity=Severity.MEDIUM,
                 title_fa="ناهمگونی ظاهری/نویز یک خط متن سند (کاندید کمکی)",
                 detail_fa=(
-                    f"خط {line_number} سند در مقایسه با {len(reference_indices)} خط مرجع "
-                    f"همین سند در {len(flagged)} شاخص ظاهری/نویز ناهمگون است "
-                    f"({', '.join(flagged)}). این تحلیل بدون VLM/OCR و با آستانه‌های "
-                    "کالیبره‌نشده انجام شده و شاهد کمکی غیرقوی است؛ می‌تواند ناشی از "
-                    "سبک چاپ، اسکن، فشرده‌سازی یا کیفیت تصویر باشد."
+                    f"{rule_phrase}خط {line_number} سند در مقایسه با "
+                    f"{len(reference_indices)} خط مرجع همین سند در {len(flagged)} "
+                    f"شاخص ظاهری/نویز ناهمگون است ({', '.join(flagged)}). این تحلیل "
+                    "بدون VLM/OCR و با آستانه‌های کالیبره‌نشده انجام شده و شاهد کمکی "
+                    "غیرقوی است؛ می‌تواند ناشی از سبک چاپ، اسکن، فشرده‌سازی یا "
+                    "کیفیت تصویر باشد."
                 ),
                 evidence={
                     "method": "line_consistency",
@@ -199,6 +245,10 @@ def analyze_document_lines(
                     "comparisons": comparisons,
                     "reference_line_count": len(reference_indices),
                     "candidate": True,
+                    "candidate_rule": "multi_metric"
+                    if multi_metric
+                    else "extreme_geometry",
+                    "extreme_geometry_outlier": extreme_geometry,
                     "limitations_fa": LIMITATIONS_FA,
                 },
                 layer=2,

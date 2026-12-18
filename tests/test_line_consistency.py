@@ -148,6 +148,45 @@ def test_demo_samples_do_not_trigger_line_consistency_candidates() -> None:
         assert evidence == [], path.name
 
 
+def test_extreme_geometry_outlier_enables_offline_font_mismatch_candidate() -> None:
+    for clean_name in (
+        "01_pharmacy_clean.jpg",
+        "04_police_report.jpg",
+        "05_english_general_invoice_clean.jpg",
+    ):
+        rgb = np.asarray(
+            Image.open(SAMPLES / clean_name).convert("RGB"), dtype=np.uint8
+        )
+        assert analyze_document_lines(rgb, extreme_geometry_outlier=True) == ([], []), (
+            clean_name
+        )
+
+    rgb = np.asarray(
+        Image.open(SAMPLES / "08_medical_certificate_font_mismatch.jpg").convert(
+            "RGB"
+        ),
+        dtype=np.uint8,
+    )
+    default_findings, default_evidence = analyze_document_lines(rgb)
+    assert default_findings == []
+    assert default_evidence == []
+
+    findings, evidence = analyze_document_lines(
+        rgb, extreme_geometry_outlier=True
+    )
+
+    assert findings
+    assert evidence
+    assert any(
+        item.raw_metrics["candidate_rule"] == "extreme_geometry"
+        and item.raw_metrics["extreme_geometry_outlier"] is True
+        for item in evidence
+    )
+    assert all(_is_strong_item(item) is False for item in evidence)
+    assert all(finding.severity is Severity.MEDIUM for finding in findings)
+    assert any(finding.evidence["extreme_geometry_outlier"] for finding in findings)
+
+
 def test_pipeline_line_candidate_works_without_vlm(tmp_path: Path) -> None:
     empty_sidecars = tmp_path / "empty_sidecars"
     empty_sidecars.mkdir()
