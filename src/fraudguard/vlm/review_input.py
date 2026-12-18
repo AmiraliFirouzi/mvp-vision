@@ -202,7 +202,10 @@ def collect_review_crops(
     evidence_candidates: list[ReviewCrop] = []
     seen_evidence_boxes: set[tuple[int, int, int, int]] = set()
     for item in package.classical_evidence:
-        if item.bbox is None or item.source == "vlm_a_crop_reread":
+        if item.bbox is None or item.source in {
+            "vlm_a_crop_reread",
+            "pixel_text_fields",
+        }:
             continue
         x, y, w, h = item.bbox
         if x >= width or y >= height:

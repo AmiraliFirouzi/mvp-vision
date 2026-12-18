@@ -5,7 +5,7 @@
 | آخرین به‌روزرسانی | 2026-12-18 |
 | وضعیت | مراحل قدیمی ۱ تا ۶ + `UI-1` + `DOC-1` تاریخی (ADR-050..081)؛ **مرحله‌های ۱ (ADR-082)، ۲ (ADR-083)، ۳ (ADR-084)، تکمیل ۳ (ADR-085: پاس بصری تایپوگرافی A/B در VLM-B، padding و `L3_FIELD_REREAD_INCONCLUSIVE`) و ۵ (ADR-086: Job غیرهم‌زمان 202 + SQLite برای Job/آرشیو/Review/Rate Limit با Migration از JSON، Docs خاموش پیش‌فرض و Failover نقش‌محور VLM-A/B) کامل؛ ۷۶۶ تست سبز** (+۱ integration deselected)؛ **مرحلهٔ ۴ (حریم خصوصی) به‌درخواست کاربر برای نسخهٔ پایه/دمو به‌تعویق افتاد**؛ مرحلهٔ ۶ (ارزیابی واقعی) باقی است |
 | مخاطب | توسعه‌دهنده/نگهدارندهٔ پروژه که می‌خواهد ساختار لایه‌ها، فیلترها و قراردادها را سریع بفهمد |
-| مرجع معماری | [`ARCHITECTURE.md`](ARCHITECTURE.md) · تاریخ تصمیم‌ها: [`DECISIONS.md`](DECISIONS.md) (ADR-050 تا ADR-089 مربوط به معماری جدید؛ ADR-087 نقشهٔ تقویت VLM-first، ADR-088/089 تکمیل A2 لایهٔ ۱) |
+| مرجع معماری | [`ARCHITECTURE.md`](ARCHITECTURE.md) · تاریخ تصمیم‌ها: [`DECISIONS.md`](DECISIONS.md) (ADR-050 تا ADR-090 مربوط به معماری جدید؛ ADR-087 نقشهٔ تقویت VLM-first، ADR-088/089 تکمیل A2 لایهٔ ۱، ADR-090 شواهد کمکی هم‌خوانی محلی فیلدها در A3) |
 
 این راهنما نقطهٔ شروع خواندن کد است: جریان داده، قراردادها، وظیفهٔ هر لایه، همهٔ فیلترها/آنالیزورها (اصلی و کمکی)، پارامترها و محدودیت‌ها، API/داشبورد، پیکربندی و روش تست. اسناد دیگر مکمل‌اند: `PROGRESS.md` تاریخچهٔ اجرای گام‌ها و نتایج تست‌های دستی، `HANDOFF.md` خلاصهٔ تحویل سشن، `PENDING_FIXES.md` سند تاریخی برنامهٔ قدیمی (قبل از معماری بدون‌آموزش) است و مبنای وضعیت فعلی نیست.
 
@@ -82,6 +82,7 @@ AnalysisReport → داشبورد Streamlit (ابزار تست) یا API عمو�
 | `pixel/base.py` | کلاس پایه `BasePixelForensicsDetector`، `validate_rgb`، `block_mean`، `tail_score` |
 | `pixel/ela.py`, `srm.py`, `inpaint.py` | detectorهای اصلی fusion: ELA، SRM، پاک‌کن/وصله |
 | `pixel/statistics.py`, `color.py`, `copy_move.py`, `resampling.py`, `doctamper_detector.py` | detectorهای کمکی (`auxiliary=True`، `score=0`، بدون اثر fusion/سیاست) |
+| `pixel/text_consistency.py` | تحلیل کمکی پس از استخراج (ADR-090): هم‌خوانی محلی فیلدهای دارای bbox VLM-A (نام/کد ملی/تاریخ/مبلغ) با خطوط متن مرجع؛ EvidenceItem `PASSED/INFO` یا کاندید `FOUND/MEDIUM` غیرقوی/کالیبره‌نشده + Finding `L2_TEXT_FIELD_CONSISTENCY` |
 | `pixel/fusion.py` | ادغام نقشه‌ها، آستانه، مؤلفه‌های متصل، فیلترها، NMS، `pixel_risk` |
 | `layers/layer3_vlm.py` | VLM-A استخراج‌محور: نرمال‌سازی مبالغ، ادغام/اعتبارسنجی `field_metadata`، ترمیم JSON/کیفیت با تبار مشخص، شکست نرم؛ بدون visual_anomalies/روایت/پاس تایپوگرافی/خط ارقام |
 | `layers/typography.py` | ماژول تایپوگرافی نام (segment خطوط، contact sheet، pair A/B، locator/comparator، مقایسهٔ قطعی، آرتیفکت‌ها)؛ از VLM-A فراخوانی نمی‌شود و در مرحلهٔ بصری VLM-B توسط `pipeline._run_typography_visual_check` با client نقش B اجرا می‌شود؛ یافتهٔ `VLM_VISUAL/UNVERIFIED` غیرقوی است و در Mock/disabled بدون فراخوانی skip می‌شود |
@@ -182,6 +183,7 @@ AnalysisReport → داشبورد Streamlit (ابزار تست) یا API عمو�
 **تفکیک اصلی از کمکی:**
 - **اصلی (شرکت‌کننده در fusion/امتیاز):** `ela`, `srm`, `erasure`.
 - **کمکی (`auxiliary=True`، `score=0.0`، heatmap صفر، بدون اثر در fusion/hotspot/policy):** `residual_stats`, `color_channels`, `copy_move`, `resampling`, و `doctamper` (فقط اگر فعال شود). این‌ها فقط `EvidenceItem` اطلاعاتی/کمکی برای VLM-B و تیم بررسی تولید می‌کنند. از ADR-084: کاندید (`copy_move`/`resampling`/`doctamper`) → `FOUND` با bbox ناحیهٔ غالب (clamp‌شده)، نبود کاندید پس از اجرای کامل → `PASSED`، غیرقابل‌اجرا → `NOT_APPLICABLE` و شکست اجرا (exception detector یا خطای worker DTD) → `ERROR`؛ خطای detectorهای غیراصلی لایه را نمی‌شکند و `raw_metrics` کامل به VLM-B می‌رسد.
+- **هم‌خوانی محلی فیلدهای متنی (ADR-090، پس از استخراج):** `pixel/text_consistency.py` (`analyze_extracted_fields`) fیلدهای هدف دارای bbox و `READABLE|AMBIGUOUS` را به خط Segmentشدهٔ هم‌پوشان نگاشت می‌کند و متریک‌های ظاهری خط (`typography.line_appearance_metrics`) + `noise_mad` + `blockiness_8x8` تشخیصی را با ≥۳ خط مرجع هم‌ارتفاع (نسبت ارتفاع ۰٫۶..۱٫۶) به روش میانه/MAD مقایسه می‌کند. کاندید فقط با ≥۲ متریک علامت‌خورده (`|relative|>=آستانه` و `|robust_z|>=3`) ساخته می‌شود: `EvidenceItem` `FOUND/MEDIUM` + `Finding` لایهٔ ۲ `L2_TEXT_FIELD_CONSISTENCY`؛ در غیر این صورت `EvidenceItem` `PASSED/INFO`. `source="pixel_text_fields"`، `lineage_id="pixel:text_fields"`، `bbox` خط هدف، `verification_status=NOT_REQUIRED`، `evidence_kind=CLASSICAL_IMAGE` و شدت حداکثر `MEDIUM` است (هرگز شاهد قوی نیست). `pipeline.run_analysis` آن را پس از تایپوگرافی نرم اجرا و به `layer2.detector_evidence`/`layer2.findings` اضافه می‌کند (افزودن زمان به `duration2`؛ در Mock دموها با `field_metadata` خالی اجرا نمی‌شود). `collect_review_crops` شواهد `pixel_text_fields` را برای برش تکراری skip می‌کند اما `raw_metrics` در `review_text` VLM-B می‌ماند. آستانه‌ها با دادهٔ برچسب‌دار کالیبره نشده‌اند و `blockiness_8x8` فقط تشخیصی است.
 
 #### جدول consolidate فیلترها و آنالیزورها
 

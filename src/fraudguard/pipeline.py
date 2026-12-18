@@ -33,6 +33,7 @@ from fraudguard.layers import (
     typography,
 )
 from fraudguard.logs import redact_secrets, register_secret
+from fraudguard.pixel import text_consistency
 from fraudguard.policy import POLICY_VERSION, evaluate_policy, validate_vlm_review
 from fraudguard.privacy import sanitize_artifact_payload, sanitize_vlm_response_text
 from fraudguard.report import ReportComposer
@@ -962,6 +963,34 @@ def run_analysis(
         client=vlm_b_client,
         trace=vlm_trace,
     )
+    consistency_started = time.perf_counter()
+    if layer3.extraction is not None:
+        try:
+            field_findings, field_evidence = text_consistency.analyze_extracted_fields(
+                rgb,
+                layer3.extraction,
+                image_size=(info.width, info.height),
+            )
+        except Exception:
+            logger.exception(
+                "field consistency analysis failed run_id=%s; continuing", run_id
+            )
+            field_findings, field_evidence = [], []
+        if field_evidence:
+            layer2_updates: dict[str, object] = {
+                "detector_evidence": [*layer2.detector_evidence, *field_evidence],
+                "findings": [*layer2.findings, *field_findings],
+            }
+            if field_findings and layer2.status is LayerStatus.OK:
+                layer2_updates["status"] = LayerStatus.WARNING
+            layer2 = layer2.model_copy(update=layer2_updates)
+            logger.info(
+                "field consistency run_id=%s fields=%d candidates=%d",
+                run_id,
+                len(field_evidence),
+                len(field_findings),
+            )
+    duration2 += _elapsed_ms(consistency_started)
 
     durations = {
         "layer0": duration0,

@@ -350,6 +350,13 @@ def _line_metrics(
     }
 
 
+def line_appearance_metrics(
+    rgb: np.ndarray, box: tuple[int, int, int, int]
+) -> dict[str, float | int]:
+    """Public wrapper for deterministic appearance descriptors of one line box."""
+    return _line_metrics(rgb, box)
+
+
 def _ratio(numerator: float, denominator: float) -> float:
     if denominator <= 0:
         return 0.0
