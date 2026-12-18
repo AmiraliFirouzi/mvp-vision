@@ -230,6 +230,7 @@ def _record_from_report(
                 for evidence_id in group
             ],
             "weak_evidence_ids": list(internal.weak_evidence_ids),
+            "auxiliary_evidence_ids": list(internal.auxiliary_evidence_ids),
             "content_checked": report.content_checked,
         },
     }
@@ -301,6 +302,7 @@ def _aggregate(records: Sequence[dict[str, Any]]) -> dict[str, Any]:
     strong_group_total = 0
     files_with_strong_evidence = 0
     files_with_weak_evidence = 0
+    files_with_auxiliary_evidence = 0
     files_with_trailing_bytes = 0
     for record in records:
         if "format" in record:
@@ -339,6 +341,8 @@ def _aggregate(records: Sequence[dict[str, Any]]) -> dict[str, Any]:
                 files_with_strong_evidence += 1
             if policy.get("weak_evidence_ids"):
                 files_with_weak_evidence += 1
+            if policy.get("auxiliary_evidence_ids"):
+                files_with_auxiliary_evidence += 1
         metadata = record.get("metadata_summary") or {}
         if metadata:
             metadata_states[str(metadata.get("metadata_state", ""))] += 1
@@ -369,6 +373,7 @@ def _aggregate(records: Sequence[dict[str, Any]]) -> dict[str, Any]:
         "strong_evidence_groups_total": strong_group_total,
         "files_with_strong_evidence": files_with_strong_evidence,
         "files_with_weak_evidence": files_with_weak_evidence,
+        "files_with_auxiliary_evidence": files_with_auxiliary_evidence,
         "files_with_trailing_bytes": files_with_trailing_bytes,
     }
 

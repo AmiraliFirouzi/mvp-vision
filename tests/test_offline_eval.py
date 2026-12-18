@@ -142,6 +142,8 @@ def test_evaluate_inputs_summary_and_offline_outputs(tmp_path: Path) -> None:
     assert clean["layer2"]["pixel_risk"] == 0.0
     assert clean["offline_policy"]["content_checked"] is False
     assert clean["offline_policy"]["public_status"] == "CONTENT_REVIEW_REQUIRED"
+    assert "auxiliary_evidence_ids" in clean["offline_policy"]
+    assert "files_with_auxiliary_evidence" in summary
     assert clean["metadata_summary"]["file_structure"]["format"] == "PNG"
     assert tampered["line_consistency"]["candidate_count"] >= 1
     assert tampered["line_consistency"]["candidates"][0]["bbox"]

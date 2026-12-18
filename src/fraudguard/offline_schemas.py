@@ -127,6 +127,7 @@ class OfflineInternalResult(StrictModel):
     content_checked: Literal[False] = False
     strong_evidence_groups: list[list[str]] = Field(default_factory=list)
     weak_evidence_ids: list[str] = Field(default_factory=list)
+    auxiliary_evidence_ids: list[str] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
     suggested_action_fa: str = Field(min_length=1)
 

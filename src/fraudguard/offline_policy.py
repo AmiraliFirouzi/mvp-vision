@@ -73,6 +73,11 @@ _STRONG_VERIFICATION = frozenset(
 _UNAVAILABLE_CHECK_STATUSES = (CheckStatus.ERROR, CheckStatus.SKIPPED)
 
 
+def is_auxiliary_offline_evidence(item: EvidenceItem) -> bool:
+    """Return True for uncalibrated auxiliary detector diagnostics."""
+    return bool(item.raw_metrics.get("auxiliary", False))
+
+
 def is_strong_offline_evidence(item: EvidenceItem) -> bool:
     """Severity alone is never enough; origin, status and verification matter."""
     return (
@@ -81,6 +86,7 @@ def is_strong_offline_evidence(item: EvidenceItem) -> bool:
         and item.applicable
         and item.evidence_kind in _STRONG_EVIDENCE_KINDS
         and item.verification_status in _STRONG_VERIFICATION
+        and not is_auxiliary_offline_evidence(item)
     )
 
 
@@ -170,11 +176,15 @@ def evaluate_offline_policy(
     groups = strong_evidence_groups(package)
     strong_count = len(groups)
     strong_ids = {eid for ids in groups.values() for eid in ids}
-    weak_evidence_ids = [
-        item.evidence_id
-        for item in package.classical_evidence
-        if item.status is CheckStatus.FOUND and item.evidence_id not in strong_ids
-    ]
+    weak_evidence_ids: list[str] = []
+    auxiliary_evidence_ids: list[str] = []
+    for item in package.classical_evidence:
+        if item.status is not CheckStatus.FOUND or item.evidence_id in strong_ids:
+            continue
+        if is_auxiliary_offline_evidence(item):
+            auxiliary_evidence_ids.append(item.evidence_id)
+        else:
+            weak_evidence_ids.append(item.evidence_id)
     status = _offline_analysis_status(package)
     coverage = round(float(package.classical_coverage), 4)
     notes: list[str] = ["content_not_checked"]
@@ -206,6 +216,8 @@ def evaluate_offline_policy(
         if weak_evidence_ids:
             notes.append("weak_candidates_do_not_escalate")
 
+    if auxiliary_evidence_ids:
+        notes.append("auxiliary_candidates_do_not_escalate")
     if status in (
         OfflineAnalysisStatus.CLASSICAL_PARTIAL,
         OfflineAnalysisStatus.CLASSICAL_INSUFFICIENT,
@@ -226,6 +238,7 @@ def evaluate_offline_policy(
         content_checked=False,
         strong_evidence_groups=[list(ids) for ids in groups.values()],
         weak_evidence_ids=weak_evidence_ids,
+        auxiliary_evidence_ids=auxiliary_evidence_ids,
         notes=notes,
         suggested_action_fa=OFFLINE_SUGGESTED_ACTION_FA,
     )

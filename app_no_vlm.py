@@ -1020,6 +1020,17 @@ def render_evidence_summary_html(package: OfflineEvidencePackage) -> str:
             '<span class="fg-chip fg-chip-warn">'
             f"سند مشابه در آرشیو: {format_number_fa(len(package.archive_matches))}</span>"
         )
+    auxiliary_count = sum(
+        1
+        for item in package.classical_evidence
+        if item.status is CheckStatus.FOUND
+        and bool(item.raw_metrics.get("auxiliary", False))
+    )
+    if auxiliary_count:
+        chips.append(
+            '<span class="fg-chip fg-chip-warn">'
+            f"کاندید کمکی/کالیبره‌نشده: {format_number_fa(auxiliary_count)}</span>"
+        )
     return f'<div class="fg-chip-row" dir="rtl">{"".join(chips)}</div>'
 
 
@@ -1030,15 +1041,21 @@ def render_evidence_table_html(package: OfflineEvidencePackage) -> str:
             "شاهد ساخت‌یافته‌ای در بستهٔ شواهد ثبت نشده است."
             "</div>"
         )
-    rows = [
-        (
-            _source_label(item.source),
-            _CHECK_STATUS_LABELS.get(item.status, item.status.value),
-            severity_label(item.severity),
-            humanize_identifiers_fa(item.summary_fa),
+    rows: list[tuple[str, str, str, str]] = []
+    for item in package.classical_evidence:
+        status_label = _CHECK_STATUS_LABELS.get(item.status, item.status.value)
+        if item.status is CheckStatus.FOUND and bool(
+            item.raw_metrics.get("auxiliary", False)
+        ):
+            status_label = f"{status_label} · کمکی/کالیبره‌نشده"
+        rows.append(
+            (
+                _source_label(item.source),
+                status_label,
+                severity_label(item.severity),
+                humanize_identifiers_fa(item.summary_fa),
+            )
         )
-        for item in package.classical_evidence
-    ]
     return render_table_html(
         headers=("منبع", "وضعیت", "شدت", "توضیح"),
         rows=rows,

@@ -425,6 +425,44 @@ def test_xmp_history_table_appears_in_technical_tab(
     _assert_no_forbidden_ui_text(_page_text(at))
 
 
+def test_evidence_table_marks_auxiliary_found_as_uncalibrated() -> None:
+    from fraudguard.offline_schemas import OfflineEvidencePackage
+    from fraudguard.schemas import (
+        CheckStatus,
+        EvidenceItem,
+        EvidenceKind,
+        Severity,
+        VerificationStatus,
+    )
+
+    item = EvidenceItem(
+        evidence_id="ev-pixel-resampling",
+        source="pixel_resampling",
+        code="L2_DETECTOR_RESAMPLING",
+        status=CheckStatus.FOUND,
+        severity=Severity.MEDIUM,
+        summary_fa="کاندید تناوبی بازنمونه‌گیری",
+        raw_metrics={"auxiliary": True},
+        evidence_kind=EvidenceKind.CLASSICAL_IMAGE,
+        lineage_id="pixel:resampling",
+        independence_group="pixel:resampling",
+        verification_status=VerificationStatus.NOT_REQUIRED,
+    )
+    package = OfflineEvidencePackage(
+        analysis_id="off-aux",
+        classical_evidence=[item],
+        check_statuses={"layer2_pixel": CheckStatus.FOUND},
+        classical_coverage=1.0,
+    )
+
+    summary_html = app.render_evidence_summary_html(package)
+    table_html = app.render_evidence_table_html(package)
+
+    assert "کاندید کمکی/کالیبره‌نشده" in summary_html
+    assert "کمکی/کالیبره‌نشده" in table_html
+    _assert_no_forbidden_ui_text(summary_html + table_html)
+
+
 def test_tampered_document_shows_line_candidate_and_limitations(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

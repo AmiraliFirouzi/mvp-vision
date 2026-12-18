@@ -55,6 +55,15 @@ logger = logging.getLogger(__name__)
 
 _RUN_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
 _PLACEHOLDER_PHASH = "0" * 16
+_AUXILIARY_DETECTOR_SOURCES = frozenset(
+    {
+        "pixel_residual_stats",
+        "pixel_color_channels",
+        "pixel_copy_move",
+        "pixel_resampling",
+        "pixel_doctamper",
+    }
+)
 _SOURCE_DOCUMENT_EXTENSIONS = {"JPEG": "jpg", "PNG": "png"}
 _SEVERITY_RANK: dict[Severity, int] = {
     Severity.INFO: 0,
@@ -103,6 +112,12 @@ def _sanitize_evidence_item(item: EvidenceItem) -> EvidenceItem:
         reason = _offline_safe_text(item.applicability_reason_fa)
         if reason != item.applicability_reason_fa:
             updates["applicability_reason_fa"] = reason
+    if item.source in _AUXILIARY_DETECTOR_SOURCES and not item.raw_metrics.get(
+        "auxiliary"
+    ):
+        raw_metrics = dict(item.raw_metrics)
+        raw_metrics["auxiliary"] = True
+        updates["raw_metrics"] = raw_metrics
     return item.model_copy(update=updates) if updates else item
 
 

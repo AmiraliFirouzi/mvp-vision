@@ -466,6 +466,32 @@ def test_offline_pipeline_enables_extreme_geometry_candidate_on_font_mismatch_de
     )
 
 
+def test_auxiliary_resampling_candidate_does_not_raise_priority(tmp_path: Path) -> None:
+    sample = (
+        Path(__file__).resolve().parents[1]
+        / "samples"
+        / "04_police_report.jpg"
+    )
+    report = run_offline_analysis(
+        OfflineAnalysisRequest(file_bytes=sample.read_bytes()),
+        settings=_settings(tmp_path),
+        run_id="off-clean-aux",
+    )
+
+    resampling = next(
+        item
+        for item in report.evidence_package.classical_evidence
+        if item.source == "pixel_resampling"
+    )
+    assert resampling.status is CheckStatus.FOUND
+    assert resampling.raw_metrics.get("auxiliary") is True
+    assert "ev-pixel-resampling" in report.internal_result.auxiliary_evidence_ids
+    assert "ev-pixel-resampling" not in report.internal_result.weak_evidence_ids
+    assert report.internal_result.strong_evidence_groups == []
+    assert report.internal_result.priority is OfflinePriority.LOW
+    assert report.public_result.status is OfflinePublicStatus.CONTENT_REVIEW_REQUIRED
+
+
 def test_metadata_summary_includes_structural_file_structure(tmp_path: Path) -> None:
     jpeg_settings = _settings(tmp_path / "jpeg")
     jpeg_raw = _editor_jpeg()

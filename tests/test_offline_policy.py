@@ -50,6 +50,7 @@ def _evidence(
     group: str = "metadata:file",
     bbox: tuple[int, int, int, int] | None = None,
     applicable: bool = True,
+    raw_metrics: dict[str, object] | None = None,
 ) -> EvidenceItem:
     return EvidenceItem(
         evidence_id=evidence_id,
@@ -58,6 +59,7 @@ def _evidence(
         status=status,
         severity=severity,
         summary_fa="شاهد آزمایشی",
+        raw_metrics=dict(raw_metrics or {}),
         bbox=bbox,
         applicable=applicable,
         applicability_reason_fa=None if applicable else "دلیل آزمایشی",
@@ -223,7 +225,50 @@ def test_medium_candidates_never_escalate_or_count_as_strong() -> None:
     assert internal.priority is OfflinePriority.MEDIUM
     assert internal.strong_evidence_groups == []
     assert set(internal.weak_evidence_ids) == {"ev-line", "ev-history"}
+    assert internal.auxiliary_evidence_ids == []
     assert "weak_candidates_do_not_escalate" in internal.notes
+
+
+def test_auxiliary_candidates_never_become_strong_or_raise_priority() -> None:
+    auxiliary = _evidence(
+        "ev-aux",
+        code="L2_DETECTOR_RESAMPLING",
+        severity=Severity.HIGH,
+        kind=EvidenceKind.CLASSICAL_IMAGE,
+        lineage="pixel:resampling",
+        group="pixel:resampling",
+        raw_metrics={"auxiliary": True},
+    )
+    assert is_strong_offline_evidence(auxiliary) is False
+
+    public, internal = evaluate_offline_policy(
+        _package([auxiliary]), is_blurry=False
+    )
+    assert public.status is OfflinePublicStatus.CONTENT_REVIEW_REQUIRED
+    assert internal.verdict is OfflineVerdict.CONTENT_REVIEW_REQUIRED
+    assert internal.priority is OfflinePriority.LOW
+    assert internal.strong_evidence_groups == []
+    assert internal.weak_evidence_ids == []
+    assert internal.auxiliary_evidence_ids == ["ev-aux"]
+    assert "auxiliary_candidates_do_not_escalate" in internal.notes
+
+    line = _evidence(
+        "ev-line",
+        code="L2_LINE_CONSISTENCY",
+        severity=Severity.MEDIUM,
+        kind=EvidenceKind.CLASSICAL_IMAGE,
+        lineage="pixel:line_consistency",
+        group="pixel:bbox:(1, 2, 3, 4)",
+        bbox=(1, 2, 3, 4),
+    )
+    _, internal_with_weak = evaluate_offline_policy(
+        _package([line, auxiliary]), is_blurry=False
+    )
+    assert internal_with_weak.priority is OfflinePriority.MEDIUM
+    assert internal_with_weak.weak_evidence_ids == ["ev-line"]
+    assert internal_with_weak.auxiliary_evidence_ids == ["ev-aux"]
+    assert "weak_candidates_do_not_escalate" in internal_with_weak.notes
+    assert "auxiliary_candidates_do_not_escalate" in internal_with_weak.notes
 
 
 @pytest.mark.parametrize(
