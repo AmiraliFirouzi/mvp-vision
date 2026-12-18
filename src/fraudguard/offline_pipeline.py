@@ -37,6 +37,7 @@ from fraudguard.offline_schemas import (
     OfflineMetadataSummary,
 )
 from fraudguard.pixel import line_consistency
+from fraudguard.pixel.noise_inconsistency import analyze_background_noise
 from fraudguard.privacy import sanitize_artifact_payload
 from fraudguard.retention import prune_old_artifacts
 from fraudguard.schemas import (
@@ -456,18 +457,37 @@ def run_offline_analysis(
         line_findings, line_candidates = [], []
     duration3 = _elapsed_ms(started)
 
+    try:
+        noise_findings = analyze_background_noise(
+            rgb, image_size=(info.width, info.height)
+        )
+    except Exception:
+        logger.exception("offline noise consistency failed run_id=%s; continuing", run_id)
+        noise_findings = []
+
     layer0 = layer0.model_copy(
         update={"findings": [_sanitize_finding(finding) for finding in layer0.findings]}
     )
     layer1 = layer1.model_copy(
         update={"findings": [_sanitize_finding(finding) for finding in layer1.findings]}
     )
+    sanitized_layer2_findings = [
+        _sanitize_finding(finding) for finding in layer2.findings
+    ]
+    sanitized_layer2_findings.extend(
+        _sanitize_finding(finding) for finding in noise_findings
+    )
     layer2 = layer2.model_copy(
         update={
             "detector_evidence": [
                 _sanitize_evidence_item(item) for item in layer2.detector_evidence
             ],
-            "findings": [_sanitize_finding(finding) for finding in layer2.findings],
+            "findings": sanitized_layer2_findings,
+            "status": (
+                LayerStatus.WARNING
+                if noise_findings and layer2.status is LayerStatus.OK
+                else layer2.status
+            ),
         }
     )
     line_findings = [_sanitize_finding(finding) for finding in line_findings]

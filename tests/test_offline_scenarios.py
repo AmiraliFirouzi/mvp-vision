@@ -226,6 +226,53 @@ def test_paint_erased_patch_scenario(
     }
 
 
+def test_scanned_clean_paper_scenario(
+    scenario_files: dict[str, Path], tmp_path: Path
+) -> None:
+    report, _ = _run_scenario(
+        scenario_files["scanned_clean_paper.jpg"], tmp_path
+    )
+
+    codes = {finding.code for finding in report.findings}
+    assert "L2_NOISE_INCONSISTENCY" not in codes
+    assert report.internal_result.strong_evidence_groups == []
+    assert report.internal_result.priority.value == "LOW"
+    assert report.public_result.status.value == "CONTENT_REVIEW_REQUIRED"
+    assert report.content_checked is False
+
+
+def test_scanned_noisy_patch_scenario(
+    scenario_files: dict[str, Path], tmp_path: Path
+) -> None:
+    report, _ = _run_scenario(
+        scenario_files["scanned_noisy_patch.jpg"], tmp_path
+    )
+
+    noise_finding = next(
+        finding
+        for finding in report.findings
+        if finding.code == "L2_NOISE_INCONSISTENCY"
+    )
+    assert noise_finding.severity is Severity.MEDIUM
+    assert noise_finding.evidence.get("signal") == "high_noise"
+    assert noise_finding.evidence.get("auxiliary") is True
+    evidence = next(
+        item
+        for item in report.evidence_package.classical_evidence
+        if item.source == "pixel_noise_map"
+    )
+    assert evidence.status.value == "found"
+    assert evidence.severity is Severity.MEDIUM
+    assert evidence.raw_metrics.get("auxiliary") is True
+    assert evidence.bbox is not None
+    assert evidence.evidence_id in report.internal_result.auxiliary_evidence_ids
+    assert evidence.evidence_id not in report.internal_result.weak_evidence_ids
+    assert report.internal_result.strong_evidence_groups == []
+    assert report.internal_result.priority.value == "LOW"
+    assert report.public_result.status.value == "CONTENT_REVIEW_REQUIRED"
+    assert report.content_checked is False
+
+
 def test_scenario_samples_directory_contains_all_scenarios() -> None:
     script = _load_script()
     expected = [name for name, _builder in script.SCENARIO_BUILDERS]

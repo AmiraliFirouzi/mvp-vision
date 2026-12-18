@@ -160,6 +160,7 @@ _SOURCE_LABELS: dict[str, str] = {
     "pixel_color_channels": "رنگ جوهر",
     "pixel_copy_move": "کپی-جابه‌جایی",
     "pixel_resampling": "بازنمونه‌گیری",
+    "pixel_noise_map": "ناهمگونی نویز محلی",
     "pixel_line_consistency": "ناهمگونی خطوط سند",
     "pixel_fusion": "تلفیق پیکسلی",
     "quality": "کیفیت تصویر",

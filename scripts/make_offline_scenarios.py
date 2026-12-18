@@ -204,6 +204,57 @@ def build_font_mismatch_name_line() -> bytes:
     return buffer.getvalue()
 
 
+def _scanned_paper_bytes(*, extra_noise_patch: bool) -> bytes:
+    width, height = 600, 800
+    yy, xx = np.mgrid[0:height, 0:width]
+    paper = 232 + 7 * np.sin(xx / 95.0) + 4 * np.cos(yy / 80.0)
+    base = np.stack([paper, paper * 0.985, paper * 0.95], axis=2)
+    image = Image.fromarray(np.clip(base, 0, 255).astype(np.uint8))
+    draw = ImageDraw.Draw(image)
+    title = _font(26, bold=True)
+    body = _font(19)
+    number = _font(17)
+    draw.rectangle([24, 24, 575, 775], outline=(45, 45, 45), width=2)
+    draw.text((40, 38), "DEMO CLINIC BILL", font=title, fill=(25, 25, 25))
+    draw.text((40, 86), "Invoice: DEMO-1405-001", font=number, fill=(25, 25, 25))
+    draw.text((400, 86), "Date: 2025-12-18", font=number, fill=(25, 25, 25))
+    draw.line([(36, 120), (564, 120)], fill=(50, 50, 50), width=2)
+    rows = [
+        ("Consultation", "1", "150,000"),
+        ("Lab Test", "2", "150,000"),
+        ("Service Tax", "", "15,000"),
+    ]
+    y = 145
+    for label, qty, amount in rows:
+        draw.text((40, y), label, font=body, fill=(25, 25, 25))
+        draw.text((300, y), qty, font=number, fill=(25, 25, 25))
+        draw.text((430, y), amount, font=number, fill=(25, 25, 25))
+        y += 42
+    draw.line([(36, 290), (564, 290)], fill=(120, 120, 120), width=1)
+    draw.text((40, 310), "Amount Payable", font=body, fill=(25, 25, 25))
+    draw.text((400, 310), "315,000", font=number, fill=(25, 25, 25))
+    draw.rectangle([380, 690, 555, 755], outline=(160, 45, 45), width=3)
+    draw.text((400, 712), "DEMO STAMP", font=_font(16), fill=(145, 40, 40))
+
+    rng = np.random.default_rng(19)
+    noisy = np.asarray(image, dtype=np.float32) + rng.normal(
+        0.0, 2.4, size=(height, width, 1)
+    )
+    if extra_noise_patch:
+        extra = rng.normal(0.0, 4.0, size=(180, 320, 3))
+        noisy[420:600, 140:460] = noisy[420:600, 140:460] + extra
+    photo = Image.fromarray(np.clip(noisy, 0, 255).astype(np.uint8))
+    return _jpeg_bytes(photo, quality=92, exif=_camera_exif())
+
+
+def build_scanned_clean_paper() -> bytes:
+    return _scanned_paper_bytes(extra_noise_patch=False)
+
+
+def build_scanned_noisy_patch() -> bytes:
+    return _scanned_paper_bytes(extra_noise_patch=True)
+
+
 def build_paint_erased_patch() -> bytes:
     width, height = 600, 800
     yy, xx = np.mgrid[0:height, 0:width]
@@ -256,6 +307,8 @@ SCENARIO_BUILDERS = (
     ("metadata_stripped_messenger.jpg", build_metadata_stripped_messenger),
     ("font_mismatch_name_line.png", build_font_mismatch_name_line),
     ("paint_erased_patch.jpg", build_paint_erased_patch),
+    ("scanned_clean_paper.jpg", build_scanned_clean_paper),
+    ("scanned_noisy_patch.jpg", build_scanned_noisy_patch),
 )
 
 
