@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 from pathlib import Path
 
 import numpy as np
@@ -9,18 +10,35 @@ import pytest
 from PIL import Image
 
 from fraudguard.offline_overlay import (
+    HOTSPOT_COLOR_BGR,
     LINE_BOX_COLOR_BGR,
     annotate_overlay,
+    render_overlay_preview,
 )
 from fraudguard.schemas import (
     CheckStatus,
     EvidenceItem,
     EvidenceKind,
+    Hotspot,
     Severity,
     VerificationStatus,
 )
 
 _AMBER_RGB = (LINE_BOX_COLOR_BGR[2], LINE_BOX_COLOR_BGR[1], LINE_BOX_COLOR_BGR[0])
+_RED_RGB = (
+    HOTSPOT_COLOR_BGR[2],
+    HOTSPOT_COLOR_BGR[1],
+    HOTSPOT_COLOR_BGR[0],
+)
+
+
+def _amber_mask(rgb: np.ndarray) -> np.ndarray:
+    return (
+        (rgb[:, :, 0] > 200)
+        & (rgb[:, :, 1] > 150)
+        & (rgb[:, :, 1] < 245)
+        & (rgb[:, :, 2] < 90)
+    )
 
 
 def _candidate(
@@ -93,3 +111,45 @@ def test_annotate_overlay_no_candidates_keeps_file_and_missing_raises(
 
     with pytest.raises(OSError):
         annotate_overlay(tmp_path / "missing.png", [_candidate()])
+
+
+def test_render_overlay_preview_keeps_boxes_visible_on_highres_document(
+    tmp_path: Path,
+) -> None:
+    base = tmp_path / "document.png"
+    Image.new("RGB", (1240, 1754), "white").save(base, format="PNG")
+    hotspot = Hotspot(bbox=(100, 120, 80, 60), score=72.4, method="erasure")
+    candidate = _candidate(bbox=(286, 390, 175, 19), line_index=7)
+
+    preview = render_overlay_preview(
+        base, hotspots=[hotspot], line_candidates=[candidate]
+    )
+
+    rgb = np.asarray(Image.open(io.BytesIO(preview)).convert("RGB"))
+    assert rgb.shape[:2] == (1200, 848)
+    assert int(_amber_mask(rgb).sum()) > 300
+    red_mask = (
+        (rgb[:, :, 0] > 200)
+        & (rgb[:, :, 1] < 80)
+        & (rgb[:, :, 2] < 80)
+    )
+    assert int(red_mask.sum()) > 300
+    # The saved PNG bytes are a valid image (not a JPEG thumbnail).
+    assert preview[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def test_render_overlay_preview_handles_no_boxes_and_missing_source(
+    tmp_path: Path,
+) -> None:
+    base = tmp_path / "document.png"
+    Image.new("RGB", (100, 80), "white").save(base, format="PNG")
+
+    preview = render_overlay_preview(
+        base, hotspots=[], line_candidates=[]
+    )
+    rgb = np.asarray(Image.open(io.BytesIO(preview)).convert("RGB"))
+    assert rgb.shape == (80, 100, 3)
+    assert not _amber_mask(rgb).any()
+
+    with pytest.raises(OSError):
+        render_overlay_preview(tmp_path / "missing.png")

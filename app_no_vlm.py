@@ -26,6 +26,7 @@ from fraudguard.imaging import UnreadableImageError
 from fraudguard.logs import LOG_FILE_NAME, configure_logging, read_log_tail
 from fraudguard.offline_config import OfflineSettings
 from fraudguard.offline_dashboard_css import GLOBAL_CSS
+from fraudguard.offline_overlay import render_overlay_preview
 from fraudguard.offline_pipeline import run_offline_analysis
 from fraudguard.offline_schemas import (
     OfflineAnalysisReport,
@@ -1223,21 +1224,40 @@ def render_review_tab(settings: OfflineSettings) -> None:
         )
         overlay_path = resolve_overlay_path(report, settings.artifacts_dir)
         if overlay_path is not None:
-            thumbnail = _image_thumbnail_bytes(
-                str(overlay_path), max_width=420, max_height=300
+            preview_source = (
+                resolve_source_document_path(report, settings.artifacts_dir)
+                or overlay_path
             )
-            if thumbnail is not None:
+            try:
+                preview = render_overlay_preview(
+                    preview_source,
+                    hotspots=report.layer2.hotspots,
+                    line_candidates=report.line_consistency_candidates,
+                )
+            except OSError:
+                preview = None
+            if preview is not None:
                 st.image(
-                    thumbnail,
+                    preview,
                     caption=_OVERLAY_CAPTION,
                     width="content",
                 )
             else:
-                st.image(
-                    str(overlay_path),
-                    caption=_OVERLAY_CAPTION,
-                    width="stretch",
+                thumbnail = _image_thumbnail_bytes(
+                    str(overlay_path), max_width=420, max_height=300
                 )
+                if thumbnail is not None:
+                    st.image(
+                        thumbnail,
+                        caption=_OVERLAY_CAPTION,
+                        width="content",
+                    )
+                else:
+                    st.image(
+                        str(overlay_path),
+                        caption=_OVERLAY_CAPTION,
+                        width="stretch",
+                    )
         else:
             st.markdown(
                 '<div class="fg-empty-inline" dir="rtl">'
