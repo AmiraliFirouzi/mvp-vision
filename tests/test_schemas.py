@@ -536,6 +536,56 @@ def test_invoice_extraction_validates_field_metadata() -> None:
         InvoiceExtraction.model_validate({"field_metadata": {"x": {"read_status": "BAD"}}})
 
 
+def test_extracted_field_clamp_bbox_pixels_rounds_to_image_bounds() -> None:
+    field = ExtractedField(
+        bbox_normalized=(0.2, 0.5, 0.3, 0.25),
+        read_status=ReadStatus.READABLE,
+        lineage_id="vlm-a-extraction",
+    )
+    assert field.clamp_bbox_pixels(200, 100) == (40, 50, 60, 25)
+
+    edge = ExtractedField(
+        bbox_normalized=(0.999, 0.999, 0.001, 0.001),
+        read_status=ReadStatus.READABLE,
+        lineage_id="vlm-a-extraction",
+    )
+    assert edge.clamp_bbox_pixels(100, 100) == (99, 99, 1, 1)
+
+    full = ExtractedField(
+        bbox_normalized=(0.0, 0.0, 1.0, 1.0),
+        read_status=ReadStatus.READABLE,
+        lineage_id="vlm-a-extraction",
+    )
+    assert full.clamp_bbox_pixels(360, 260) == (0, 0, 360, 260)
+
+    no_box = ExtractedField(
+        read_status=ReadStatus.MISSING, lineage_id="vlm-a-extraction"
+    )
+    assert no_box.clamp_bbox_pixels(100, 100) is None
+    with pytest.raises(ValueError):
+        field.clamp_bbox_pixels(0, 100)
+    with pytest.raises(ValueError):
+        field.clamp_bbox_pixels(100, -1)
+
+
+def test_layer3_report_field_rereads_round_trip_and_rejects_blank_key() -> None:
+    reread = ExtractedField(
+        value_raw="250001",
+        value_normalized="250001.00",
+        read_status=ReadStatus.READABLE,
+        lineage_id="vlm-a-crop-reread",
+    )
+    report = Layer3Report(
+        model="mock-vlm", mock=True, field_rereads={"payable_total": reread}
+    )
+    restored = Layer3Report.model_validate_json(report.model_dump_json())
+    assert restored.field_rereads == {"payable_total": reread}
+    assert restored.field_rereads["payable_total"].lineage_id == "vlm-a-crop-reread"
+    assert restored.field_rereads["payable_total"].bbox_normalized is None
+    with pytest.raises(ValidationError):
+        Layer3Report(model="m", mock=True, field_rereads={" ": reread})
+
+
 def _analysis_report(**overrides: object) -> AnalysisReport:
     payload: dict[str, object] = {
         "run_id": "run-1",

@@ -213,6 +213,7 @@ def test_doctamper_disabled_format_and_missing_config_are_soft(tmp_path: Path) -
     disabled = DocTamperDetector(enabled=False).analyze(rgb)
     assert disabled.applicable is False
     assert disabled.applicability_reason_fa == DISABLED_REASON_FA
+    assert disabled.raw_metrics["execution_failed"] is False
     assert disabled.score == 0.0
     assert disabled.heatmap.shape == (64, 64)
     assert _CONTRACT_KEYS <= set(disabled.raw_metrics)
@@ -360,12 +361,41 @@ def test_doctamper_worker_failures_degrade_softly(
 
     assert result.applicable is False
     assert result.applicability_reason_fa == expected_reason
+    assert result.raw_metrics["execution_failed"] is True
     assert result.score == 0.0
     assert float(result.heatmap.max()) == 0.0
     assert _CONTRACT_KEYS <= set(result.raw_metrics)
     assert result.raw_metrics["applicable"] is False
     if error_fragment is not None:
         assert error_fragment in result.raw_metrics.get("worker_error", "")
+
+
+def test_layer2_doctamper_worker_failure_is_error_evidence(tmp_path: Path) -> None:
+    worker = _fake_worker(tmp_path, "crash")
+    settings = _enabled_settings(tmp_path, worker)
+    image_bytes = _jpeg_bytes()
+    rgb = _rgb_from_jpeg(image_bytes)
+
+    report = layer2_pixel.analyze(
+        rgb,
+        settings,
+        run_id="run-doctamper-error",
+        image_format="JPEG",
+        source_bytes=image_bytes,
+    )
+
+    item = next(
+        evidence
+        for evidence in report.detector_evidence
+        if evidence.source == "pixel_doctamper"
+    )
+    assert item.status is CheckStatus.ERROR
+    assert item.severity is Severity.INFO
+    assert item.applicable is False
+    assert item.applicability_reason_fa == WORKER_FAILED_REASON_FA
+    assert item.raw_metrics["execution_failed"] is True
+    assert report.detector_scores["doctamper"] == 0.0
+    assert report.status.value == "ok"
 
 
 def test_doctamper_detector_validates_constructor() -> None:

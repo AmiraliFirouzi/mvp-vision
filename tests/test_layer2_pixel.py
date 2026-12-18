@@ -69,6 +69,14 @@ class _FixedDetector(BasePixelForensicsDetector):
         )
 
 
+class _FailingDetector(BasePixelForensicsDetector):
+    name = "resampling"
+    auxiliary = True
+
+    def analyze(self, rgb: np.ndarray) -> PixelForensicsResult:
+        raise RuntimeError("detector exploded")
+
+
 def test_layer2_records_each_detector_raw_score(tmp_path: Path) -> None:
     rgb = _clean_rgb()
     heat = np.zeros(rgb.shape[:2], dtype=np.float32)
@@ -126,6 +134,7 @@ def test_layer2_detector_evidence_records_limitations_and_applicability(
             assert item.applicable is True
         if method == "pixel_resampling":
             assert item.status is CheckStatus.PASSED
+            assert item.bbox is None
             assert "resampling" in item.summary_fa
             assert item.raw_metrics["method"] == "alternating_neighbors_em"
     color_item = items["pixel_color_channels"]
@@ -333,16 +342,24 @@ def test_layer2_resampling_evidence_reports_candidate_blocks_as_auxiliary(
         for evidence in report.detector_evidence
         if evidence.source == "pixel_resampling"
     )
-    assert item.status is CheckStatus.PASSED
-    assert item.severity is Severity.INFO
+    assert item.status is CheckStatus.FOUND
+    assert item.severity is Severity.MEDIUM
     assert item.applicable is True
     assert item.image_artifact_path is None
     assert item.raw_metrics["score"] == 0.0
     assert report.detector_scores["resampling"] == 0.0
     assert item.raw_metrics["periodic_blocks"]
     assert item.raw_metrics["regions"]
+    assert item.bbox == tuple(item.raw_metrics["regions"][0]["bbox"])
+    x, y, w, h = item.bbox
+    assert 0 <= x < resized.shape[1]
+    assert 0 <= y < resized.shape[0]
+    assert w > 0 and h > 0
+    assert x + w <= resized.shape[1] and y + h <= resized.shape[0]
+    assert item.independence_group == f"pixel:bbox:{item.bbox}"
     assert "resampling" in item.summary_fa
     assert "بلوک تناوبی کاندید" in item.summary_fa
+    assert "ناحیهٔ غالب" in item.summary_fa
     assert "آستانهٔ قطعی جعل" in item.summary_fa
 
 
@@ -383,9 +400,46 @@ def test_layer2_copy_move_evidence_reports_cluster_as_medium_auxiliary(
     assert item.raw_metrics["score"] == 0.0
     assert report.detector_scores["copy_move"] == 0.0
     assert item.raw_metrics["suspicious_clusters"]
+    assert item.bbox == tuple(item.raw_metrics["suspicious_clusters"][0]["target_bbox"])
+    x, y, w, h = item.bbox
+    assert x >= 0 and y >= 0 and w > 0 and h > 0
+    assert x + w <= copied.shape[1] and y + h <= copied.shape[0]
+    assert item.independence_group == f"pixel:bbox:{item.bbox}"
     assert "Copy-Move" in item.summary_fa
     assert "inlier" in item.summary_fa
     assert "آستانهٔ قطعی جعل" in item.summary_fa
+
+
+def test_layer2_auxiliary_detector_exception_becomes_error_evidence(
+    tmp_path: Path,
+) -> None:
+    rgb = _clean_rgb()
+    heat = np.zeros(rgb.shape[:2], dtype=np.float32)
+    settings = Settings(_env_file=None, artifacts_dir=tmp_path / "artifacts")
+    detectors = [
+        _FixedDetector("ela", heat, score=12.5),
+        _FixedDetector("srm", heat, score=34.25),
+        _FailingDetector(),
+    ]
+
+    report = analyze(rgb, settings, run_id="detector-error", detectors=detectors)
+
+    item = next(
+        evidence
+        for evidence in report.detector_evidence
+        if evidence.source == "pixel_resampling"
+    )
+    assert item.status is CheckStatus.ERROR
+    assert item.severity is Severity.INFO
+    assert item.applicable is True
+    assert item.bbox is None
+    assert item.raw_metrics["error_type"] == "RuntimeError"
+    assert item.raw_metrics["score"] == 0.0
+    assert report.detector_scores["resampling"] == 0.0
+    assert "خطا" in item.summary_fa
+    assert "نه شاهد مثبت است و نه شاهد منفی" in item.summary_fa
+    assert report.status is LayerStatus.OK
+    assert Layer2Report.model_validate_json(report.model_dump_json()) == report
 
 
 def test_layer2_found_detector_evidence_carries_hotspot_bbox(tmp_path: Path) -> None:

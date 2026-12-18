@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -32,6 +33,8 @@ from fraudguard.schemas import (
     Severity,
     VerificationStatus,
 )
+
+logger = logging.getLogger(__name__)
 
 _RUN_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
 _HIGH_SCORE = 60.0
@@ -98,9 +101,31 @@ def analyze(
                 )
             )
     auxiliary_methods = {
-        detector.name for detector in active if getattr(detector, "auxiliary", False)
+        str(getattr(detector, "name", type(detector).__name__))
+        for detector in active
+        if getattr(detector, "auxiliary", False)
     }
-    results = {result.method: result for result in (detector.analyze(rgb) for detector in active)}
+    ordered_entries: list[
+        tuple[str, PixelForensicsResult | None, Exception | None]
+    ] = []
+    results: dict[str, PixelForensicsResult] = {}
+    for detector in active:
+        method_name = str(getattr(detector, "name", type(detector).__name__))
+        try:
+            result = detector.analyze(rgb)
+        except Exception as exc:  # noqa: BLE001 - auxiliary detector failures stay soft
+            if method_name in ("ela", "srm"):
+                raise
+            logger.warning(
+                "layer2 detector %s failed: %s: %s",
+                method_name,
+                type(exc).__name__,
+                str(exc)[:200],
+            )
+            ordered_entries.append((method_name, None, exc))
+            continue
+        results[result.method] = result
+        ordered_entries.append((result.method, result, None))
     if "ela" not in results or "srm" not in results:
         raise ValueError("detectors must provide both 'ela' and 'srm' results")
     heat, hotspots, pixel_risk = fuse(
@@ -113,17 +138,35 @@ def analyze(
     _write_overlay(rgb, hotspots, run_dir / "overlay.png")
     overlay_path = _display_path(settings.artifacts_dir, run_id, "overlay.png")
 
-    detector_evidence = [
-        _detector_evidence_item(
-            method,
-            result,
-            hotspots=hotspots,
-            overlay_path=overlay_path,
-            image_format=normalized_format,
-            auxiliary=method in auxiliary_methods,
+    image_size = (int(rgb.shape[1]), int(rgb.shape[0]))
+    detector_evidence: list[EvidenceItem] = []
+    for method, result, failure in ordered_entries:
+        if failure is not None or result is None:
+            detector_evidence.append(
+                _detector_failure_evidence(
+                    method,
+                    failure or RuntimeError("detector returned no result"),
+                    auxiliary=method in auxiliary_methods,
+                )
+            )
+            continue
+        detector_evidence.append(
+            _detector_evidence_item(
+                method,
+                result,
+                hotspots=hotspots,
+                overlay_path=overlay_path,
+                image_format=normalized_format,
+                auxiliary=method in auxiliary_methods,
+                image_size=image_size,
+            )
         )
-        for method, result in results.items()
-    ]
+    detector_scores = {
+        method: float(result.score) for method, result in results.items()
+    }
+    for method, _result, failure in ordered_entries:
+        if failure is not None:
+            detector_scores.setdefault(method, 0.0)
     findings = [
         Finding(
             code="L2_SUSPICIOUS_REGION",
@@ -150,9 +193,7 @@ def analyze(
         overlay_path=overlay_path,
         hotspots=hotspots,
         pixel_risk=pixel_risk,
-        detector_scores={
-            method: float(result.score) for method, result in results.items()
-        },
+        detector_scores=detector_scores,
         detector_evidence=detector_evidence,
         findings=findings,
     )
@@ -184,6 +225,62 @@ def _evidence_raw_metrics(
     return metrics
 
 
+def _clamp_candidate_bbox(
+    raw_bbox: object, image_size: tuple[int, int] | None
+) -> tuple[int, int, int, int] | None:
+    if not isinstance(raw_bbox, (list, tuple)) or len(raw_bbox) != 4:
+        return None
+    try:
+        x, y, w, h = (int(value) for value in raw_bbox)
+    except (TypeError, ValueError):
+        return None
+    if w <= 0 or h <= 0:
+        return None
+    if image_size is None:
+        if x < 0 or y < 0:
+            return None
+        return (x, y, w, h)
+    width, height = image_size
+    if width <= 0 or height <= 0 or x >= width or y >= height:
+        return None
+    left = max(0, x)
+    top = max(0, y)
+    right = min(width, x + w)
+    bottom = min(height, y + h)
+    if right <= left or bottom <= top:
+        return None
+    return (left, top, right - left, bottom - top)
+
+
+def _detector_failure_evidence(
+    method: str, exc: Exception, *, auxiliary: bool
+) -> EvidenceItem:
+    return EvidenceItem(
+        evidence_id=f"ev-pixel-{method}",
+        source=f"pixel_{method}",
+        code=f"L2_DETECTOR_{method.upper()}",
+        status=CheckStatus.ERROR,
+        severity=Severity.INFO,
+        summary_fa=(
+            f"اجرای روش {method} با خطا متوقف شد ({type(exc).__name__})؛ "
+            "این روش نه شاهد مثبت است و نه شاهد منفی."
+        ),
+        raw_metrics={
+            "error_type": type(exc).__name__,
+            "score": 0.0,
+            "auxiliary": auxiliary,
+        },
+        image_artifact_path=None,
+        applicable=True,
+        applicability_reason_fa=None,
+        limitations_fa=(
+            f"خطای اجرای روش {method} مانع ارزیابی این ویژگی شد؛ نتیجهٔ این روش "
+            "نبود ناهنجاری نیست."
+        ),
+        **_pixel_evidence_meta(method),
+    )
+
+
 def _detector_evidence_item(
     method: str,
     result: PixelForensicsResult,
@@ -192,6 +289,7 @@ def _detector_evidence_item(
     overlay_path: str,
     image_format: str | None,
     auxiliary: bool = False,
+    image_size: tuple[int, int] | None = None,
 ) -> EvidenceItem:
     """Convert one detector result into a standard EvidenceItem."""
     score = float(result.score)
@@ -200,14 +298,22 @@ def _detector_evidence_item(
     limitations = result.limitations_fa
     raw_metrics = _evidence_raw_metrics(result, score, image_format)
     if not applicable:
+        execution_failed = bool(result.raw_metrics.get("execution_failed"))
         return EvidenceItem(
             evidence_id=f"ev-pixel-{method}",
             source=f"pixel_{method}",
             code=f"L2_DETECTOR_{method.upper()}",
-            status=CheckStatus.NOT_APPLICABLE,
+            status=(
+                CheckStatus.ERROR if execution_failed else CheckStatus.NOT_APPLICABLE
+            ),
             severity=Severity.INFO,
             summary_fa=(
-                f"روش {method} برای این تصویر قابل اجرا نبود: {reason or 'دلیل نامشخص'}"
+                f"اجرای روش {method} ناموفق بود: {reason or 'دلیل نامشخص'}"
+                if execution_failed
+                else (
+                    f"روش {method} برای این تصویر قابل اجرا نبود: "
+                    f"{reason or 'دلیل نامشخص'}"
+                )
             ),
             raw_metrics=raw_metrics,
             image_artifact_path=None,
@@ -223,15 +329,57 @@ def _detector_evidence_item(
             periodic = result.raw_metrics.get("periodic_blocks") or []
             regions = result.raw_metrics.get("regions") or []
             if periodic:
-                top_region = regions[0] if regions else {}
+                top_region = (
+                    regions[0]
+                    if regions and isinstance(regions[0], dict)
+                    else (periodic[0] if isinstance(periodic[0], dict) else {})
+                )
+                candidate_bbox = _clamp_candidate_bbox(
+                    top_region.get("bbox"), image_size
+                )
+                if candidate_bbox is None:
+                    for region in regions:
+                        if isinstance(region, dict):
+                            candidate_bbox = _clamp_candidate_bbox(
+                                region.get("bbox"), image_size
+                            )
+                            if candidate_bbox is not None:
+                                break
+                if candidate_bbox is None:
+                    for block in periodic:
+                        if isinstance(block, dict):
+                            candidate_bbox = _clamp_candidate_bbox(
+                                block.get("bbox"), image_size
+                            )
+                            if candidate_bbox is not None:
+                                break
+                bbox_text = (
+                    f"ناحیهٔ غالب {list(candidate_bbox)}" if candidate_bbox else "-"
+                )
                 summary_fa = (
                     f"روش resampling {len(periodic)} بلوک تناوبی کاندید در "
                     f"{len(regions)} ناحیه یافت "
-                    f"(بیشترین کیفیت: {top_region.get('quality_label', '-')}، "
+                    f"({bbox_text}، "
+                    f"بیشترین کیفیت: {top_region.get('quality_label', '-')}، "
                     f"دورهٔ غالب: {top_region.get('dominant_period_px', '-')}px، "
                     f"جهت/مقیاس: {top_region.get('direction', '-')}/"
                     f"{top_region.get('scale', '-')})؛ "
                     "ویژگی کمکی برای VLM-B و نه آستانهٔ قطعی جعل."
+                )
+                return EvidenceItem(
+                    evidence_id=f"ev-pixel-{method}",
+                    source=f"pixel_{method}",
+                    code=f"L2_DETECTOR_{method.upper()}",
+                    status=CheckStatus.FOUND,
+                    severity=Severity.MEDIUM,
+                    summary_fa=summary_fa,
+                    raw_metrics=raw_metrics,
+                    bbox=candidate_bbox,
+                    image_artifact_path=None,
+                    applicable=True,
+                    applicability_reason_fa=None,
+                    limitations_fa=limitations,
+                    **_pixel_evidence_meta(method, candidate_bbox),
                 )
             else:
                 summary_fa = (
@@ -257,7 +405,14 @@ def _detector_evidence_item(
         if method == "copy_move":
             clusters = result.raw_metrics.get("suspicious_clusters") or []
             if clusters:
-                top = clusters[0]
+                top = clusters[0] if isinstance(clusters[0], dict) else {}
+                candidate_bbox = _clamp_candidate_bbox(
+                    top.get("target_bbox"), image_size
+                )
+                if candidate_bbox is None:
+                    candidate_bbox = _clamp_candidate_bbox(
+                        top.get("source_bbox"), image_size
+                    )
                 summary_fa = (
                     f"روش copy_move {len(clusters)} خوشهٔ Copy-Move مشکوک یافت "
                     f"(inlier: {top.get('inlier_count', 0)}، "
@@ -274,11 +429,12 @@ def _detector_evidence_item(
                     severity=Severity.MEDIUM,
                     summary_fa=summary_fa,
                     raw_metrics=raw_metrics,
+                    bbox=candidate_bbox,
                     image_artifact_path=None,
                     applicable=True,
                     applicability_reason_fa=None,
                     limitations_fa=limitations,
-                    **_pixel_evidence_meta(method),
+                    **_pixel_evidence_meta(method, candidate_bbox),
                 )
             summary_fa = (
                 f"روش copy_move خوشهٔ Copy-Move مشکوکی پیدا نکرد "
@@ -306,9 +462,10 @@ def _detector_evidence_item(
             integrity = result.raw_metrics.get("integrity_score")
             mask_path = result.raw_metrics.get("mask_path")
             artifact_path = mask_path if isinstance(mask_path, str) else None
-            bbox = result.raw_metrics.get("largest_component_bbox")
-            if components > 0 and isinstance(bbox, list) and len(bbox) == 4:
-                bbox_tuple = tuple(int(value) for value in bbox)
+            bbox_tuple = _clamp_candidate_bbox(
+                result.raw_metrics.get("largest_component_bbox"), image_size
+            )
+            if components > 0 and bbox_tuple is not None:
                 summary_fa = (
                     f"روش doctamper (DTD) {components} مؤلفهٔ کاندید دست‌کاری یافت "
                     f"(نسبت مساحت: {area_ratio:.2%}، بزرگ‌ترین کادر: {list(bbox_tuple)}، "

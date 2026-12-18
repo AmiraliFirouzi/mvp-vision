@@ -155,6 +155,175 @@ def test_collect_review_crops_respects_max_crops() -> None:
     assert [crop.evidence_id for crop in crops] == ["ev-0", "ev-1", "ev-2"]
 
 
+def _extraction_with_fields() -> InvoiceExtraction:
+    return InvoiceExtraction.model_validate(
+        {
+            "field_metadata": {
+                "payable_total": {
+                    "value_raw": "109500",
+                    "value_normalized": "109500",
+                    "bbox_normalized": [0.25, 0.5, 0.25, 0.25],
+                    "read_status": "READABLE",
+                    "lineage_id": "vlm-a-extraction",
+                },
+                "issue_date_raw": {
+                    "value_raw": "1405/09/26",
+                    "value_normalized": "1405/09/26",
+                    "bbox_normalized": [0.95, 0.0, 0.05, 0.1],
+                    "read_status": "READABLE",
+                    "lineage_id": "vlm-a-extraction",
+                },
+                "subtotal": {
+                    "value_raw": "120000",
+                    "value_normalized": "120000",
+                    "bbox_normalized": [0.1, 0.1, 0.2, 0.2],
+                    "read_status": "READABLE",
+                    "lineage_id": "vlm-a-extraction",
+                },
+                "holder_name": {
+                    "value_raw": None,
+                    "value_normalized": None,
+                    "bbox_normalized": [0.1, 0.1, 0.1, 0.1],
+                    "read_status": "MISSING",
+                    "lineage_id": "vlm-a-extraction",
+                },
+            }
+        }
+    )
+
+
+def test_collect_review_crops_adds_clamped_amount_and_date_field_crops() -> None:
+    package = _package(
+        extraction=_extraction_with_fields(),
+        classical_evidence=[
+            _evidence(
+                evidence_id="ev-pixel-resampling",
+                source="pixel_resampling",
+                code="L2_DETECTOR_RESAMPLING",
+                bbox=(120, 80, 80, 60),
+            ),
+            _evidence(
+                evidence_id="ev-pixel-copy-move",
+                source="pixel_copy_move",
+                code="L2_DETECTOR_COPY_MOVE",
+                bbox=(10, 10, 20, 20),
+            ),
+        ],
+    )
+
+    crops = collect_review_crops(package, _rgb())
+
+    assert [crop.label for crop in crops] == [
+        "field:payable_total",
+        "field:issue_date_raw",
+        "field:subtotal",
+        "crop:ev-pixel-resampling",
+        "crop:ev-pixel-copy-move",
+    ]
+    assert [crop.bbox for crop in crops] == [
+        (40, 60, 40, 30),
+        (152, 0, 8, 12),
+        (16, 12, 32, 24),
+        (120, 80, 40, 40),
+        (10, 10, 20, 20),
+    ]
+    assert crops[0].field_name == "payable_total"
+    assert crops[0].evidence_id == "field:payable_total"
+    assert crops[0].code == "FIELD_METADATA"
+    assert crops[3].field_name is None
+
+
+def test_collect_review_crops_reserves_budget_for_evidence_when_fields_exist() -> None:
+    package = _package(
+        extraction=_extraction_with_fields(),
+        classical_evidence=[
+            _evidence(evidence_id="ev-1", bbox=(0, 0, 10, 10)),
+            _evidence(evidence_id="ev-2", bbox=(20, 0, 10, 10)),
+        ],
+    )
+
+    crops = collect_review_crops(package, _rgb(), max_crops=3)
+
+    assert [crop.label for crop in crops] == [
+        "field:payable_total",
+        "crop:ev-1",
+        "crop:ev-2",
+    ]
+    assert collect_review_crops(package, _rgb(), max_crops=0) == []
+
+
+def test_review_input_carries_resampling_candidate_bbox_stats_and_crop() -> None:
+    package = _package(
+        classical_evidence=[
+            _evidence(
+                evidence_id="ev-pixel-resampling",
+                source="pixel_resampling",
+                code="L2_DETECTOR_RESAMPLING",
+                status=CheckStatus.FOUND,
+                severity=Severity.MEDIUM,
+                summary_fa="روش resampling بلوک تناوبی کاندید یافت.",
+                bbox=(30, 20, 60, 50),
+                raw_metrics={
+                    "score": 0.0,
+                    "periodic_blocks": [{"bbox": [30, 20, 32, 32]}],
+                    "regions": [
+                        {
+                            "bbox": [30, 20, 60, 50],
+                            "block_count": 2,
+                            "quality_label": "high",
+                            "dominant_period_px": 3.2,
+                        }
+                    ],
+                },
+            )
+        ]
+    )
+
+    review_input = prepare_vlm_review_input(package=package, rgb=_rgb())
+    payload = json.loads(review_input.review_text)
+
+    item = payload["classical_evidence"][0]
+    assert item["source"] == "pixel_resampling"
+    assert item["status"] == "found"
+    assert item["bbox"] == [30, 20, 60, 50]
+    assert item["raw_metrics"]["regions"][0]["bbox"] == [30, 20, 60, 50]
+    assert item["raw_metrics"]["regions"][0]["quality_label"] == "high"
+    assert "crop:ev-pixel-resampling" in review_input.panels
+    assert review_input.crops[0].bbox == (30, 20, 60, 50)
+    assert review_input.crops[0].code == "L2_DETECTOR_RESAMPLING"
+
+
+def test_prepare_vlm_review_input_includes_field_crops_in_panels_and_sheet() -> None:
+    package = _package(
+        extraction=_extraction_with_fields(),
+        classical_evidence=[
+            _evidence(
+                evidence_id="ev-pixel-resampling",
+                source="pixel_resampling",
+                code="L2_DETECTOR_RESAMPLING",
+                bbox=(120, 80, 80, 60),
+            )
+        ],
+    )
+
+    review_input = prepare_vlm_review_input(package=package, rgb=_rgb())
+
+    assert "field:payable_total" in review_input.panels
+    assert "field:issue_date_raw" in review_input.panels
+    assert "crop:ev-pixel-resampling" in review_input.panels
+    assert [crop.field_name for crop in review_input.crops[:2]] == [
+        "payable_total",
+        "issue_date_raw",
+    ]
+    sheet_png, labels = build_review_sheet(_rgb(), crops=review_input.crops)
+    assert labels == review_input.panels
+    assert sheet_png.startswith(b"\x89PNG")
+    payload = json.loads(review_input.review_text)
+    assert payload["extraction"]["field_metadata"]["payable_total"][
+        "bbox_normalized"
+    ] == [0.25, 0.5, 0.25, 0.25]
+
+
 def test_build_review_sheet_includes_available_panels_and_is_valid_png() -> None:
     rgb = _rgb()
     crops = collect_review_crops(_package(), rgb)

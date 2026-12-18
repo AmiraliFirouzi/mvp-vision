@@ -229,7 +229,12 @@ def test_execution_order_classic_vlm_a_audit_vlm_b_policy_with_full_evidence(
     assert package.analysis_coverage == 1.0
     assert any(item.limitations_fa for item in package.classical_evidence)
     assert review_kwargs["validator"] is not None
-    assert review_input.panels == ["original", "overlay", "heatmap"]
+    assert review_input.panels == [
+        "original",
+        "overlay",
+        "heatmap",
+        "crop:ev-pixel-resampling",
+    ]
     assert review_input.review_text in client.calls[1]["user_prompt"]
     assert "audit_checks" in client.calls[1]["user_prompt"]
 

@@ -9,12 +9,23 @@ from pathlib import Path
 import pytest
 
 from fraudguard.layers.layer3_vlm import (
+    CROP_REREAD_LINEAGE_ID,
+    CROP_REREAD_SYSTEM_PROMPT,
     QUALITY_REPAIR_LINEAGE_ID,
+    REREAD_REASON_AMBIGUOUS,
+    REREAD_REASON_CONTRADICTION,
+    REREAD_REASON_UNREADABLE,
     SYSTEM_PROMPT,
     analyze,
+    crop_reread_targets,
+    field_values_agree,
+    reread_field_crop,
 )
 from fraudguard.schemas import (
     VLM_A_LINEAGE_ID,
+    AuditCheck,
+    CheckStatus,
+    ExtractedField,
     InvoiceExtraction,
     Layer3Report,
     LayerStatus,
@@ -835,3 +846,251 @@ def test_analyze_rejects_removed_visual_pass_arguments() -> None:
     with pytest.raises(TypeError):
         analyze(b"img", client=client, script_check=True)  # type: ignore[call-arg]
     assert client.calls == []
+
+
+@pytest.mark.parametrize(
+    "status_value",
+    ["READABLE", "UNREADABLE", "MISSING", "AMBIGUOUS"],
+)
+def test_analyze_field_metadata_accepts_all_read_status_values(
+    status_value: str,
+) -> None:
+    bbox = None if status_value == "MISSING" else [0.1, 0.2, 0.3, 0.2]
+    payload = _valid_payload(
+        field_metadata={
+            "issue_date_raw": {
+                "value_raw": "1405/09/26",
+                "value_normalized": "1405/09/26",
+                "bbox_normalized": bbox,
+                "read_status": status_value,
+                "lineage_id": "model-supplied",
+            }
+        }
+    )
+    client = _ScriptedClient([payload])
+
+    report = analyze(b"img", client=client)
+
+    assert report.status is LayerStatus.OK
+    assert report.extraction is not None
+    field = report.extraction.field_metadata["issue_date_raw"]
+    assert field.read_status is ReadStatus(status_value)
+    assert field.lineage_id == VLM_A_LINEAGE_ID
+
+
+def _audit_check(
+    name: str,
+    status: CheckStatus,
+    source_fields: list[str],
+) -> AuditCheck:
+    return AuditCheck(
+        check_name=name,
+        source_fields=source_fields,
+        status=status,
+    )
+
+
+def _reread_extraction() -> InvoiceExtraction:
+    return InvoiceExtraction.model_validate(
+        {
+            "field_metadata": {
+                "payable_total": {
+                    "value_raw": "100",
+                    "value_normalized": "100",
+                    "bbox_normalized": [0.1, 0.1, 0.2, 0.1],
+                    "read_status": "READABLE",
+                    "lineage_id": "vlm-a-extraction",
+                },
+                "subtotal": {
+                    "value_raw": "200",
+                    "value_normalized": "200",
+                    "bbox_normalized": [0.2, 0.2, 0.2, 0.1],
+                    "read_status": "READABLE",
+                    "lineage_id": "vlm-a-extraction",
+                },
+                "issue_date_raw": {
+                    "value_raw": "1405/09/26",
+                    "value_normalized": "1405/09/26",
+                    "bbox_normalized": [0.3, 0.3, 0.2, 0.1],
+                    "read_status": "AMBIGUOUS",
+                    "lineage_id": "vlm-a-extraction",
+                },
+                "holder_name": {
+                    "value_raw": "سارا محمدی",
+                    "value_normalized": "سارا محمدی",
+                    "bbox_normalized": [0.4, 0.4, 0.2, 0.1],
+                    "read_status": "UNREADABLE",
+                    "lineage_id": "vlm-a-extraction",
+                },
+                "discount": {
+                    "value_raw": None,
+                    "value_normalized": None,
+                    "bbox_normalized": None,
+                    "read_status": "AMBIGUOUS",
+                    "lineage_id": "vlm-a-extraction",
+                },
+                "declared_total": {
+                    "value_raw": "100",
+                    "value_normalized": "100",
+                    "bbox_normalized": [0.5, 0.5, 0.2, 0.1],
+                    "read_status": "READABLE",
+                    "lineage_id": "vlm-a-extraction",
+                },
+                "tax_and_fees": {
+                    "value_raw": None,
+                    "value_normalized": None,
+                    "bbox_normalized": [0.6, 0.6, 0.2, 0.1],
+                    "read_status": "MISSING",
+                    "lineage_id": "vlm-a-extraction",
+                },
+            }
+        }
+    )
+
+
+def test_crop_reread_targets_select_ambig_unreadable_and_contradiction_fields() -> None:
+    audit_checks = [
+        _audit_check(
+            "subtotal_payable",
+            CheckStatus.FOUND,
+            [
+                "extraction.subtotal",
+                "extraction.payable_total",
+                "extraction.tax_and_fees",
+                "extraction.items",
+                "request.declared_total",
+            ],
+        ),
+        _audit_check(
+            "claim_document",
+            CheckStatus.PASSED,
+            ["extraction.declared_total", "request.declared_total"],
+        ),
+    ]
+
+    targets = crop_reread_targets(_reread_extraction(), audit_checks)
+
+    assert targets == [
+        ("holder_name", REREAD_REASON_UNREADABLE),
+        ("issue_date_raw", REREAD_REASON_AMBIGUOUS),
+        ("subtotal", REREAD_REASON_CONTRADICTION),
+        ("payable_total", REREAD_REASON_CONTRADICTION),
+    ]
+    assert crop_reread_targets(None, audit_checks) == []
+
+
+def test_reread_field_crop_returns_server_lineage_and_repairs_once() -> None:
+    crop_png = b"\x89PNG\r\n\x1a\nfake-crop"
+    valid = json.dumps(
+        {
+            "value_raw": "109,500",
+            "value_normalized": "109500",
+            "read_status": "READABLE",
+        },
+        ensure_ascii=False,
+    )
+    with_lineage = json.dumps(
+        {
+            "value_raw": "109,500",
+            "value_normalized": "109500",
+            "read_status": "READABLE",
+            "lineage_id": "model-supplied",
+        },
+        ensure_ascii=False,
+    )
+    client = _ScriptedClient([with_lineage, valid])
+
+    result = reread_field_crop(
+        crop_png, client=client, field_name="payable_total"
+    )
+
+    assert result is not None
+    assert result.value_raw == "109,500"
+    assert result.value_normalized == "109500"
+    assert result.read_status is ReadStatus.READABLE
+    assert result.bbox_normalized is None
+    assert result.lineage_id == CROP_REREAD_LINEAGE_ID
+    assert len(client.calls) == 2
+    first = client.calls[0]
+    assert first["image_bytes"] == crop_png
+    assert first["mime_type"] == "image/png"
+    assert first["system_prompt"] == CROP_REREAD_SYSTEM_PROMPT
+    user_prompt = first["user_prompt"]
+    assert isinstance(user_prompt, str)
+    assert "payable_total" in user_prompt
+    repair_prompt = client.calls[1]["user_prompt"]
+    assert isinstance(repair_prompt, str)
+    assert "خطا" in repair_prompt
+
+
+def test_reread_field_crop_fails_softly_on_invalid_and_vlm_error() -> None:
+    invalid_client = _ScriptedClient(["bad one", "bad two"])
+    assert (
+        reread_field_crop(b"crop", client=invalid_client, field_name="subtotal")
+        is None
+    )
+    assert len(invalid_client.calls) == 2
+
+    error_client = _ScriptedClient([VLMError("offline")])
+    assert (
+        reread_field_crop(b"crop", client=error_client, field_name="subtotal")
+        is None
+    )
+    assert len(error_client.calls) == 1
+    with pytest.raises(ValueError):
+        reread_field_crop(b"", client=error_client, field_name="subtotal")
+    with pytest.raises(ValueError):
+        reread_field_crop(b"crop", client=error_client, field_name=" ")
+
+
+def test_reread_field_crop_missing_mock_sidecar_returns_none(tmp_path: Path) -> None:
+    client = MockVLMClient(sidecar_dir=tmp_path, role="a")
+    assert reread_field_crop(b"crop-bytes", client=client, field_name="subtotal") is None
+
+
+def test_field_values_agree_normalizes_money_and_handles_none() -> None:
+    original = ExtractedField(
+        value_raw="۱۰۹٬۵۰۰",
+        value_normalized="109500",
+        read_status=ReadStatus.READABLE,
+        lineage_id="vlm-a-extraction",
+    )
+    reread = ExtractedField(
+        value_raw="109,500",
+        value_normalized="109500.00",
+        read_status=ReadStatus.READABLE,
+        lineage_id=CROP_REREAD_LINEAGE_ID,
+    )
+    assert field_values_agree("payable_total", original, reread) is True
+    assert (
+        field_values_agree(
+            "payable_total",
+            original,
+            reread.model_copy(update={"value_normalized": "109501"}),
+        )
+        is False
+    )
+    date_original = ExtractedField(
+        value_raw="1405/09/26",
+        value_normalized="1405/09/26",
+        read_status=ReadStatus.READABLE,
+        lineage_id="vlm-a-extraction",
+    )
+    assert field_values_agree("issue_date_raw", date_original, date_original) is True
+    assert (
+        field_values_agree(
+            "issue_date_raw",
+            date_original,
+            date_original.model_copy(
+                update={
+                    "value_raw": "1405/09/27",
+                    "value_normalized": "1405/09/27",
+                }
+            ),
+        )
+        is False
+    )
+    none_field = ExtractedField(
+        read_status=ReadStatus.MISSING, lineage_id="vlm-a-extraction"
+    )
+    assert field_values_agree("discount", none_field, none_field) is True

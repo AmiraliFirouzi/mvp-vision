@@ -468,6 +468,23 @@ class ExtractedField(StrictModel):
             raise ValueError("bbox_normalized must stay within [0, 1]")
         return value
 
+    def clamp_bbox_pixels(
+        self, width: int, height: int
+    ) -> tuple[int, int, int, int] | None:
+        """Convert the normalized field box to a clamped pixel crop box."""
+        if width <= 0 or height <= 0:
+            raise ValueError("width and height must be positive")
+        if self.bbox_normalized is None:
+            return None
+        x, y, w, h = self.bbox_normalized
+        left = max(0, min(width, math.floor(round(x * width, 9))))
+        top = max(0, min(height, math.floor(round(y * height, 9))))
+        right = max(0, min(width, math.ceil(round((x + w) * width, 9))))
+        bottom = max(0, min(height, math.ceil(round((y + h) * height, 9))))
+        if right <= left or bottom <= top:
+            return None
+        return (left, top, right - left, bottom - top)
+
 
 class InvoiceExtraction(StrictModel):
     """Structured claim extracted by the VLM, not ground truth; layer 4 audits it.
@@ -534,13 +551,16 @@ class VisualAnomaly(StrictModel):
 
 
 class Layer3Report(StrictModel):
-    """Layer-3 VLM-A extraction-only result (updated plan §6.2).
+    """Layer-3 VLM-A extraction-only result (updated plan §6.2/§6.4).
 
     VLM-A no longer returns visual anomalies or analytical narrative; visual
     assessment belongs to VLM-B. ``findings`` may still carry deterministic
     extraction-quality warnings produced in Python (not visual forgery claims).
     ``subcheck_status`` is kept for schema compatibility with older reports and
     future extraction checks; it is empty for the extraction-only flow.
+    ``field_rereads`` holds conditional crop re-reads with an explicit server-
+    assigned lineage; they never replace the original extraction and never
+    count as independent evidence.
     """
 
     status: LayerStatus = LayerStatus.OK
@@ -550,6 +570,16 @@ class Layer3Report(StrictModel):
     latency_ms: int = Field(default=0, ge=0)
     findings: list[Finding] = Field(default_factory=list)
     subcheck_status: dict[str, CheckStatus] = Field(default_factory=dict)
+    field_rereads: dict[str, ExtractedField] = Field(default_factory=dict)
+
+    @field_validator("field_rereads")
+    @classmethod
+    def _valid_field_reread_keys(
+        cls, value: dict[str, ExtractedField]
+    ) -> dict[str, ExtractedField]:
+        if any(not key.strip() for key in value):
+            raise ValueError("field_rereads keys must not be blank")
+        return value
 
 
 class Layer4Report(StrictModel):

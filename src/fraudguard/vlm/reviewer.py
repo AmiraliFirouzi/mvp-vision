@@ -132,7 +132,8 @@ def build_review_user_prompt(review_input: VLMReviewInput) -> str:
         f"{review_input.review_text}\n\n"
         "تصویر پیوست یک برگهٔ پنل‌دار است؛ پنل‌های موجود به ترتیب: "
         f"{panels}. پنل ORIGINAL تصویر اصلی سند، OVERLAY و HEATMAP نقشه‌های لایهٔ پیکسلی و "
-        "CROPها برش نواحی دارای bbox هستند.\n"
+        "CROPها برش نواحی دارای bbox و برش فیلدهای مهم (با برچسب field:<field_name> از "
+        "field_metadata شامل مبلغ و تاریخ) هستند.\n"
         "فقط یک شیء JSON معتبر مطابق طرح خواسته‌شده برگردان."
     )
 

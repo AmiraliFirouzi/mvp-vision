@@ -21,22 +21,37 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from fraudguard.pixel.base import validate_rgb
-from fraudguard.schemas import EvidencePackage
+from fraudguard.schemas import EvidencePackage, ReadStatus
 
-_MAX_CROPS = 4
+_MAX_CROPS = 8
 _PANEL_WIDTH = 480
 _PADDING = 12
 _LABEL_HEIGHT = 26
+_FIELD_CROP_ORDER = (
+    "payable_total",
+    "declared_total",
+    "issue_date_raw",
+    "subtotal",
+    "insurance_share",
+    "patient_copay",
+    "discount",
+    "tax_and_fees",
+    "non_covered_total",
+    "holder_name",
+    "national_id_raw",
+    "invoice_number",
+)
 
 
 @dataclass(frozen=True)
 class ReviewCrop:
-    """One cropped suspicious region included in the VLM-B review sheet."""
+    """One cropped suspicious region or important field for the VLM-B sheet."""
 
     label: str
     evidence_id: str
     code: str
     bbox: tuple[int, int, int, int]
+    field_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -134,11 +149,51 @@ def collect_review_crops(
     *,
     max_crops: int = _MAX_CROPS,
 ) -> list[ReviewCrop]:
-    """Clamp and deduplicate evidence bboxes into crop regions of the original image."""
+    """Collect clamped field and evidence bboxes into crop regions of the image.
+
+    Important field crops (amounts/date first, taken from
+    ``extraction.field_metadata``) come first and, when evidence crops also
+    exist, at most half of the budget goes to fields so suspicious detector
+    candidate regions remain visible to VLM-B. Boxes are clamped to image
+    dimensions and deduplicated.
+    """
     validate_rgb(rgb)
+    if max_crops <= 0:
+        return []
     height, width = rgb.shape[:2]
-    crops: list[ReviewCrop] = []
-    seen: set[tuple[int, int, int, int]] = set()
+    metadata = (
+        package.extraction.field_metadata
+        if package.extraction is not None
+        else {}
+    )
+    ordered_field_names = [
+        name for name in _FIELD_CROP_ORDER if name in metadata
+    ]
+    ordered_field_names.extend(
+        sorted(name for name in metadata if name not in _FIELD_CROP_ORDER)
+    )
+    field_candidates: list[ReviewCrop] = []
+    seen_field_boxes: set[tuple[int, int, int, int]] = set()
+    for field_name in ordered_field_names:
+        field = metadata[field_name]
+        if field.read_status is ReadStatus.MISSING:
+            continue
+        bbox = field.clamp_bbox_pixels(width, height)
+        if bbox is None or bbox in seen_field_boxes:
+            continue
+        seen_field_boxes.add(bbox)
+        field_candidates.append(
+            ReviewCrop(
+                label=f"field:{field_name}",
+                evidence_id=f"field:{field_name}",
+                code="FIELD_METADATA",
+                bbox=bbox,
+                field_name=field_name,
+            )
+        )
+
+    evidence_candidates: list[ReviewCrop] = []
+    seen_evidence_boxes: set[tuple[int, int, int, int]] = set()
     for item in package.classical_evidence:
         if item.bbox is None:
             continue
@@ -154,10 +209,10 @@ def collect_review_crops(
         if crop_width <= 0 or crop_height <= 0:
             continue
         clamped = (left, top, crop_width, crop_height)
-        if clamped in seen:
+        if clamped in seen_evidence_boxes:
             continue
-        seen.add(clamped)
-        crops.append(
+        seen_evidence_boxes.add(clamped)
+        evidence_candidates.append(
             ReviewCrop(
                 label=f"crop:{item.evidence_id}",
                 evidence_id=item.evidence_id,
@@ -165,9 +220,24 @@ def collect_review_crops(
                 bbox=clamped,
             )
         )
-        if len(crops) >= max_crops:
+
+    field_limit = (
+        max(1, max_crops // 2)
+        if field_candidates and evidence_candidates
+        else max_crops
+    )
+    selected = field_candidates[:field_limit]
+    if len(selected) >= max_crops:
+        return selected
+    seen_boxes = {crop.bbox for crop in selected}
+    for crop in evidence_candidates:
+        if crop.bbox in seen_boxes:
+            continue
+        selected.append(crop)
+        seen_boxes.add(crop.bbox)
+        if len(selected) >= max_crops:
             break
-    return crops
+    return selected
 
 
 def _decode_image(data: bytes) -> Image.Image | None:

@@ -212,6 +212,7 @@ def test_public_analysis_returns_only_public_result_and_internal_report(
     assert report["policy_version"] == "policy-v2"
     assert set(report["prompt_versions"]) == {
         "vlm_a_extraction",
+        "vlm_a_crop_reread",
         "vlm_b_review",
     }
     assert all(

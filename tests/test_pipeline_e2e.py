@@ -630,7 +630,12 @@ def test_pipeline_prepares_vlm_review_input_from_package_and_artifacts(
     assert Path(kwargs["heatmap_file"]).is_file()
     assert Path(kwargs["overlay_file"]).is_file()
     assert result.package is report.evidence_package
-    assert result.panels == ["original", "overlay", "heatmap"]
+    assert result.panels[:3] == ["original", "overlay", "heatmap"]
+    assert "field:payable_total" in result.panels
+    assert "crop:ev-pixel-resampling" in result.panels
+    assert [crop.field_name for crop in result.crops if crop.field_name] == [
+        "payable_total"
+    ]
     assert result.review_text == json.dumps(
         report.evidence_package.model_dump(mode="json"),
         ensure_ascii=False,
@@ -2262,6 +2267,7 @@ def test_pipeline_saves_source_document_metadata_and_can_opt_out(tmp_path: Path)
     assert report.policy_version == "policy-v2"
     assert set(report.prompt_versions) == {
         "vlm_a_extraction",
+        "vlm_a_crop_reread",
         "vlm_b_review",
     }
     assert all(len(value) == 12 for value in report.prompt_versions.values())
@@ -2284,3 +2290,211 @@ def test_pipeline_saves_source_document_metadata_and_can_opt_out(tmp_path: Path)
     )
     assert not (off_settings.artifacts_dir / "run-doc-off" / "document.jpg").exists()
     assert (off_settings.artifacts_dir / "run-doc-off" / "report.json").is_file()
+
+class _QueueScriptedClient(VLMClient):
+    is_mock = False
+
+    def __init__(self, responses: list[str | Exception]) -> None:
+        self.model = "queue-vlm"
+        self._responses = list(responses)
+        self.calls: list[dict[str, object]] = []
+
+    def complete(
+        self,
+        *,
+        image_bytes: bytes,
+        mime_type: str,
+        system_prompt: str,
+        user_prompt: str,
+    ) -> str:
+        index = len(self.calls)
+        if index >= len(self._responses):
+            raise AssertionError("unexpected extra VLM call")
+        self.calls.append(
+            {
+                "image_bytes": image_bytes,
+                "mime_type": mime_type,
+                "system_prompt": system_prompt,
+                "user_prompt": user_prompt,
+            }
+        )
+        item = self._responses[index]
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+
+def _contradiction_reread_payload() -> str:
+    return json.dumps(
+        {
+            "extraction": {
+                "vendor_name": "???????? ?????",
+                "issue_date_raw": "1405/09/27",
+                "items": [
+                    {
+                        "description": "??? ??????????",
+                        "quantity": "2",
+                        "unit_price": "125000.50",
+                        "line_total": "250001.00",
+                    }
+                ],
+                "subtotal": "250001.00",
+                "payable_total": "100000.00",
+                "stamps": [],
+                "handwritten": False,
+            },
+            "field_metadata": {
+                "payable_total": {
+                    "value_raw": "100000.00",
+                    "value_normalized": "100000.00",
+                    "bbox_normalized": [0.2, 0.7, 0.3, 0.1],
+                    "read_status": "READABLE",
+                    "lineage_id": "vlm-a-extraction",
+                },
+                "issue_date_raw": {
+                    "value_raw": "1405/09/27",
+                    "value_normalized": "1405/09/27",
+                    "bbox_normalized": [0.6, 0.1, 0.2, 0.1],
+                    "read_status": "AMBIGUOUS",
+                    "lineage_id": "vlm-a-extraction",
+                },
+            },
+        },
+        ensure_ascii=False,
+    )
+
+
+def test_conditional_crop_reread_adds_lineage_evidence_for_contradiction_and_ambiguity(
+    tmp_path: Path,
+) -> None:
+    issue_reply = json.dumps(
+        {
+            "value_raw": "1405/09/26",
+            "value_normalized": "1405/09/26",
+            "read_status": "READABLE",
+        },
+        ensure_ascii=False,
+    )
+    payable_reply = json.dumps(
+        {
+            "value_raw": "100000",
+            "value_normalized": "100000.00",
+            "read_status": "READABLE",
+        },
+        ensure_ascii=False,
+    )
+    client = _QueueScriptedClient(
+        [_contradiction_reread_payload(), issue_reply, payable_reply]
+    )
+    settings = _settings(tmp_path)
+
+    report = run_analysis(
+        AnalysisRequest(file_bytes=_invoice_image(), claim_id="CLM-REREAD"),
+        settings=settings,
+        client=client,
+        run_id="run-crop-reread",
+        today=TODAY,
+    )
+
+    assert report.layer3.status is LayerStatus.OK
+    assert report.layer3.extraction is not None
+    assert set(report.layer3.field_rereads) == {"issue_date_raw", "payable_total"}
+    issue_reread = report.layer3.field_rereads["issue_date_raw"]
+    assert issue_reread.lineage_id == "vlm-a-crop-reread"
+    assert issue_reread.bbox_normalized is None
+    assert issue_reread.read_status.value == "READABLE"
+    original_issue = report.layer3.extraction.field_metadata["issue_date_raw"]
+    assert original_issue.read_status.value == "AMBIGUOUS"
+    assert original_issue.value_raw == "1405/09/27"
+    assert report.layer4.findings
+
+    assert len(client.calls) == 3
+    assert client.calls[0]["mime_type"] == "image/jpeg"
+    assert client.calls[0]["image_bytes"] == _invoice_image()
+    assert [call["mime_type"] for call in client.calls[1:]] == [
+        "image/png",
+        "image/png",
+    ]
+    crop_sizes: list[tuple[int, int]] = []
+    for call in client.calls[1:]:
+        with Image.open(io.BytesIO(call["image_bytes"])) as crop:
+            crop_sizes.append(crop.size)
+    assert crop_sizes == [(72, 26), (108, 26)]
+
+    package = report.evidence_package
+    assert package is not None
+    reread_items = [
+        item
+        for item in package.classical_evidence
+        if item.source == "vlm_a_crop_reread"
+    ]
+    assert [item.evidence_id for item in reread_items] == [
+        "ev-l3-reread-1",
+        "ev-l3-reread-2",
+    ]
+    by_field = {item.raw_metrics["field"]: item for item in reread_items}
+    issue_item = by_field["issue_date_raw"]
+    assert issue_item.code == "L3_FIELD_REREAD_DISAGREEMENT"
+    assert issue_item.status is CheckStatus.FOUND
+    assert issue_item.severity is Severity.MEDIUM
+    assert issue_item.evidence_kind is EvidenceKind.VLM_EXTRACTION
+    assert issue_item.lineage_id == "vlm-a-crop-reread"
+    assert issue_item.independence_group == "vlm-a-crop-reread"
+    assert issue_item.verification_status is VerificationStatus.UNVERIFIED
+    assert issue_item.bbox == (216, 26, 72, 26)
+    assert issue_item.raw_metrics["reason"] == "ambiguous_read"
+    assert issue_item.raw_metrics["agrees"] is False
+    assert issue_item.raw_metrics["reread_value_normalized"] == "1405/09/26"
+    payable_item = by_field["payable_total"]
+    assert payable_item.code == "L3_FIELD_REREAD_AGREEMENT"
+    assert payable_item.status is CheckStatus.PASSED
+    assert payable_item.severity is Severity.INFO
+    assert payable_item.bbox == (72, 182, 108, 26)
+    assert payable_item.raw_metrics["reason"] == "financial_contradiction"
+    assert payable_item.raw_metrics["agrees"] is True
+    from fraudguard.policy import _is_strong_item
+
+    assert not any(_is_strong_item(item) for item in reread_items)
+    prompt_versions = report.prompt_versions
+    assert "vlm_a_crop_reread" in prompt_versions
+
+
+def test_conditional_crop_reread_failure_keeps_original_extraction(
+    tmp_path: Path,
+) -> None:
+    base_payload = json.loads(_payload())
+    base_payload["field_metadata"]["issue_date_raw"] = {
+        "value_raw": "1405/09/26",
+        "value_normalized": "1405/09/26",
+        "bbox_normalized": [0.6, 0.1, 0.2, 0.1],
+        "read_status": "AMBIGUOUS",
+        "lineage_id": "vlm-a-extraction",
+    }
+    client = _QueueScriptedClient(
+        [json.dumps(base_payload, ensure_ascii=False), VLMError("offline")]
+    )
+    settings = _settings(tmp_path)
+
+    report = run_analysis(
+        AnalysisRequest(file_bytes=_invoice_image(), claim_id="CLM-REREAD-FAIL"),
+        settings=settings,
+        client=client,
+        run_id="run-crop-reread-fail",
+        today=TODAY,
+    )
+
+    assert report.layer3.status is LayerStatus.OK
+    assert report.layer3.extraction is not None
+    assert report.layer3.field_rereads == {}
+    assert (
+        report.layer3.extraction.field_metadata["issue_date_raw"].read_status.value
+        == "AMBIGUOUS"
+    )
+    assert [call["mime_type"] for call in client.calls] == ["image/jpeg", "image/png"]
+    package = report.evidence_package
+    assert package is not None
+    assert not any(
+        item.source == "vlm_a_crop_reread" for item in package.classical_evidence
+    )
+    assert report.public_result is not None
+    assert report.internal_result is not None

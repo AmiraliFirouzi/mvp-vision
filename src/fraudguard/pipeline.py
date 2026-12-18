@@ -9,6 +9,7 @@ missing VLM configuration when mock mode is off) raise before side effects.
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import logging
 import re
@@ -16,6 +17,9 @@ import time
 import uuid
 from datetime import UTC, date, datetime
 from pathlib import Path
+
+import numpy as np
+from PIL import Image
 
 from fraudguard.archive import PhashArchive
 from fraudguard.config import Settings
@@ -41,6 +45,7 @@ from fraudguard.schemas import (
     EvidenceItem,
     EvidenceKind,
     EvidencePackage,
+    ExtractedField,
     Finding,
     Hotspot,
     InvoiceExtraction,
@@ -51,6 +56,7 @@ from fraudguard.schemas import (
     Layer4Report,
     LayerStatus,
     MetadataState,
+    ReadStatus,
     Severity,
     VerificationStatus,
 )
@@ -63,6 +69,7 @@ logger = logging.getLogger(__name__)
 
 _RUN_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
 _PLACEHOLDER_PHASH = "0" * 16
+_MAX_CONDITIONAL_REREADS = 3
 _MIME_TYPES = {"JPEG": "image/jpeg", "PNG": "image/png"}
 _SOURCE_DOCUMENT_EXTENSIONS = {"JPEG": "jpg", "PNG": "png"}
 _SEVERITY_RANK: dict[Severity, int] = {
@@ -464,6 +471,95 @@ def _evidence_item_from_finding(
     )
 
 
+def _encode_rgb_png(rgb: np.ndarray) -> bytes:
+    buffer = io.BytesIO()
+    Image.fromarray(rgb).save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def _append_reread_evidence(
+    classical_evidence: list[EvidenceItem],
+    *,
+    layer3: Layer3Report,
+    image_size: tuple[int, int] | None,
+) -> None:
+    """Add conditional crop re-reads as non-independent VLM-A evidence."""
+    if not layer3.field_rereads or layer3.extraction is None:
+        return
+    width, height = image_size if image_size is not None else (0, 0)
+    for index, field_name in enumerate(sorted(layer3.field_rereads), start=1):
+        reread = layer3.field_rereads[field_name]
+        original = layer3.extraction.field_metadata.get(field_name)
+        if original is None:
+            continue
+        agrees = layer3_vlm.field_values_agree(field_name, original, reread)
+        if original.read_status is ReadStatus.AMBIGUOUS:
+            reason = layer3_vlm.REREAD_REASON_AMBIGUOUS
+        elif original.read_status is ReadStatus.UNREADABLE:
+            reason = layer3_vlm.REREAD_REASON_UNREADABLE
+        else:
+            reason = layer3_vlm.REREAD_REASON_CONTRADICTION
+        bbox = (
+            original.clamp_bbox_pixels(width, height)
+            if image_size is not None
+            else None
+        )
+        raw_metrics: dict[str, object] = {
+            "field": field_name,
+            "reason": reason,
+            "agrees": agrees,
+            "original_read_status": original.read_status.value,
+            "reread_read_status": reread.read_status.value,
+            "lineage_id": reread.lineage_id,
+        }
+        if field_name not in layer3_vlm.PII_REREAD_FIELDS:
+            raw_metrics.update(
+                {
+                    "original_value_raw": original.value_raw,
+                    "original_value_normalized": original.value_normalized,
+                    "reread_value_raw": reread.value_raw,
+                    "reread_value_normalized": reread.value_normalized,
+                }
+            )
+        summary_fa = (
+            f"بازخوانی مشروط برش فیلد «{field_name}» با مقدار استخراج اولیه هم‌خوان بود "
+            "(تبار: vlm-a-crop-reread؛ شاهد مستقل نیست)."
+            if agrees
+            else (
+                f"بازخوانی مشروط برش فیلد «{field_name}» با مقدار استخراج اولیه ناهم‌خوان بود؛ "
+                "نیاز به بازبینی انسانی دارد (تبار: vlm-a-crop-reread؛ شاهد مستقل نیست)."
+            )
+        )
+        classical_evidence.append(
+            EvidenceItem(
+                evidence_id=f"ev-l3-reread-{index}",
+                source="vlm_a_crop_reread",
+                code=(
+                    "L3_FIELD_REREAD_AGREEMENT"
+                    if agrees
+                    else "L3_FIELD_REREAD_DISAGREEMENT"
+                ),
+                status=CheckStatus.PASSED if agrees else CheckStatus.FOUND,
+                severity=Severity.INFO if agrees else Severity.MEDIUM,
+                summary_fa=summary_fa,
+                raw_metrics=raw_metrics,
+                bbox=bbox,
+                image_artifact_path=None,
+                applicable=True,
+                applicability_reason_fa=None,
+                limitations_fa=(
+                    "بازخوانی با همان VLM-A روی برش فیلد انجام شده است؛ شاهد مستقل جدید "
+                    "نیست و باید با شواهد دیگر بررسی شود."
+                ),
+                evidence_kind=EvidenceKind.VLM_EXTRACTION,
+                lineage_id=reread.lineage_id,
+                independence_group=reread.lineage_id,
+                derived_from=[f"field_metadata.{field_name}"],
+                verification_status=VerificationStatus.UNVERIFIED,
+            )
+        )
+
+
 def build_evidence_package(
     *,
     analysis_id: str,
@@ -485,6 +581,9 @@ def build_evidence_package(
             classical_evidence.append(
                 _evidence_item_from_finding(finding, layer_index, layer2=layer2)
             )
+    _append_reread_evidence(
+        classical_evidence, layer3=layer3, image_size=image_size
+    )
     image_quality: dict[str, object] = {
         "blur_score": layer0.blur_score,
         "is_blurry": layer0.is_blurry,
@@ -692,6 +791,49 @@ def run_analysis(
         layer4 = Layer4Report(status=LayerStatus.ERROR)
     duration4 = _elapsed_ms(started)
 
+    reread_started = time.perf_counter()
+    if layer3.status is LayerStatus.OK and layer3.extraction is not None:
+        targets = layer3_vlm.crop_reread_targets(
+            layer3.extraction, layer4.audit_checks
+        )
+        field_rereads: dict[str, ExtractedField] = {}
+        for field_name, _reason in targets[:_MAX_CONDITIONAL_REREADS]:
+            field = layer3.extraction.field_metadata.get(field_name)
+            if field is None:
+                continue
+            bbox = field.clamp_bbox_pixels(info.width, info.height)
+            if bbox is None:
+                continue
+            x, y, w, h = bbox
+            try:
+                crop_png = _encode_rgb_png(rgb[y : y + h, x : x + w])
+            except Exception:
+                logger.exception(
+                    "conditional crop reread encode failed run_id=%s field=%s",
+                    run_id,
+                    field_name,
+                )
+                continue
+            reread = layer3_vlm.reread_field_crop(
+                crop_png,
+                client=vlm_a_client,
+                field_name=field_name,
+                trace=vlm_trace,
+            )
+            if reread is not None:
+                field_rereads[field_name] = reread
+        if field_rereads:
+            layer3 = layer3.model_copy(update={"field_rereads": field_rereads})
+        if targets:
+            logger.info(
+                "conditional crop reread run_id=%s targets=%d done=%d fields=%s",
+                run_id,
+                len(targets),
+                len(field_rereads),
+                ",".join(sorted(field_rereads)) or "-",
+            )
+    duration3 += _elapsed_ms(reread_started)
+
     durations = {
         "layer0": duration0,
         "layer1": duration1,
@@ -825,6 +967,7 @@ def run_analysis(
         vlm_review_mock=vlm_review_mock,
         prompt_versions={
             "vlm_a_extraction": layer3_vlm.SYSTEM_PROMPT_VERSION,
+            "vlm_a_crop_reread": layer3_vlm.CROP_REREAD_PROMPT_VERSION,
             "vlm_b_review": VLM_B_SYSTEM_PROMPT_VERSION,
         },
         policy_version=POLICY_VERSION,

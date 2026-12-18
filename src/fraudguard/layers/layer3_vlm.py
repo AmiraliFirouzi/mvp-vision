@@ -14,16 +14,21 @@ import json
 import logging
 import re
 import time
+from collections.abc import Sequence
 from decimal import Decimal
 from typing import Any
 
 from fraudguard.persian import parse_money
 from fraudguard.schemas import (
     VLM_A_LINEAGE_ID,
+    AuditCheck,
+    CheckStatus,
+    ExtractedField,
     Finding,
     InvoiceExtraction,
     Layer3Report,
     LayerStatus,
+    ReadStatus,
     Severity,
     StrictModel,
 )
@@ -33,6 +38,11 @@ logger = logging.getLogger(__name__)
 
 SCHEMA_REPAIR_LINEAGE_ID = "vlm-a-schema-repair"
 QUALITY_REPAIR_LINEAGE_ID = "vlm-a-quality-repair"
+CROP_REREAD_LINEAGE_ID = "vlm-a-crop-reread"
+REREAD_REASON_AMBIGUOUS = "ambiguous_read"
+REREAD_REASON_UNREADABLE = "unreadable_read"
+REREAD_REASON_CONTRADICTION = "financial_contradiction"
+PII_REREAD_FIELDS = frozenset({"holder_name", "national_id_raw", "invoice_number"})
 
 SYSTEM_PROMPT = """تو فقط استخراج‌کنندهٔ دقیق اطلاعات اسناد بیمه هستی؛ نه بازرس جعل، نه تحلیل‌گر بصری
 و نه تایپیست اصلاح‌گر. تصویر سند را فقط برای خواندن و استخراج ساختاریافتهٔ متن و ارقام بررسی کن
@@ -156,6 +166,22 @@ SYSTEM_PROMPT = """تو فقط استخراج‌کنندهٔ دقیق اطلاع
   الگوریتم دیگری به تو داده نشده است و نباید فرض کنی ناحیه‌ای مشکوک است یا ویرایشی رخ داده.
 - خروجی فقط JSON معتبر با دو کلید extraction و field_metadata باشد."""
 
+CROP_REREAD_SYSTEM_PROMPT = """تو فقط یک برش دقیق از یک فیلد مهم سند بیمه را می‌خوانی؛ نه بازرس جعل،
+نه تحلیل‌گر بصری و نه تحلیل‌گر کل سند. فقط مقدار همان فیلد را از روی همین برش استخراج کن و فقط یک
+شیء JSON معتبر با کلیدهای value_raw، value_normalized و read_status برگردان؛ هیچ کلید یا متن
+دیگری ننویس.
+
+قواعد:
+- هر رقم را دقیقاً همان‌طور که چاپ یا دست‌کاری شده بخوان؛ اگر رقمی ناقص یا ناخوانا است، آن را کامل
+  یا حدس نزن.
+- هیچ محاسبه، جمع، تفریق، ضرب یا تقسیم انجام نده و هیچ تحلیلی دربارهٔ اصالت یا جعل نده.
+- value_raw مقدار خام خوانده‌شده از برش (یا null) و value_normalized مقدار نرمال‌شده (یا null) است؛
+  اگر مقدار خوانا نیست یا در برش وجود ندارد، مقدار را null بگذار.
+- read_status یکی از این چهار مقدار است: READABLE (مطمئن خوانده شد)، AMBIGUOUS (بین چند خوانش
+  تردید است)، UNREADABLE (وجود دارد ولی خوانا نیست)، MISSING (در این برش وجود ندارد).
+- فقط بر اساس مشاهدات واقعی خودت از همین برش پاسخ بده؛ هیچ فرض یا دانش بیرونی دربارهٔ مقدار درست
+  به کار نبر."""
+
 _CODE_FENCE = re.compile(r"^```(?:json)?\s*(.*?)\s*```$", re.DOTALL | re.IGNORECASE)
 _MAX_ERROR_CHARS = 300
 _ITEM_MONEY_FIELDS = (
@@ -197,9 +223,36 @@ class _VLMResponse(StrictModel):
     extraction: InvoiceExtraction
 
 
+class _CropRereadResponse(StrictModel):
+    """VLM-A conditional crop re-read response contract (extraction only)."""
+
+    value_raw: str | None = None
+    value_normalized: str | None = None
+    read_status: ReadStatus
+
+
+_FIELD_ROLE_LABELS_FA: dict[str, str] = {
+    "holder_name": "نام صاحب سند/بیمار",
+    "national_id_raw": "کد ملی/شناسه ملی",
+    "invoice_number": "شماره فاکتور",
+    "issue_date_raw": "تاریخ صدور سند",
+    "subtotal": "جمع اقلام",
+    "discount": "تخفیف",
+    "tax_and_fees": "مالیات/حق سرویس/تعرفه",
+    "insurance_share": "سهم سازمان بیمه‌گر",
+    "patient_copay": "سهم بیمار/بیمه‌شده",
+    "non_covered_total": "مبلغ غیر بیمه‌ای/خارج از تعهد",
+    "payable_total": "مبلغ قابل پرداخت/مبلغ کل",
+    "declared_total": "جمع کل چاپ‌شده روی سند",
+}
+_SOURCE_FIELD_PATTERN = re.compile(r"^(?:extraction\.)?([A-Za-z_][A-Za-z0-9_]*)$")
+
 _DOC_TOLERANCE_MIN = Decimal("100")
 _DOC_TOLERANCE_RATE = Decimal("0.005")
 SYSTEM_PROMPT_VERSION = hashlib.sha256(SYSTEM_PROMPT.encode("utf-8")).hexdigest()[:12]
+CROP_REREAD_PROMPT_VERSION = hashlib.sha256(
+    CROP_REREAD_SYSTEM_PROMPT.encode("utf-8")
+).hexdigest()[:12]
 
 
 def _within_doc_tolerance(diff: Decimal, reference: Decimal) -> bool:
@@ -638,3 +691,210 @@ def _parse_response(text: str, *, lineage_id: str) -> _VLMResponse:
     payload = json.loads(_strip_code_fence(text))
     normalized = _normalize_response_payload(payload, lineage_id=lineage_id)
     return _VLMResponse.model_validate(normalized)
+
+
+def _ordered_field_names(metadata: dict[str, ExtractedField]) -> list[str]:
+    ordered = [name for name in IMPORTANT_FIELD_NAMES if name in metadata]
+    ordered.extend(sorted(name for name in metadata if name not in IMPORTANT_FIELD_NAMES))
+    return ordered
+
+
+def _source_field_name(source: str) -> str | None:
+    match = _SOURCE_FIELD_PATTERN.fullmatch(source.strip())
+    return match.group(1) if match else None
+
+
+def crop_reread_targets(
+    extraction: InvoiceExtraction | None,
+    audit_checks: Sequence[AuditCheck],
+) -> list[tuple[str, str]]:
+    """Select fields needing a conditional crop re-read (plan §6.4).
+
+    Targets are fields whose VLM-A read status is ``AMBIGUOUS`` or ``UNREADABLE``
+    or that are referenced by a ``FOUND`` layer-4 audit check, and that have a
+    valid normalized bbox to crop. The original extraction is never modified.
+    """
+    if extraction is None or not extraction.field_metadata:
+        return []
+    metadata = extraction.field_metadata
+    targets: list[tuple[str, str]] = []
+    targeted: set[str] = set()
+    for name in _ordered_field_names(metadata):
+        field = metadata[name]
+        if field.bbox_normalized is None:
+            continue
+        if field.read_status is ReadStatus.AMBIGUOUS:
+            targets.append((name, REREAD_REASON_AMBIGUOUS))
+            targeted.add(name)
+        elif field.read_status is ReadStatus.UNREADABLE:
+            targets.append((name, REREAD_REASON_UNREADABLE))
+            targeted.add(name)
+    contradiction_names: set[str] = set()
+    for check in audit_checks:
+        if check.status is not CheckStatus.FOUND:
+            continue
+        for source in check.source_fields:
+            name = _source_field_name(source)
+            if name is None or name not in metadata:
+                continue
+            field = metadata[name]
+            if field.bbox_normalized is None or field.read_status is ReadStatus.MISSING:
+                continue
+            contradiction_names.add(name)
+    for name in _ordered_field_names(metadata):
+        if name in contradiction_names and name not in targeted:
+            targets.append((name, REREAD_REASON_CONTRADICTION))
+            targeted.add(name)
+    return targets
+
+
+def _canonical_field_value(field_name: str, field: ExtractedField) -> object:
+    raw = field.value_normalized
+    if raw is None or not raw.strip():
+        raw = field.value_raw
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    if not text:
+        return None
+    if field_name in _EXTRACTION_MONEY_FIELDS:
+        parsed = parse_money(text)
+        if parsed is not None:
+            return ("money", parsed)
+    return ("text", text)
+
+
+def field_values_agree(
+    field_name: str, first: ExtractedField, second: ExtractedField
+) -> bool:
+    """Compare two readings of one field without trusting formatting differences."""
+    return _canonical_field_value(field_name, first) == _canonical_field_value(
+        field_name, second
+    )
+
+
+def _build_crop_reread_user_prompt(field_name: str) -> str:
+    label = _FIELD_ROLE_LABELS_FA.get(field_name, "فیلد مهم سند")
+    return (
+        f"این تصویر یک برش دقیق از فیلد «{field_name}» ({label}) در سند بیمه است. "
+        "فقط مقدار همین فیلد را از روی همین برش بخوان و فقط یک شیء JSON معتبر با کلیدهای "
+        "value_raw، value_normalized و read_status برگردان؛ هیچ متن یا کلید دیگری ننویس. "
+        "هیچ عددی را محاسبه، کامل یا حدس نزن و هیچ تحلیل جعل یا نظر بصری نده؛ اگر مقدار "
+        "خوانا نیست یا در برش وجود ندارد، مقدار را null و read_status مناسب بگذار."
+    )
+
+
+def _build_crop_reread_repair_prompt(
+    base_prompt: str, previous: str, error: ValueError
+) -> str:
+    summary = " ".join(str(error).split())[:_MAX_ERROR_CHARS]
+    return (
+        f"{base_prompt}\n\n"
+        "پاسخ قبلی تو JSON معتبر مطابق ساختار خواسته‌شده نبود.\n"
+        f"خلاصه خطا: {summary}\n"
+        f"پاسخ قبلی:\n{previous}\n\n"
+        "فقط یک شیء JSON معتبر با کلیدهای value_raw، value_normalized و read_status "
+        "برگردان؛ هیچ متن اضافه‌ای ننویس."
+    )
+
+
+def _normalize_crop_reread_payload(payload: object) -> object:
+    if not isinstance(payload, dict):
+        return payload
+    normalized = dict(payload)
+    normalized["value_raw"] = _string_or_none(normalized.get("value_raw"))
+    normalized["value_normalized"] = _string_or_none(
+        normalized.get("value_normalized")
+    )
+    return normalized
+
+
+def _parse_crop_reread_response(text: str) -> _CropRereadResponse:
+    payload = json.loads(_strip_code_fence(text))
+    if not isinstance(payload, dict):
+        raise ValueError("crop reread response must be a JSON object")
+    return _CropRereadResponse.model_validate(
+        _normalize_crop_reread_payload(payload)
+    )
+
+
+def reread_field_crop(
+    crop_png: bytes,
+    *,
+    client: VLMClient,
+    field_name: str,
+    mime_type: str = "image/png",
+    trace: list[dict[str, object]] | None = None,
+) -> ExtractedField | None:
+    """Re-read one field crop with VLM-A; server assigns the reread lineage.
+
+    At most one schema repair request is attempted; any client/schema failure
+    returns ``None`` so the pipeline keeps the original extraction untouched.
+    The returned field is never treated as independent evidence.
+    """
+    if not crop_png:
+        raise ValueError("crop_png must not be empty")
+    if not isinstance(field_name, str) or not field_name.strip():
+        raise ValueError("field_name must not be blank")
+    normalized_name = field_name.strip()
+    trace_response = normalized_name not in PII_REREAD_FIELDS
+    user_prompt = _build_crop_reread_user_prompt(normalized_name)
+    parsed: _CropRereadResponse | None = None
+    try:
+        raw = client.complete(
+            image_bytes=crop_png,
+            mime_type=mime_type,
+            system_prompt=CROP_REREAD_SYSTEM_PROMPT,
+            user_prompt=user_prompt,
+        )
+    except VLMError as exc:
+        _trace_call(trace, "crop_reread", client, error=exc)
+        logger.warning("VLM crop reread failed (%s): %s", client.model, exc)
+        return None
+    _trace_call(trace, "crop_reread", client, response=raw if trace_response else None)
+    try:
+        parsed = _parse_crop_reread_response(raw)
+    except ValueError as exc:
+        logger.warning(
+            "VLM crop reread response invalid (%s): %s; requesting one repair",
+            client.model,
+            exc,
+        )
+        repair_prompt = _build_crop_reread_repair_prompt(user_prompt, raw, exc)
+        try:
+            raw_retry = client.complete(
+                image_bytes=crop_png,
+                mime_type=mime_type,
+                system_prompt=CROP_REREAD_SYSTEM_PROMPT,
+                user_prompt=repair_prompt,
+            )
+        except VLMError as retry_exc:
+            _trace_call(trace, "crop_reread_repair", client, error=retry_exc)
+            logger.error(
+                "VLM crop reread repair request failed (%s): %s",
+                client.model,
+                retry_exc,
+            )
+            return None
+        _trace_call(
+            trace,
+            "crop_reread_repair",
+            client,
+            response=raw_retry if trace_response else None,
+        )
+        try:
+            parsed = _parse_crop_reread_response(raw_retry)
+        except ValueError as retry_exc:
+            logger.error(
+                "VLM crop reread response still invalid (%s): %s",
+                client.model,
+                retry_exc,
+            )
+            return None
+    return ExtractedField(
+        value_raw=parsed.value_raw,
+        value_normalized=parsed.value_normalized,
+        bbox_normalized=None,
+        read_status=parsed.read_status,
+        lineage_id=CROP_REREAD_LINEAGE_ID,
+    )

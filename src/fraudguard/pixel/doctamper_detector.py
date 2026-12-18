@@ -14,7 +14,9 @@ The output is never a fraud probability and never affects fusion/policy:
 ``score=0.0`` and a zero heatmap keep the detector auxiliary. Every failure
 (missing model/worker, unsupported non-JPEG input, worker crash, timeout,
 invalid JSON/mask) degrades softly to ``applicable=False`` with a Persian
-reason and a limitation note.
+reason and a limitation note; layer 2 maps execution failures (worker crash,
+timeout, invalid output) to ``CheckStatus.ERROR`` while disabled, unsupported
+format and missing configuration stay ``CheckStatus.NOT_APPLICABLE``.
 """
 
 from __future__ import annotations
@@ -242,11 +244,13 @@ class DocTamperDetector(BasePixelForensicsDetector):
         metrics: dict[str, Any],
         *,
         worker_error: str | None = None,
+        failed: bool = False,
     ) -> PixelForensicsResult:
         height, width = rgb.shape[:2]
         if worker_error:
             metrics["worker_error"] = _truncate(worker_error)
         metrics["applicable"] = False
+        metrics["execution_failed"] = bool(failed)
         return PixelForensicsResult(
             method=self.name,
             score=0.0,
@@ -335,6 +339,7 @@ class DocTamperDetector(BasePixelForensicsDetector):
                         WORKER_FAILED_REASON_FA,
                         metrics,
                         worker_error=detail,
+                        failed=True,
                     )
                 if payload.get("applicable") is not True:
                     error = str(payload.get("error") or "worker reported not applicable")
@@ -344,6 +349,7 @@ class DocTamperDetector(BasePixelForensicsDetector):
                         WORKER_NOT_APPLICABLE_REASON_FA,
                         metrics,
                         worker_error=error,
+                        failed=True,
                     )
                 if completed.returncode != 0:
                     detail = completed.stderr or f"exit={completed.returncode}"
@@ -352,6 +358,7 @@ class DocTamperDetector(BasePixelForensicsDetector):
                         WORKER_FAILED_REASON_FA,
                         metrics,
                         worker_error=detail,
+                        failed=True,
                     )
                 mask_name = payload.get("mask_file", "mask.png")
                 if (
@@ -361,19 +368,31 @@ class DocTamperDetector(BasePixelForensicsDetector):
                     or not mask_name.lower().endswith(".png")
                 ):
                     return self._not_applicable(
-                        rgb, INVALID_OUTPUT_REASON_FA, metrics, worker_error="bad mask_file"
+                        rgb,
+                        INVALID_OUTPUT_REASON_FA,
+                        metrics,
+                        worker_error="bad mask_file",
+                        failed=True,
                     )
                 mask_file = output_dir / mask_name
                 if not mask_file.is_file():
                     return self._not_applicable(
-                        rgb, INVALID_OUTPUT_REASON_FA, metrics, worker_error="missing mask file"
+                        rgb,
+                        INVALID_OUTPUT_REASON_FA,
+                        metrics,
+                        worker_error="missing mask file",
+                        failed=True,
                     )
                 try:
                     with Image.open(mask_file) as mask_image:
                         mask_array = np.asarray(mask_image.convert("L"))
                 except Exception as exc:
                     return self._not_applicable(
-                        rgb, INVALID_OUTPUT_REASON_FA, metrics, worker_error=str(exc)
+                        rgb,
+                        INVALID_OUTPUT_REASON_FA,
+                        metrics,
+                        worker_error=str(exc),
+                        failed=True,
                     )
                 if mask_array.shape != (height, width):
                     return self._not_applicable(
@@ -383,6 +402,7 @@ class DocTamperDetector(BasePixelForensicsDetector):
                         worker_error=(
                             f"mask shape {mask_array.shape} != image {(height, width)}"
                         ),
+                        failed=True,
                     )
                 binary = (mask_array > 127).astype(np.uint8)
                 stats = _mask_statistics(
@@ -435,7 +455,11 @@ class DocTamperDetector(BasePixelForensicsDetector):
         except subprocess.TimeoutExpired:
             logger.warning("doctamper worker timed out after %.2fs", self.timeout_seconds)
             return self._not_applicable(
-                rgb, TIMEOUT_REASON_FA, metrics, worker_error=f"timeout>{self.timeout_seconds}s"
+                rgb,
+                TIMEOUT_REASON_FA,
+                metrics,
+                worker_error=f"timeout>{self.timeout_seconds}s",
+                failed=True,
             )
         except Exception as exc:
             logger.warning(
@@ -448,4 +472,5 @@ class DocTamperDetector(BasePixelForensicsDetector):
                 WORKER_FAILED_REASON_FA,
                 metrics,
                 worker_error=f"{type(exc).__name__}: {exc}",
+                failed=True,
             )
