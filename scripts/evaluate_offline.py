@@ -15,7 +15,11 @@ import json
 import sys
 from pathlib import Path
 
-from fraudguard.offline_eval import collect_image_paths, evaluate_inputs
+from fraudguard.offline_eval import (
+    ROBUSTNESS_VARIANTS,
+    collect_image_paths,
+    evaluate_inputs,
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -36,6 +40,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Optional JSON output path; prints to stdout when omitted.",
     )
+    parser.add_argument(
+        "--robustness",
+        action="store_true",
+        help="Also evaluate jpeg_q60 and downscale_half variants per image.",
+    )
     return parser
 
 
@@ -45,7 +54,8 @@ def main(argv: list[str] | None = None) -> int:
     if not paths:
         print("No jpg/jpeg/png images found in inputs.", file=sys.stderr)
         return 2
-    result = evaluate_inputs(args.inputs)
+    variants = ROBUSTNESS_VARIANTS if args.robustness else ("orig",)
+    result = evaluate_inputs(args.inputs, variants=variants)
     text = json.dumps(result, ensure_ascii=False, indent=2)
     if args.output is not None:
         try:

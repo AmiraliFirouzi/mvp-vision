@@ -8,12 +8,15 @@ claim and does not change any thresholds or detector behavior.
 
 from __future__ import annotations
 
+import io
 import tempfile
 import time
 from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
+
+from PIL import Image
 
 from fraudguard.archive import PhashArchive
 from fraudguard.config import Settings
@@ -24,10 +27,36 @@ from fraudguard.pixel.line_consistency import analyze_document_lines
 
 IMAGE_SUFFIXES = frozenset({".jpg", ".jpeg", ".png"})
 SCHEMA_VERSION = 1
+SUPPORTED_VARIANTS: tuple[str, ...] = ("orig", "jpeg_q60", "downscale_half")
+ROBUSTNESS_VARIANTS: tuple[str, ...] = SUPPORTED_VARIANTS
 DIAGNOSTIC_NOTE = (
     "Offline classical diagnostic only (no VLM/OCR, no ground truth): "
     "no accuracy claim; does not tune thresholds or detectors."
 )
+
+
+def apply_variant(raw: bytes, variant: str) -> bytes:
+    """Apply a deterministic diagnostic transform (no thresholds/decisions)."""
+    if variant not in SUPPORTED_VARIANTS:
+        raise ValueError(f"unsupported variant: {variant}")
+    if variant == "orig":
+        return raw
+    try:
+        with Image.open(io.BytesIO(raw)) as image:
+            rgb = image.convert("RGB")
+            if variant == "jpeg_q60":
+                buffer = io.BytesIO()
+                rgb.save(buffer, format="JPEG", quality=60)
+                return buffer.getvalue()
+            width = max(1, rgb.width // 2)
+            height = max(1, rgb.height // 2)
+            resized = rgb.resize((width, height), Image.Resampling.LANCZOS)
+            buffer = io.BytesIO()
+            resized.save(buffer, format="PNG")
+            return buffer.getvalue()
+    except Exception as exc:
+        raise ValueError(f"cannot apply variant {variant}: {exc}") from exc
+    raise ValueError(f"unsupported variant: {variant}")  # pragma: no cover
 
 
 def collect_image_paths(inputs: Sequence[Path | str]) -> list[Path]:
@@ -66,15 +95,18 @@ def _evaluate_one(
     index: int,
     settings: Settings,
     archive: PhashArchive,
+    variant: str = "orig",
 ) -> dict[str, Any]:
     record: dict[str, Any] = {
         "file": path.name,
         "path": str(path),
+        "variant": variant,
         "errors": [],
         "durations_ms": {},
     }
     try:
         raw = path.read_bytes()
+        raw = apply_variant(raw, variant)
         record["size_bytes"] = len(raw)
         image_info, rgb = load_image(raw, settings)
     except Exception as exc:  # noqa: BLE001 - diagnostic should continue per file
@@ -90,7 +122,7 @@ def _evaluate_one(
             rgb,
             archive,
             settings,
-            doc_id=f"eval-{index:04d}",
+            doc_id=f"eval-{variant}-{index:04d}",
             filename=path.name,
             record=True,
         )
@@ -127,7 +159,7 @@ def _evaluate_one(
         layer2 = layer2_pixel.analyze(
             rgb,
             settings,
-            run_id=f"eval-{index:04d}",
+            run_id=f"eval-{variant}-{index:04d}",
             image_format=image_info.format,
             source_bytes=raw,
         )
@@ -242,8 +274,26 @@ def _aggregate(records: Sequence[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def evaluate_inputs(inputs: Sequence[Path | str]) -> dict[str, Any]:
-    """Evaluate local image files/directories offline and return JSON-safe report."""
+def evaluate_inputs(
+    inputs: Sequence[Path | str],
+    *,
+    variants: Sequence[str] = ("orig",),
+) -> dict[str, Any]:
+    """Evaluate local image files/directories offline and return JSON-safe report.
+
+    ``variants`` may add deterministic robustness transforms (``jpeg_q60``,
+    ``downscale_half``). Originals share one temp archive (duplicate baseline);
+    each transformed record uses its own empty temp archive so it cannot match
+    the original or another variant as a duplicate.
+    """
+    if not variants:
+        raise ValueError("variants must not be empty")
+    normalized_variants: list[str] = []
+    for variant in variants:
+        if variant not in SUPPORTED_VARIANTS:
+            raise ValueError(f"unsupported variant: {variant}")
+        if variant not in normalized_variants:
+            normalized_variants.append(variant)
     paths = collect_image_paths(inputs)
     with tempfile.TemporaryDirectory(prefix="fraudguard-offline-eval-") as tmp:
         root = Path(tmp)
@@ -252,20 +302,38 @@ def evaluate_inputs(inputs: Sequence[Path | str]) -> dict[str, Any]:
             artifacts_dir=root / "artifacts",
             archive_path=root / "archive.json",
         )
-        archive = PhashArchive(settings.archive_path)
-        records = [
-            _evaluate_one(
-                path,
-                index=index,
-                settings=settings,
-                archive=archive,
-            )
-            for index, path in enumerate(paths, start=1)
-        ]
+        records: list[dict[str, Any]] = []
+        for variant in normalized_variants:
+            if variant == "orig":
+                archive = PhashArchive(settings.archive_path)
+                for index, path in enumerate(paths, start=1):
+                    records.append(
+                        _evaluate_one(
+                            path,
+                            index=index,
+                            settings=settings,
+                            archive=archive,
+                            variant=variant,
+                        )
+                    )
+            else:
+                for index, path in enumerate(paths, start=1):
+                    archive_path = root / f"archive-{variant}-{index:04d}.json"
+                    archive = PhashArchive(archive_path)
+                    records.append(
+                        _evaluate_one(
+                            path,
+                            index=index,
+                            settings=settings,
+                            archive=archive,
+                            variant=variant,
+                        )
+                    )
     return {
         "schema_version": SCHEMA_VERSION,
         "mode": "offline_classical_diagnostic",
         "note": DIAGNOSTIC_NOTE,
+        "variants": normalized_variants,
         "summary": _aggregate(records),
         "files": records,
     }
