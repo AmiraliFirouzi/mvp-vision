@@ -261,9 +261,11 @@ def test_clean_analysis_builds_evidence_package_and_persists_masked_copy(
         "erasure",
         "residual_stats",
         "color_channels",
+        "copy_move",
     }
     assert report.layer2.detector_scores["residual_stats"] == 0.0
     assert report.layer2.detector_scores["color_channels"] == 0.0
+    assert report.layer2.detector_scores["copy_move"] == 0.0
     assert package.image_quality["heatmap_path"] == report.layer2.heatmap_path
     assert package.image_quality["overlay_path"] == report.layer2.overlay_path
     assert package.image_quality["width"] == 360
@@ -283,6 +285,7 @@ def test_clean_analysis_builds_evidence_package_and_persists_masked_copy(
         "pixel_erasure",
         "pixel_residual_stats",
         "pixel_color_channels",
+        "pixel_copy_move",
     }
     for item in pixel_items:
         assert item.limitations_fa

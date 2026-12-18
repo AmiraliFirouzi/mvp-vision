@@ -12,6 +12,7 @@ import numpy as np
 from fraudguard.config import Settings
 from fraudguard.pixel.base import BasePixelForensicsDetector, validate_rgb
 from fraudguard.pixel.color import ColorChannelDetector
+from fraudguard.pixel.copy_move import CopyMoveDetector
 from fraudguard.pixel.ela import ELADetector
 from fraudguard.pixel.fusion import fuse
 from fraudguard.pixel.inpaint import DocumentErasureDetector
@@ -66,6 +67,7 @@ def analyze(
             DocumentErasureDetector(),
             LocalResidualStatisticsDetector(),
             ColorChannelDetector(),
+            CopyMoveDetector(),
         ]
     )
     auxiliary_methods = {
@@ -181,6 +183,50 @@ def _detector_evidence_item(
     if auxiliary:
         valid_blocks = result.raw_metrics.get("blocks_valid", 0)
         total_blocks = result.raw_metrics.get("blocks_total", 0)
+        if method == "copy_move":
+            clusters = result.raw_metrics.get("suspicious_clusters") or []
+            if clusters:
+                top = clusters[0]
+                summary_fa = (
+                    f"روش copy_move {len(clusters)} خوشهٔ Copy-Move مشکوک یافت "
+                    f"(inlier: {top.get('inlier_count', 0)}، "
+                    f"مبدأ {top.get('source_bbox')}، مقصد {top.get('target_bbox')}، "
+                    f"نوع ناحیه: {top.get('source_region_type_fa', '-')} ← "
+                    f"{top.get('target_region_type_fa', '-')})؛ "
+                    "کمکی برای تفسیر VLM-B و نه آستانهٔ قطعی جعل."
+                )
+                return EvidenceItem(
+                    evidence_id=f"ev-pixel-{method}",
+                    source=f"pixel_{method}",
+                    code=f"L2_DETECTOR_{method.upper()}",
+                    status=CheckStatus.FOUND,
+                    severity=Severity.MEDIUM,
+                    summary_fa=summary_fa,
+                    raw_metrics=raw_metrics,
+                    image_artifact_path=None,
+                    applicable=True,
+                    applicability_reason_fa=None,
+                    limitations_fa=limitations,
+                )
+            summary_fa = (
+                f"روش copy_move خوشهٔ Copy-Move مشکوکی پیدا نکرد "
+                f"(ویژگی‌های استخراج‌شده: {result.raw_metrics.get('keypoints', 0)}، "
+                f"تطبیق‌های نزدیک‌زدایی‌شده: "
+                f"{result.raw_metrics.get('matches_after_near_filter', 0)})."
+            )
+            return EvidenceItem(
+                evidence_id=f"ev-pixel-{method}",
+                source=f"pixel_{method}",
+                code=f"L2_DETECTOR_{method.upper()}",
+                status=CheckStatus.PASSED,
+                severity=Severity.INFO,
+                summary_fa=summary_fa,
+                raw_metrics=raw_metrics,
+                image_artifact_path=None,
+                applicable=True,
+                applicability_reason_fa=None,
+                limitations_fa=limitations,
+            )
         if method == "color_channels":
             excluded = result.raw_metrics.get("blocks_excluded")
             colored = (

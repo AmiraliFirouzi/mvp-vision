@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from fraudguard.config import Settings
 from fraudguard.layers.layer2_pixel import analyze
@@ -105,6 +105,7 @@ def test_layer2_detector_evidence_records_limitations_and_applicability(
         "pixel_erasure",
         "pixel_residual_stats",
         "pixel_color_channels",
+        "pixel_copy_move",
     }
     for method, item in items.items():
         short = method.removeprefix("pixel_")
@@ -117,7 +118,7 @@ def test_layer2_detector_evidence_records_limitations_and_applicability(
             CheckStatus.FOUND,
             CheckStatus.NOT_APPLICABLE,
         }
-        if method == "pixel_color_channels":
+        if method in {"pixel_color_channels", "pixel_copy_move"}:
             assert item.applicable is False
             assert item.applicability_reason_fa
         else:
@@ -126,6 +127,19 @@ def test_layer2_detector_evidence_records_limitations_and_applicability(
     assert color_item.status is CheckStatus.NOT_APPLICABLE
     assert color_item.raw_metrics["blocks_valid"] == 0
     assert color_item.raw_metrics["blocks_excluded"]["low_ink"] == 12
+    copy_item = items["pixel_copy_move"]
+    assert copy_item.status is CheckStatus.NOT_APPLICABLE
+    assert copy_item.raw_metrics["keypoints"] < 20
+    assert copy_item.raw_metrics["suspicious_clusters"] == []
+    assert set(copy_item.raw_metrics["rejected_counts"]) == {
+        "too_few_matches",
+        "too_few_inliers",
+        "implausible_transform",
+        "small_or_collinear",
+        "natural_repetition",
+        "weak_patch_similarity",
+        "near_or_self",
+    }
     residual_stats = items["pixel_residual_stats"]
     assert residual_stats.status is CheckStatus.PASSED
     assert residual_stats.severity is Severity.INFO
@@ -156,6 +170,7 @@ def test_layer2_flat_digital_image_marks_srm_and_erasure_not_applicable(
         "pixel_erasure",
         "pixel_residual_stats",
         "pixel_color_channels",
+        "pixel_copy_move",
     ):
         item = items[source]
         assert item.status is CheckStatus.NOT_APPLICABLE
@@ -172,6 +187,7 @@ def test_layer2_flat_digital_image_marks_srm_and_erasure_not_applicable(
     assert report.detector_scores["erasure"] == 0.0
     assert report.detector_scores["residual_stats"] == 0.0
     assert report.detector_scores["color_channels"] == 0.0
+    assert report.detector_scores["copy_move"] == 0.0
     assert report.hotspots == []
 
 
@@ -275,6 +291,48 @@ def test_layer2_auxiliary_summaries_are_distinct_and_explain_high_srm_score(
     assert "آستانهٔ hotspot پیدا نشد" in srm_item.summary_fa
 
 
+def test_layer2_copy_move_evidence_reports_cluster_as_medium_auxiliary(
+    tmp_path: Path,
+) -> None:
+    rng = np.random.default_rng(4)
+    base = (235 + rng.normal(0, 4, size=(260, 340, 3))).clip(0, 255).astype(np.uint8)
+    image = Image.fromarray(base)
+    draw = ImageDraw.Draw(image)
+    draw.rectangle([15, 15, 150, 90], outline=(20, 20, 20), width=3)
+    for index in range(5):
+        draw.line(
+            [(20, 25 + index * 12), (140, 22 + index * 12)],
+            fill=(30, 30, 60),
+            width=3,
+        )
+    draw.text((28, 48), "INVOICE 90210-XY", fill=(10, 10, 10))
+    draw.ellipse([80, 30, 115, 65], outline=(180, 20, 20), width=3)
+    base_rgb = np.asarray(image, dtype=np.uint8)
+    copied = base_rgb.copy()
+    copied[150:225, 190:325] = base_rgb[15:90, 15:150]
+    settings = Settings(_env_file=None, artifacts_dir=tmp_path / "artifacts")
+
+    report = analyze(
+        copied, settings, run_id="copy-move-evidence", image_format="PNG"
+    )
+
+    item = next(
+        evidence
+        for evidence in report.detector_evidence
+        if evidence.source == "pixel_copy_move"
+    )
+    assert item.status is CheckStatus.FOUND
+    assert item.severity is Severity.MEDIUM
+    assert item.applicable is True
+    assert item.image_artifact_path is None
+    assert item.raw_metrics["score"] == 0.0
+    assert report.detector_scores["copy_move"] == 0.0
+    assert item.raw_metrics["suspicious_clusters"]
+    assert "Copy-Move" in item.summary_fa
+    assert "inlier" in item.summary_fa
+    assert "آستانهٔ قطعی جعل" in item.summary_fa
+
+
 def test_layer2_found_detector_evidence_carries_hotspot_bbox(tmp_path: Path) -> None:
     settings = Settings(artifacts_dir=tmp_path / "artifacts")
 
@@ -307,10 +365,12 @@ def test_layer2_clean_image_produces_no_hotspots(tmp_path: Path) -> None:
         "erasure",
         "residual_stats",
         "color_channels",
+        "copy_move",
     }
     assert all(0.0 <= score <= 100.0 for score in report.detector_scores.values())
     assert report.detector_scores["residual_stats"] == 0.0
     assert report.detector_scores["color_channels"] == 0.0
+    assert report.detector_scores["copy_move"] == 0.0
     assert report.heatmap_path == "artifacts/clean_run/heatmap.png"
     assert report.overlay_path == "artifacts/clean_run/overlay.png"
     assert not Path(report.heatmap_path).is_absolute()
