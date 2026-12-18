@@ -17,16 +17,25 @@ from fraudguard.imaging import UnreadableImageError
 from fraudguard.logs import LOG_FILE_NAME, configure_logging, read_log_tail, register_secret
 from fraudguard.persian import format_money_fa, parse_money, to_persian_digits
 from fraudguard.pipeline import run_analysis
+from fraudguard.policy import PUBLIC_MESSAGES_FA
 from fraudguard.report import finding_location_fa, humanize_identifiers_fa
 from fraudguard.schemas import (
     AnalysisReport,
     AnalysisRequest,
+    AnalysisStatus,
     ArchiveEntry,
+    CheckStatus,
     Decision,
+    DocumentType,
+    EvidencePackage,
     Finding,
+    InternalPriority,
+    InternalVerdict,
     Layer1Report,
     LayerStatus,
     MetadataState,
+    PublicStatus,
+    ReviewAssessment,
     RiskLevel,
     Severity,
 )
@@ -35,15 +44,15 @@ logger = logging.getLogger("fraudguard.app")
 
 APP_TITLE = "سامانه هیبریدی تشخیص جعل و ممیزی فاکتور بیمه"
 DECISION_SUPPORT_LABEL = "ابزار کمک‌تصمیم"
-APP_TAGLINE = (
-    "ترکیب شواهد قطعی، جرم‌شناسی تصویر و تحلیل معنایی؛ خروجی فقط پیشنهاد است "
-    "و تصمیم نهایی با بازبین انسانی است."
-)
+APP_TAGLINE = "ارسال فاکتور، مشاهدهٔ نتیجهٔ اولیه و بررسی گزارش در یک داشبورد ساده."
 VAZIRMATN_CDN = (
     "https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css"
 )
-TAB_EXPERT = "کارشناس"
-TAB_LAB = "آزمایشگاه"
+TAB_UPLOAD = "ثبت و پیگیری سند"
+TAB_REVIEW = "بررسی کارشناس"
+TAB_TECHNICAL = "جزئیات فنی و لاگ‌ها"
+TAB_EXPERT = TAB_REVIEW
+TAB_LAB = TAB_TECHNICAL
 SOURCE_UPLOAD = "بارگذاری فایل"
 SOURCE_SAMPLE = "انتخاب نمونه"
 SAMPLES_DIR = Path("samples")
@@ -106,16 +115,108 @@ _STATUS_LABELS: dict[LayerStatus, str] = {
     LayerStatus.ERROR: "خطا",
     LayerStatus.SKIPPED: "ردشده",
 }
+_PUBLIC_STATUS_LABELS: dict[PublicStatus, str] = {
+    PublicStatus.RESUBMIT_REQUIRED: "نیاز به تصویر واضح‌تر",
+    PublicStatus.UNDER_REVIEW: "در حال بررسی",
+    PublicStatus.NO_SIGNIFICANT_SIGNAL: "بدون نشانهٔ قابل توجه",
+    PublicStatus.TEMPORARILY_UNAVAILABLE: "موقتاً در دسترس نیست",
+}
+_PUBLIC_STATUS_TONES: dict[PublicStatus, str] = {
+    PublicStatus.RESUBMIT_REQUIRED: "warn",
+    PublicStatus.UNDER_REVIEW: "review",
+    PublicStatus.NO_SIGNIFICANT_SIGNAL: "ok",
+    PublicStatus.TEMPORARILY_UNAVAILABLE: "muted",
+}
+_PUBLIC_STATUS_NEXT_STEPS: dict[PublicStatus, str] = {
+    PublicStatus.RESUBMIT_REQUIRED: "لطفاً تصویر واضح‌تری از کل سند بارگذاری کنید.",
+    PublicStatus.UNDER_REVIEW: "نیازی به ارسال مجدد نیست؛ نتیجه پس از بررسی کارشناس اعلام می‌شود.",
+    PublicStatus.NO_SIGNIFICANT_SIGNAL: "در بررسی اولیه نشانهٔ قابل توجهی مشاهده نشد.",
+    PublicStatus.TEMPORARILY_UNAVAILABLE: "لطفاً چند دقیقهٔ دیگر دوباره تلاش کنید.",
+}
+_INTERNAL_VERDICT_LABELS: dict[InternalVerdict, str] = {
+    InternalVerdict.NO_SIGNIFICANT_SIGNAL: "بدون نشانهٔ قابل توجه",
+    InternalVerdict.SUSPICIOUS: "مشکوک",
+    InternalVerdict.HIGH_SUSPICION: "مشکوک شدید",
+    InternalVerdict.INCONCLUSIVE: "نامشخص",
+    InternalVerdict.ANALYSIS_FAILED: "تحلیل ناموفق",
+}
+_PRIORITY_LABELS: dict[InternalPriority, str] = {
+    InternalPriority.LOW: "کم",
+    InternalPriority.MEDIUM: "متوسط",
+    InternalPriority.HIGH: "بالا",
+    InternalPriority.CRITICAL: "بحرانی",
+}
+_ANALYSIS_STATUS_LABELS: dict[AnalysisStatus, str] = {
+    AnalysisStatus.COMPLETE: "کامل",
+    AnalysisStatus.PARTIAL: "ناقص",
+    AnalysisStatus.INSUFFICIENT: "ناکافی",
+    AnalysisStatus.FAILED: "ناموفق",
+}
+_REVIEW_ASSESSMENT_LABELS: dict[ReviewAssessment, str] = {
+    ReviewAssessment.NO_SIGNIFICANT_SIGNAL: "بدون نشانهٔ قابل توجه",
+    ReviewAssessment.SUSPICIOUS: "مشکوک",
+    ReviewAssessment.HIGH_SUSPICION: "مشکوک شدید",
+    ReviewAssessment.INCONCLUSIVE: "نامشخص",
+}
+_CHECK_STATUS_LABELS: dict[CheckStatus, str] = {
+    CheckStatus.PASSED: "بدون یافته",
+    CheckStatus.FOUND: "یافته",
+    CheckStatus.ERROR: "خطا",
+    CheckStatus.SKIPPED: "ردشده",
+    CheckStatus.NOT_APPLICABLE: "قابل اجرا نبود",
+}
+_DOCUMENT_TYPE_LABELS: dict[DocumentType, str] = {
+    DocumentType.MEDICAL_PRESCRIPTION: "نسخه پزشکی",
+    DocumentType.HOSPITAL_BILL: "صورتحساب بیمارستان",
+    DocumentType.MEDICAL_CERTIFICATE: "گواهی پزشکی",
+    DocumentType.AUTO_REPAIR: "فاکتور تعمیرگاه",
+    DocumentType.POLICE_REPORT: "گزارش پلیس",
+    DocumentType.GENERAL_INVOICE: "فاکتور عمومی",
+    DocumentType.UNKNOWN: "نامشخص",
+}
+_SOURCE_LABELS: dict[str, str] = {
+    "pixel_ela": "ELA (فشرده‌سازی)",
+    "pixel_srm": "SRM (نویز باقی‌مانده)",
+    "pixel_erasure": "پاک‌کن/وصلهٔ سفید",
+    "pixel_residual_stats": "آمار باقی‌مانده",
+    "pixel_color_channels": "رنگ جوهر",
+    "pixel_copy_move": "کپی-جابه‌جایی",
+    "pixel_resampling": "بازنمونه‌گیری",
+    "pixel_doctamper": "DocTamper/DTD",
+    "quality": "کیفیت تصویر",
+    "metadata": "متادیتا",
+    "typography": "تایپوگرافی نام",
+    "digit_scripts": "خط ارقام",
+    "vlm_visual": "یافتهٔ بصری VLM-A",
+    "vlm_extraction": "استخراج VLM-A",
+    "audit": "ممیزی ریاضی/تاریخ",
+}
+_DETECTOR_LABELS: dict[str, tuple[str, bool]] = {
+    "ela": ("ELA (فشرده‌سازی)", False),
+    "srm": ("SRM (نویز باقی‌مانده)", False),
+    "erasure": ("پاک‌کن/وصلهٔ سفید", False),
+    "residual_stats": ("آمار باقی‌مانده", True),
+    "color_channels": ("رنگ جوهر", True),
+    "copy_move": ("کپی-جابه‌جایی", True),
+    "resampling": ("بازنمونه‌گیری", True),
+    "doctamper": ("DocTamper/DTD", True),
+}
 
 _CSS_BODY = """
 :root {
-    --fg-bg: #070d1a;
-    --fg-surface: rgba(17, 28, 51, 0.86);
-    --fg-border: rgba(148, 163, 184, 0.18);
-    --fg-text: #e2e8f0;
-    --fg-muted: #94a3b8;
+    --fg-bg: #070d18;
+    --fg-bg-soft: #0b1424;
+    --fg-surface: #101c31;
+    --fg-surface-2: #14233d;
+    --fg-border: rgba(148, 163, 184, 0.16);
+    --fg-border-strong: rgba(148, 163, 184, 0.3);
+    --fg-text: #e6edf7;
+    --fg-muted: #9fb0c8;
     --fg-accent: #38bdf8;
     --fg-accent-2: #818cf8;
+    --fg-ok: #34d399;
+    --fg-warn: #fbbf24;
+    --fg-bad: #f87171;
 }
 
 html, body, .stApp {
@@ -147,8 +248,7 @@ code, pre {
 
 .stApp {
     background:
-        radial-gradient(1100px 520px at 88% -12%, rgba(56, 189, 248, 0.16), transparent 62%),
-        radial-gradient(900px 460px at 8% -4%, rgba(129, 140, 248, 0.14), transparent 58%),
+        radial-gradient(900px 420px at 92% -10%, rgba(56, 189, 248, 0.12), transparent 70%),
         var(--fg-bg);
     color: var(--fg-text);
 }
@@ -158,163 +258,181 @@ code, pre {
 }
 
 .block-container {
-    max-width: 1280px;
-    padding-top: 1.4rem;
-    padding-bottom: 3rem;
+    max-width: 1220px;
+    padding-top: 1.15rem;
+    padding-bottom: 2.6rem;
 }
 
+/* Header */
 .fg-hero {
-    position: relative;
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 1.25rem;
+    gap: 1rem;
     border: 1px solid var(--fg-border);
-    border-radius: 22px;
-    padding: 1.5rem 1.75rem;
-    margin-bottom: 1.1rem;
-    background:
-        radial-gradient(520px 220px at 88% 0%, rgba(56, 189, 248, 0.2), transparent 70%),
-        linear-gradient(135deg, #101c37 0%, #0b1428 55%, #141b3d 100%);
-    box-shadow: 0 22px 50px rgba(2, 6, 23, 0.45);
-    overflow: hidden;
+    border-radius: 18px;
+    padding: 1.25rem 1.5rem;
+    margin-bottom: 0.8rem;
+    background: linear-gradient(135deg, rgba(16, 31, 55, 0.95), rgba(10, 20, 38, 0.95));
+    box-shadow: 0 14px 34px rgba(2, 6, 23, 0.3);
 }
 
 .fg-hero-main {
-    max-width: 720px;
+    max-width: 780px;
 }
 
 .fg-badge {
     display: inline-flex;
     align-items: center;
     gap: 0.4rem;
-    padding: 0.2rem 0.7rem;
+    padding: 0.18rem 0.7rem;
     border-radius: 999px;
-    border: 1px solid rgba(56, 189, 248, 0.55);
-    background: rgba(56, 189, 248, 0.12);
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    background: rgba(56, 189, 248, 0.1);
     color: #7dd3fc;
-    font-size: 0.78rem;
+    font-size: 0.76rem;
     font-weight: 700;
-    margin-bottom: 0.65rem;
+    margin-bottom: 0.55rem;
 }
 
 .fg-badge::before {
     content: "";
-    width: 7px;
-    height: 7px;
+    width: 6px;
+    height: 6px;
     border-radius: 50%;
-    background: #38bdf8;
-    box-shadow: 0 0 12px #38bdf8;
+    background: var(--fg-accent);
 }
 
 .fg-hero h1 {
-    font-size: clamp(1.35rem, 2.2vw, 1.8rem);
+    font-size: clamp(1.3rem, 2vw, 1.7rem);
     line-height: 1.6;
-    margin: 0 0 0.4rem 0;
+    margin: 0 0 0.3rem 0;
     color: #f8fafc;
     font-weight: 800;
 }
 
 .fg-hero p {
     margin: 0;
-    color: #cbd5e1;
-    font-size: 0.93rem;
-    line-height: 1.9;
+    color: var(--fg-muted);
+    font-size: 0.9rem;
+    line-height: 1.85;
 }
 
-.fg-hero-side {
-    display: grid;
-    gap: 0.5rem;
-    min-width: 240px;
-}
-
-.fg-hero-chip {
+/* Mode notice */
+.fg-mode-note {
     display: flex;
     align-items: center;
     gap: 0.55rem;
-    padding: 0.5rem 0.8rem;
-    border-radius: 12px;
     border: 1px solid var(--fg-border);
-    background: rgba(8, 15, 30, 0.55);
-    color: #dbeafe;
-    font-size: 0.8rem;
+    border-radius: 12px;
+    background: rgba(13, 24, 43, 0.65);
+    color: var(--fg-muted);
+    padding: 0.55rem 0.9rem;
+    font-size: 0.82rem;
     line-height: 1.7;
+    margin-bottom: 0.9rem;
 }
 
-.fg-chip-icon {
-    width: 22px;
-    height: 22px;
+.fg-mode-dot {
+    width: 8px;
+    height: 8px;
     flex: 0 0 auto;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: 8px;
-    background: rgba(56, 189, 248, 0.16);
-    color: #7dd3fc;
-    font-weight: 700;
-    font-size: 0.78rem;
+    border-radius: 50%;
+    background: var(--fg-ok);
 }
 
+.fg-mode-warn {
+    border-color: rgba(251, 191, 36, 0.35);
+    color: #fde68a;
+}
+
+.fg-mode-warn .fg-mode-dot {
+    background: var(--fg-warn);
+}
+
+/* Tabs */
 .stTabs [data-baseweb="tab-list"] {
     direction: rtl;
-    gap: 0.4rem;
-    width: fit-content;
-    padding: 0.35rem;
-    border-radius: 14px;
-    border: 1px solid var(--fg-border);
-    background: rgba(11, 20, 38, 0.75);
-    margin-bottom: 0.5rem;
+    gap: 0.35rem;
+    width: 100%;
+    padding: 0 0 0.6rem 0;
+    margin-bottom: 1rem;
+    border-bottom: 1px solid var(--fg-border);
+    background: transparent;
 }
 
 .stTabs [data-baseweb="tab"] {
     height: auto;
-    padding: 0.5rem 1.35rem;
+    padding: 0.55rem 1rem;
     border-radius: 10px;
+    border: 1px solid transparent;
     color: var(--fg-muted);
     font-weight: 700;
+    font-size: 0.92rem;
     background: transparent;
+}
+
+.stTabs [data-baseweb="tab"]:hover {
+    color: var(--fg-text);
+    background: rgba(148, 163, 184, 0.07);
 }
 
 .stTabs [aria-selected="true"] {
     color: #f8fafc !important;
-    background: linear-gradient(135deg, rgba(56, 189, 248, 0.26), rgba(129, 140, 248, 0.26));
-    box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.35);
+    background: rgba(56, 189, 248, 0.12);
+    border-color: rgba(56, 189, 248, 0.3);
 }
 
 .stTabs [data-baseweb="tab-highlight"], .stTabs [data-baseweb="tab-border"] {
     display: none;
 }
 
+/* Streamlit containers and inputs */
 [data-testid="stVerticalBlockBorderWrapper"] {
     border: 1px solid var(--fg-border) !important;
-    border-radius: 20px !important;
-    background: linear-gradient(180deg, rgba(17, 28, 51, 0.9), rgba(10, 18, 35, 0.92)) !important;
-    box-shadow: 0 18px 42px rgba(2, 6, 23, 0.3);
+    border-radius: 16px !important;
+    background: var(--fg-surface) !important;
+    box-shadow: 0 10px 28px rgba(2, 6, 23, 0.22);
+    padding: 0.35rem 0.25rem;
 }
 
 [data-testid="stFileUploaderDropzone"] {
-    border: 1px dashed rgba(56, 189, 248, 0.4);
-    border-radius: 14px;
-    background: rgba(8, 15, 30, 0.55);
+    border: 1px dashed rgba(56, 189, 248, 0.45);
+    border-radius: 12px;
+    background: rgba(8, 15, 30, 0.5);
+    padding: 1rem;
+}
+
+[data-testid="stFileUploaderDropzone"] button {
+    border-radius: 9px;
+    border: 1px solid var(--fg-border-strong);
+    background: rgba(148, 163, 184, 0.12);
+    color: var(--fg-text);
+}
+
+[data-testid="stTextInput"] input, [data-testid="stSelectbox"] > div > div {
+    direction: rtl;
+    border-radius: 10px !important;
+    border-color: var(--fg-border) !important;
+    background: rgba(8, 15, 30, 0.55) !important;
+    color: var(--fg-text) !important;
 }
 
 .stButton > button[kind="primary"],
 .stButton > button[data-testid="stBaseButton-primary"] {
-    background: linear-gradient(135deg, #0ea5e9, #6366f1);
+    background: linear-gradient(135deg, #0ea5e9, #4f7df3);
     border: none;
-    border-radius: 12px;
+    border-radius: 11px;
     color: #ffffff;
     font-weight: 800;
-    padding: 0.55rem 1.2rem;
-    box-shadow: 0 14px 30px rgba(14, 165, 233, 0.28);
+    padding: 0.62rem 1.2rem;
+    box-shadow: 0 10px 24px rgba(14, 165, 233, 0.24);
 }
 
 .stButton > button[kind="primary"]:hover,
 .stButton > button[data-testid="stBaseButton-primary"]:hover {
-    filter: brightness(1.07);
+    filter: brightness(1.06);
     transform: translateY(-1px);
-    box-shadow: 0 18px 36px rgba(99, 102, 241, 0.34);
 }
 
 .stButton > button:disabled {
@@ -329,22 +447,34 @@ code, pre {
 }
 
 [data-testid="stRadio"] [role="radiogroup"] label {
-    padding: 0.4rem 0.85rem;
+    padding: 0.35rem 0.85rem;
     border-radius: 999px;
     border: 1px solid var(--fg-border);
     background: rgba(8, 15, 30, 0.45);
 }
 
 [data-testid="stRadio"] [role="radiogroup"] label:has(input:checked) {
-    border-color: rgba(56, 189, 248, 0.7);
-    background: rgba(56, 189, 248, 0.14);
+    border-color: rgba(56, 189, 248, 0.65);
+    background: rgba(56, 189, 248, 0.13);
+}
+
+[data-testid="stExpander"] details {
+    border: 1px solid var(--fg-border) !important;
+    border-radius: 12px !important;
+    background: rgba(13, 24, 43, 0.55) !important;
+}
+
+[data-testid="stExpander"] summary {
+    font-weight: 700;
+    color: var(--fg-text);
 }
 
 [data-testid="stImage"] img {
-    border-radius: 14px;
+    border-radius: 12px;
     border: 1px solid var(--fg-border);
 }
 
+/* Typography and headings */
 .fg-panel-title {
     font-size: 1.05rem;
     font-weight: 800;
@@ -356,7 +486,7 @@ code, pre {
     display: flex;
     align-items: center;
     gap: 0.5rem;
-    font-size: 1.02rem;
+    font-size: 1rem;
     font-weight: 800;
     color: #f1f5f9;
     margin: 1.35rem 0 0.65rem 0;
@@ -364,411 +494,348 @@ code, pre {
 
 .fg-section-title::before {
     content: "";
-    width: 4px;
-    height: 1.05rem;
+    width: 3px;
+    height: 1rem;
     border-radius: 999px;
-    background: linear-gradient(180deg, #38bdf8, #818cf8);
+    background: var(--fg-accent);
 }
 
 .fg-subsection-title {
-    font-size: 0.85rem;
+    font-size: 0.84rem;
     font-weight: 700;
     color: var(--fg-muted);
     margin: 0.8rem 0 0.4rem 0;
 }
 
-.fg-empty {
-    border: 1px dashed rgba(148, 163, 184, 0.3);
-    border-radius: 20px;
-    padding: 2rem 1.5rem;
-    text-align: center;
-    background: rgba(11, 20, 38, 0.5);
-    margin-top: 1rem;
-}
-
-.fg-empty-icon {
-    width: 52px;
-    height: 52px;
-    margin: 0 auto 0.75rem auto;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 1.6rem;
-    border-radius: 16px;
-    background: rgba(56, 189, 248, 0.12);
-    border: 1px solid rgba(56, 189, 248, 0.3);
-}
-
-.fg-empty-title {
-    font-weight: 800;
-    color: #f8fafc;
-    margin-bottom: 0.35rem;
-}
-
-.fg-empty-text {
+.fg-panel-lead {
     color: var(--fg-muted);
-    font-size: 0.9rem;
-    line-height: 1.9;
-    max-width: 640px;
-    margin: 0 auto;
+    font-size: 0.86rem;
+    line-height: 1.8;
+    margin: -0.2rem 0 0.8rem 0;
 }
 
-.fg-empty-inline {
-    border: 1px dashed rgba(148, 163, 184, 0.25);
-    border-radius: 12px;
-    padding: 0.85rem 1rem;
-    color: var(--fg-muted);
-    font-size: 0.88rem;
-    background: rgba(11, 20, 38, 0.45);
-}
-
-.fg-empty-ok {
-    border-color: rgba(34, 197, 94, 0.35);
-    color: #86efac;
-    background: rgba(34, 197, 94, 0.08);
-}
-
-.fg-result-bar {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-    margin: 0.85rem 0 0.7rem 0;
-}
-
-.fg-mini-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.35rem;
-    padding: 0.28rem 0.7rem;
-    border-radius: 999px;
-    border: 1px solid var(--fg-border);
-    background: rgba(15, 23, 42, 0.65);
-    color: #cbd5e1;
-    font-size: 0.78rem;
-    max-width: 100%;
-    overflow-wrap: anywhere;
-}
-
-.fg-mini-chip b {
-    color: #f8fafc;
-}
-
-.fg-mini-chip-accent {
-    border-color: rgba(56, 189, 248, 0.5);
-    background: rgba(56, 189, 248, 0.12);
-    color: #7dd3fc;
-    font-weight: 700;
-}
-
+/* Result / decision card */
 .fg-card {
-    position: relative;
     border: 1px solid var(--fg-border);
-    border-radius: 20px;
-    padding: 1.3rem 1.5rem;
-    margin: 0.6rem 0 0.9rem 0;
-    background: linear-gradient(135deg, rgba(17, 28, 51, 0.95), rgba(10, 18, 35, 0.95));
-    box-shadow: 0 20px 46px rgba(2, 6, 23, 0.38);
-    overflow: hidden;
-}
-
-.fg-card::before {
-    content: "";
-    position: absolute;
-    inset: 0 0 auto 0;
-    height: 4px;
-    background: var(--fg-accent, #38bdf8);
+    border-radius: 16px;
+    background: var(--fg-surface);
+    padding: 1.15rem 1.25rem;
 }
 
 .fg-result-card {
+    --fg-accent: var(--fg-accent);
     display: grid;
-    grid-template-columns: 1.45fr 1fr;
-    gap: 1.4rem;
+    grid-template-columns: minmax(0, 1fr) 220px;
+    gap: 1.25rem;
     align-items: center;
+    border-right: 4px solid var(--fg-accent);
+    margin-bottom: 0.9rem;
 }
+
+.fg-decision-approve { --fg-accent: var(--fg-ok); }
+.fg-decision-review { --fg-accent: var(--fg-warn); }
+.fg-decision-reject { --fg-accent: var(--fg-bad); }
+.fg-decision-inspect { --fg-accent: #fb923c; }
 
 .fg-card-label {
     color: var(--fg-muted);
-    font-size: 0.82rem;
-    letter-spacing: 0.02em;
+    font-size: 0.78rem;
+    font-weight: 700;
+    margin-bottom: 0.25rem;
 }
 
 .fg-decision {
-    font-size: clamp(1.55rem, 2.4vw, 2rem);
-    font-weight: 900;
+    font-size: 1.65rem;
+    font-weight: 800;
     line-height: 1.5;
-    margin: 0.1rem 0 0.6rem 0;
-    color: var(--fg-accent, #e2e8f0);
+    color: #f8fafc;
 }
-
-.fg-decision-approve { --fg-accent: #22c55e; --fg-accent-soft: rgba(34, 197, 94, 0.14); }
-.fg-decision-review { --fg-accent: #f59e0b; --fg-accent-soft: rgba(245, 158, 11, 0.14); }
-.fg-decision-reject { --fg-accent: #fb7185; --fg-accent-soft: rgba(251, 113, 133, 0.14); }
-.fg-decision-inspect { --fg-accent: #c084fc; --fg-accent-soft: rgba(192, 132, 252, 0.14); }
 
 .fg-pill-row {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.5rem;
+    gap: 0.45rem;
+    margin-top: 0.65rem;
 }
 
 .fg-pill {
     display: inline-flex;
     align-items: center;
-    gap: 0.3rem;
-    padding: 0.28rem 0.7rem;
+    gap: 0.25rem;
+    padding: 0.22rem 0.65rem;
     border-radius: 999px;
     border: 1px solid var(--fg-border);
-    background: rgba(15, 23, 42, 0.6);
-    color: #e2e8f0;
-    font-size: 0.8rem;
+    background: rgba(8, 15, 30, 0.45);
+    color: #dbe7f5;
+    font-size: 0.78rem;
 }
 
-.fg-risk-low { border-color: rgba(34, 197, 94, 0.45); color: #86efac; }
-.fg-risk-medium { border-color: rgba(245, 158, 11, 0.45); color: #fcd34d; }
-.fg-risk-high { border-color: rgba(251, 113, 133, 0.45); color: #fda4af; }
-.fg-risk-critical { border-color: rgba(192, 132, 252, 0.5); color: #d8b4fe; }
+.fg-risk-high, .fg-risk-critical {
+    border-color: rgba(248, 113, 113, 0.35);
+    color: #fecaca;
+}
+
+.fg-risk-medium {
+    border-color: rgba(251, 191, 36, 0.35);
+    color: #fde68a;
+}
 
 .fg-score-box {
-    border-radius: 16px;
     border: 1px solid var(--fg-border);
-    background: var(--fg-accent-soft, rgba(56, 189, 248, 0.12));
-    padding: 0.9rem 1.1rem;
-    text-align: center;
+    border-radius: 14px;
+    background: rgba(8, 15, 30, 0.45);
+    padding: 0.85rem 0.95rem;
 }
 
 .fg-score-label {
     color: var(--fg-muted);
-    font-size: 0.78rem;
+    font-size: 0.76rem;
+    font-weight: 700;
 }
 
 .fg-score-value {
-    font-size: 2.2rem;
-    font-weight: 900;
+    font-size: 1.55rem;
+    font-weight: 800;
     color: #f8fafc;
-    line-height: 1.35;
+    margin: 0.15rem 0 0.45rem 0;
 }
 
 .fg-score-value span {
-    font-size: 0.85rem;
+    font-size: 0.78rem;
     font-weight: 600;
     color: var(--fg-muted);
 }
 
 .fg-score-track {
-    height: 8px;
+    height: 7px;
     border-radius: 999px;
     background: rgba(148, 163, 184, 0.18);
     overflow: hidden;
-    margin-top: 0.35rem;
 }
 
 .fg-score-fill {
     height: 100%;
     border-radius: 999px;
-    background: linear-gradient(90deg, var(--fg-accent, #38bdf8), #38bdf8);
+    background: var(--fg-accent);
 }
 
 .fg-card-note {
     grid-column: 1 / -1;
+    border-top: 1px solid var(--fg-border);
+    padding-top: 0.65rem;
     color: var(--fg-muted);
     font-size: 0.78rem;
-    margin-top: 0.1rem;
+}
+
+/* Result bar and stats */
+.fg-result-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    margin: 0.2rem 0 0.9rem 0;
+}
+
+.fg-mini-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.25rem 0.65rem;
+    border-radius: 999px;
+    border: 1px solid var(--fg-border);
+    background: rgba(13, 24, 43, 0.65);
+    color: var(--fg-muted);
+    font-size: 0.76rem;
+}
+
+.fg-mini-chip b {
+    color: var(--fg-text);
+}
+
+.fg-mini-chip-accent {
+    border-color: rgba(56, 189, 248, 0.35);
+    color: #7dd3fc;
 }
 
 .fg-stats-grid {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 0.75rem;
-    margin: 0.2rem 0 0.4rem 0;
+    margin-bottom: 0.9rem;
 }
 
 .fg-stat {
     border: 1px solid var(--fg-border);
     border-radius: 14px;
-    padding: 0.75rem 0.95rem;
-    background: rgba(15, 23, 42, 0.55);
+    background: var(--fg-surface);
+    padding: 0.8rem 0.95rem;
 }
 
 .fg-stat-label {
     color: var(--fg-muted);
-    font-size: 0.75rem;
-    margin-bottom: 0.2rem;
+    font-size: 0.76rem;
+    font-weight: 700;
 }
 
 .fg-stat-value {
-    font-size: 1.02rem;
+    font-size: 1rem;
     font-weight: 800;
     color: #f8fafc;
-    line-height: 1.6;
-    overflow-wrap: anywhere;
+    margin: 0.15rem 0;
 }
 
 .fg-stat-hint {
     color: var(--fg-muted);
     font-size: 0.72rem;
-    margin-top: 0.15rem;
 }
 
-.fg-report {
-    background: rgba(8, 15, 30, 0.72);
-    border: 1px solid var(--fg-border);
-    border-right: 3px solid rgba(56, 189, 248, 0.6);
-    border-radius: 14px;
-    padding: 1rem 1.2rem;
-    white-space: pre-wrap;
-    line-height: 2.05;
-    font-size: 0.92rem;
-    color: #e2e8f0;
-}
-
+/* Findings */
 .fg-finding {
     border: 1px solid var(--fg-border);
-    border-right: 5px solid #38bdf8;
-    border-radius: 14px;
-    padding: 0.75rem 1rem;
+    border-right: 4px solid var(--fg-muted);
+    border-radius: 13px;
+    background: var(--fg-surface);
+    padding: 0.9rem 1rem;
     margin-bottom: 0.6rem;
-    background: rgba(15, 23, 42, 0.6);
 }
 
-.fg-sev-info { border-right-color: #38bdf8; }
-.fg-sev-low { border-right-color: #22c55e; }
-.fg-sev-medium { border-right-color: #f59e0b; }
-.fg-sev-high { border-right-color: #fb7185; }
-.fg-sev-critical { border-right-color: #ef4444; background: rgba(127, 29, 29, 0.28); }
+.fg-sev-info { border-right-color: #64748b; }
+.fg-sev-low { border-right-color: #38bdf8; }
+.fg-sev-medium { border-right-color: var(--fg-warn); }
+.fg-sev-high { border-right-color: #fb923c; }
+.fg-sev-critical { border-right-color: var(--fg-bad); }
 
 .fg-finding-meta {
     display: flex;
     flex-wrap: wrap;
-    justify-content: space-between;
-    gap: 0.5rem;
+    gap: 0.55rem;
     color: var(--fg-muted);
-    font-size: 0.76rem;
+    font-size: 0.74rem;
     margin-bottom: 0.3rem;
 }
 
 .fg-finding-code {
-    font-family: Consolas, "Courier New", monospace !important;
     direction: ltr;
     unicode-bidi: embed;
-    color: #7dd3fc;
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 0.7rem;
+    padding: 0.05rem 0.35rem;
+    border-radius: 5px;
+    background: rgba(148, 163, 184, 0.12);
 }
 
 .fg-finding-title {
+    font-size: 0.96rem;
     font-weight: 800;
-    color: #f8fafc;
-    margin-bottom: 0.2rem;
-    line-height: 1.8;
+    color: #f1f5f9;
 }
 
 .fg-finding-detail {
-    color: #cbd5e1;
-    font-size: 0.87rem;
-    line-height: 1.95;
+    color: #cbd7e8;
+    font-size: 0.85rem;
+    line-height: 1.85;
+    margin-top: 0.2rem;
 }
 
 .fg-finding-location {
-    color: #94a3b8;
-    font-size: 0.8rem;
-    line-height: 1.8;
-    margin-top: 0.25rem;
+    display: inline-block;
+    margin-top: 0.45rem;
+    padding: 0.15rem 0.55rem;
+    border-radius: 999px;
+    background: rgba(56, 189, 248, 0.08);
+    border: 1px solid rgba(56, 189, 248, 0.18);
+    color: #93c5fd;
+    font-size: 0.75rem;
 }
 
-.fg-table-wrap {
+/* Report text */
+.fg-report {
+    white-space: pre-line;
     border: 1px solid var(--fg-border);
     border-radius: 14px;
+    background: var(--fg-surface);
+    padding: 1rem 1.1rem;
+    color: #d7e2f1;
+    font-size: 0.88rem;
+    line-height: 1.95;
+}
+
+/* Tables */
+.fg-table-wrap {
     overflow-x: auto;
-    background: rgba(8, 15, 30, 0.55);
-    margin-bottom: 0.35rem;
+    border: 1px solid var(--fg-border);
+    border-radius: 13px;
+    background: var(--fg-surface);
+    margin-bottom: 0.7rem;
 }
 
 .fg-table {
     width: 100%;
     border-collapse: collapse;
-    font-size: 0.85rem;
+    font-size: 0.82rem;
 }
 
 .fg-table th {
-    text-align: right;
-    padding: 0.6rem 0.8rem;
-    color: #cbd5e1;
+    background: rgba(8, 15, 30, 0.55);
+    color: var(--fg-muted);
     font-weight: 700;
-    background: rgba(30, 41, 59, 0.55);
+    padding: 0.6rem 0.75rem;
+    text-align: right;
     border-bottom: 1px solid var(--fg-border);
     white-space: nowrap;
 }
 
 .fg-table td {
-    padding: 0.55rem 0.8rem;
-    color: #e2e8f0;
-    border-bottom: 1px solid rgba(148, 163, 184, 0.1);
+    padding: 0.55rem 0.75rem;
+    text-align: right;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.09);
+    color: #d7e2f1;
     vertical-align: top;
-    overflow-wrap: anywhere;
 }
 
 .fg-table tr:last-child td {
     border-bottom: none;
 }
 
+.fg-empty-inline {
+    border: 1px dashed var(--fg-border-strong);
+    border-radius: 12px;
+    padding: 0.75rem 0.9rem;
+    color: var(--fg-muted);
+    font-size: 0.82rem;
+    background: rgba(13, 24, 43, 0.45);
+}
+
+.fg-empty-ok {
+    border-color: rgba(52, 211, 153, 0.35);
+    color: #a7f3d0;
+}
+
+/* Status chips and metadata */
 .fg-status {
     display: inline-flex;
-    align-items: center;
-    gap: 0.3rem;
-    padding: 0.15rem 0.55rem;
+    padding: 0.12rem 0.55rem;
     border-radius: 999px;
-    font-size: 0.75rem;
+    font-size: 0.73rem;
     font-weight: 700;
     border: 1px solid var(--fg-border);
 }
 
 .fg-status-ok {
-    color: #86efac;
-    border-color: rgba(34, 197, 94, 0.4);
-    background: rgba(34, 197, 94, 0.1);
+    color: #a7f3d0;
+    border-color: rgba(52, 211, 153, 0.3);
+    background: rgba(52, 211, 153, 0.08);
 }
-
 .fg-status-warning {
-    color: #fcd34d;
-    border-color: rgba(245, 158, 11, 0.4);
-    background: rgba(245, 158, 11, 0.1);
+    color: #fde68a;
+    border-color: rgba(251, 191, 36, 0.3);
+    background: rgba(251, 191, 36, 0.08);
 }
-
 .fg-status-error {
-    color: #fda4af;
-    border-color: rgba(244, 63, 94, 0.45);
-    background: rgba(244, 63, 94, 0.12);
+    color: #fecaca;
+    border-color: rgba(248, 113, 113, 0.3);
+    background: rgba(248, 113, 113, 0.08);
 }
-
-.fg-status-skipped {
-    color: #cbd5e1;
-    border-color: rgba(148, 163, 184, 0.35);
-    background: rgba(148, 163, 184, 0.1);
-}
-
-.fg-weights-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0.6rem;
-    margin-bottom: 0.4rem;
-}
-
-.fg-weight-card {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.5rem;
-    padding: 0.6rem 0.8rem;
-    border-radius: 12px;
-    border: 1px solid var(--fg-border);
-    background: rgba(15, 23, 42, 0.55);
-    font-size: 0.82rem;
-    color: #cbd5e1;
-}
-
-.fg-weight-value {
-    font-weight: 800;
-    color: #7dd3fc;
-    font-size: 0.92rem;
-}
+.fg-status-skipped { color: var(--fg-muted); }
 
 .fg-chip-row {
     display: flex;
@@ -779,71 +846,286 @@ code, pre {
 
 .fg-chip {
     display: inline-flex;
-    align-items: center;
-    gap: 0.3rem;
-    padding: 0.25rem 0.65rem;
-    border-radius: 10px;
+    padding: 0.22rem 0.65rem;
+    border-radius: 999px;
     border: 1px solid var(--fg-border);
-    background: rgba(15, 23, 42, 0.55);
-    color: #cbd5e1;
+    background: rgba(13, 24, 43, 0.55);
+    color: #cbd7e8;
+    font-size: 0.76rem;
+}
+
+.fg-chip-ok { border-color: rgba(52, 211, 153, 0.3); color: #a7f3d0; }
+.fg-chip-warn { border-color: rgba(251, 191, 36, 0.3); color: #fde68a; }
+
+/* Weights */
+.fg-weights-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.55rem;
+}
+
+.fg-weight-card {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border: 1px solid var(--fg-border);
+    border-radius: 11px;
+    background: var(--fg-surface);
+    padding: 0.55rem 0.75rem;
+    color: var(--fg-muted);
+    font-size: 0.8rem;
+}
+
+.fg-weight-value {
+    color: #f1f5f9;
+    font-weight: 800;
+}
+
+/* Empty state */
+.fg-empty {
+    border: 1px dashed var(--fg-border-strong);
+    border-radius: 16px;
+    padding: 1.6rem 1.25rem;
+    text-align: center;
+    background: rgba(13, 24, 43, 0.45);
+    margin-top: 0.4rem;
+}
+
+.fg-empty-icon {
+    width: 44px;
+    height: 44px;
+    margin: 0 auto 0.6rem auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.35rem;
+    border-radius: 13px;
+    background: rgba(56, 189, 248, 0.1);
+    border: 1px solid rgba(56, 189, 248, 0.22);
+}
+
+.fg-empty-title {
+    font-size: 1rem;
+    font-weight: 800;
+    color: #f1f5f9;
+    margin-bottom: 0.3rem;
+}
+
+.fg-empty-text {
+    color: var(--fg-muted);
+    font-size: 0.83rem;
+    line-height: 1.85;
+    max-width: 520px;
+    margin: 0 auto;
+}
+
+/* Public (customer) result */
+.fg-public-card {
+    --fg-tone: var(--fg-accent);
+    border: 1px solid var(--fg-border);
+    border-top: 4px solid var(--fg-tone);
+    border-radius: 16px;
+    background: linear-gradient(180deg, rgba(17, 31, 54, 0.96), rgba(11, 21, 39, 0.96));
+    padding: 1.15rem 1.25rem;
+    margin-bottom: 0.8rem;
+}
+
+.fg-public-review { --fg-tone: var(--fg-accent); }
+.fg-public-ok { --fg-tone: var(--fg-ok); }
+.fg-public-warn { --fg-tone: var(--fg-warn); }
+.fg-public-muted { --fg-tone: #94a3b8; }
+
+.fg-public-kicker {
+    color: var(--fg-muted);
+    font-size: 0.78rem;
+    font-weight: 700;
+}
+
+.fg-public-status {
+    font-size: 1.5rem;
+    font-weight: 800;
+    color: #f8fafc;
+    margin: 0.25rem 0 0.4rem 0;
+}
+
+.fg-public-message {
+    color: #d7e2f1;
+    font-size: 0.9rem;
+    line-height: 1.9;
+}
+
+.fg-public-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.6rem;
+    margin-top: 0.85rem;
+    padding-top: 0.7rem;
+    border-top: 1px solid var(--fg-border);
+    color: var(--fg-muted);
     font-size: 0.78rem;
 }
 
-.fg-chip-warn {
-    border-color: rgba(245, 158, 11, 0.45);
-    color: #fcd34d;
-    background: rgba(245, 158, 11, 0.08);
-}
-
-.fg-chip-ok {
-    border-color: rgba(34, 197, 94, 0.4);
-    color: #86efac;
-    background: rgba(34, 197, 94, 0.08);
-}
-
-.fg-mode-note {
-    display: flex;
-    align-items: center;
-    gap: 0.55rem;
-    padding: 0.55rem 0.85rem;
-    margin-bottom: 0.85rem;
-    border: 1px solid var(--fg-border);
-    border-radius: 12px;
+.fg-public-code {
+    direction: ltr;
+    unicode-bidi: embed;
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 0.74rem;
+    padding: 0.12rem 0.45rem;
+    border-radius: 6px;
     background: rgba(8, 15, 30, 0.55);
     color: #cbd5e1;
-    font-size: 0.82rem;
-    line-height: 1.8;
 }
 
-.fg-mode-note b {
-    color: #f8fafc;
+.fg-public-note {
+    color: var(--fg-muted);
 }
 
-.fg-mode-warn {
-    border-color: rgba(245, 158, 11, 0.45);
-    background: rgba(245, 158, 11, 0.08);
-    color: #fcd34d;
+/* Internal result strip */
+.fg-internal-strip {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.6rem;
+    margin-bottom: 0.9rem;
 }
 
-.fg-mode-dot {
-    width: 9px;
-    height: 9px;
-    border-radius: 50%;
+.fg-internal-item {
+    border: 1px solid var(--fg-border);
+    border-radius: 12px;
+    background: rgba(13, 24, 43, 0.7);
+    padding: 0.65rem 0.8rem;
+}
+
+.fg-facts-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.6rem;
+    margin-bottom: 0.8rem;
+}
+
+.fg-fact-item {
+    border: 1px solid var(--fg-border);
+    border-radius: 12px;
+    background: var(--fg-surface);
+    padding: 0.6rem 0.8rem;
+}
+
+.fg-internal-label {
+    color: var(--fg-muted);
+    font-size: 0.73rem;
+    font-weight: 700;
+}
+
+.fg-internal-value {
+    color: #f1f5f9;
+    font-size: 0.92rem;
+    font-weight: 800;
+    margin-top: 0.1rem;
+}
+
+/* Customer flow steps */
+.fg-flow-steps {
+    display: grid;
+    gap: 0.55rem;
+    margin-top: 0.2rem;
+}
+
+.fg-flow-step {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.65rem;
+    border: 1px solid var(--fg-border);
+    border-radius: 12px;
+    background: rgba(13, 24, 43, 0.5);
+    padding: 0.65rem 0.8rem;
+    color: #cbd7e8;
+    font-size: 0.83rem;
+    line-height: 1.75;
+}
+
+.fg-step-num {
     flex: 0 0 auto;
-    background: #22c55e;
-    box-shadow: 0 0 10px rgba(34, 197, 94, 0.7);
+    width: 24px;
+    height: 24px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 8px;
+    background: rgba(56, 189, 248, 0.12);
+    border: 1px solid rgba(56, 189, 248, 0.25);
+    color: #7dd3fc;
+    font-size: 0.78rem;
+    font-weight: 800;
 }
 
-.fg-mode-warn .fg-mode-dot {
-    background: #f59e0b;
-    box-shadow: 0 0 10px rgba(245, 158, 11, 0.7);
+/* VLM details */
+.fg-vlm-box {
+    border: 1px solid var(--fg-border);
+    border-radius: 13px;
+    background: var(--fg-surface);
+    padding: 0.85rem 1rem;
+    margin-bottom: 0.7rem;
 }
 
-@media (max-width: 900px) {
-    .fg-result-card { grid-template-columns: 1fr; }
-    .fg-stats-grid { grid-template-columns: 1fr; }
-    .fg-weights-grid { grid-template-columns: 1fr; }
-    .fg-hero-side { width: 100%; }
+.fg-plain-list {
+    margin: 0.35rem 0 0 0;
+    padding: 0 1.1rem 0 0;
+    color: #cbd7e8;
+    font-size: 0.83rem;
+    line-height: 1.85;
+}
+
+.fg-plain-list li {
+    margin-bottom: 0.2rem;
+}
+
+/* Detector scores */
+.fg-detector-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+    gap: 0.55rem;
+    margin-bottom: 0.8rem;
+}
+
+.fg-detector-card {
+    border: 1px solid var(--fg-border);
+    border-radius: 11px;
+    background: var(--fg-surface);
+    padding: 0.55rem 0.75rem;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.fg-detector-name {
+    color: #cbd7e8;
+    font-size: 0.79rem;
+}
+
+.fg-detector-score {
+    color: #f1f5f9;
+    font-weight: 800;
+    font-size: 0.86rem;
+}
+
+.fg-detector-tag {
+    display: inline-block;
+    margin-right: 0.3rem;
+    color: var(--fg-muted);
+    font-size: 0.68rem;
+}
+
+@media (max-width: 860px) {
+    .fg-result-card,
+    .fg-stats-grid,
+    .fg-internal-strip,
+    .fg-facts-grid {
+        grid-template-columns: 1fr;
+    }
+    .fg-score-box {
+        max-width: none;
+    }
 }
 """
 
@@ -861,14 +1143,6 @@ def render_header() -> None:
         f'<span class="fg-badge">{DECISION_SUPPORT_LABEL}</span>'
         f"<h1>{APP_TITLE}</h1>"
         f"<p>{APP_TAGLINE}</p>"
-        "</div>"
-        '<div class="fg-hero-side">'
-        '<div class="fg-hero-chip"><span class="fg-chip-icon">✦</span>'
-        "پنج لایه شواهد: کیفیت، متادیتا، پیکسل، VLM و ممیزی</div>"
-        '<div class="fg-hero-chip"><span class="fg-chip-icon">✓</span>'
-        "محاسبات مالی و تاریخ فقط با پایتون و Decimal</div>"
-        '<div class="fg-hero-chip"><span class="fg-chip-icon">⚖</span>'
-        "خروجی پیشنهادی؛ تصمیم نهایی با بازبین انسانی</div>"
         "</div>"
         "</div>",
         unsafe_allow_html=True,
@@ -1368,154 +1642,419 @@ def render_empty_state_html(*, icon: str, title: str, text: str) -> str:
     )
 
 
-def render_report(report: AnalysisReport, *, artifacts_dir: Path) -> None:
-    st.markdown(render_result_bar_html(report), unsafe_allow_html=True)
-    st.markdown(render_decision_card_html(report), unsafe_allow_html=True)
-    st.markdown(render_stat_tiles_html(report), unsafe_allow_html=True)
+def resolve_source_document_path(
+    report: AnalysisReport, artifacts_dir: Path
+) -> Path | None:
+    base = Path(artifacts_dir) / report.run_id
+    for name in ("document.jpg", "document.png"):
+        candidate = base / name
+        if candidate.is_file():
+            return candidate
+    return None
 
-    summary_col, visual_col = st.columns([1.3, 1.0], gap="large")
-    with summary_col:
-        st.markdown('<div class="fg-section-title">خلاصه فارسی</div>', unsafe_allow_html=True)
-        st.markdown(
-            f'<div class="fg-report" dir="rtl">{html.escape(report.plain_report_fa)}</div>',
-            unsafe_allow_html=True,
+
+def resolve_named_artifact(
+    report: AnalysisReport, artifacts_dir: Path, filename: str
+) -> Path | None:
+    candidate = Path(artifacts_dir) / report.run_id / filename
+    return candidate if candidate.is_file() else None
+
+
+def _public_result_for_report(report: AnalysisReport) -> tuple[PublicStatus, str, str]:
+    if report.public_result is not None:
+        return (
+            report.public_result.status,
+            report.public_result.message_fa,
+            report.public_result.analysis_id,
         )
-        st.markdown(
-            '<div class="fg-section-title">دلایل و یافته‌ها</div>', unsafe_allow_html=True
+    if report.decision is Decision.APPROVE:
+        status = PublicStatus.NO_SIGNIFICANT_SIGNAL
+    else:
+        status = PublicStatus.UNDER_REVIEW
+    return status, PUBLIC_MESSAGES_FA[status], report.run_id
+
+
+def render_public_result_card_html(report: AnalysisReport) -> str:
+    status, message, analysis_id = _public_result_for_report(report)
+    tone = _PUBLIC_STATUS_TONES[status]
+    label = html.escape(_PUBLIC_STATUS_LABELS[status])
+    message_html = html.escape(message)
+    analysis_html = html.escape(analysis_id)
+    next_step = html.escape(_PUBLIC_STATUS_NEXT_STEPS[status])
+    return (
+        f'<div class="fg-public-card fg-public-{tone}" dir="rtl">'
+        '<div class="fg-public-kicker">وضعیت درخواست شما</div>'
+        f'<div class="fg-public-status">{label}</div>'
+        f'<div class="fg-public-message">{message_html}</div>'
+        '<div class="fg-public-meta">'
+        f'<span>کد پیگیری: <b class="fg-public-code">{analysis_html}</b></span>'
+        f'<span class="fg-public-note">{next_step}</span>'
+        "</div>"
+        "</div>"
+    )
+
+
+def render_internal_result_strip_html(report: AnalysisReport) -> str:
+    result = report.internal_result
+    if result is None:
+        return ""
+    coverage = format_number_fa(round(result.evidence_coverage * 100)) + "٪"
+    items = [
+        ("نتیجهٔ داخلی", _INTERNAL_VERDICT_LABELS[result.verdict]),
+        ("اولویت بررسی", _PRIORITY_LABELS[result.priority]),
+        ("وضعیت تحلیل", _ANALYSIS_STATUS_LABELS[result.analysis_status]),
+        ("پوشش شواهد", coverage),
+    ]
+    cards = "".join(
+        '<div class="fg-internal-item">'
+        f'<div class="fg-internal-label">{html.escape(label)}</div>'
+        f'<div class="fg-internal-value">{html.escape(value)}</div>'
+        "</div>"
+        for label, value in items
+    )
+    footer_chips: list[str] = []
+    if result.conflicts:
+        footer_chips.append(
+            '<span class="fg-chip fg-chip-warn">'
+            f"تضاد ثبت‌شده: {format_number_fa(len(result.conflicts))}</span>"
         )
-        if report.findings:
-            for finding in report.findings:
-                st.markdown(render_finding_card_html(finding), unsafe_allow_html=True)
+    if result.review_required:
+        footer_chips.append('<span class="fg-chip">نیاز به بازبینی انسانی</span>')
+    footer = (
+        f'<div class="fg-chip-row" dir="rtl">{"".join(footer_chips)}</div>'
+        if footer_chips
+        else ""
+    )
+    return f'<div class="fg-internal-strip" dir="rtl">{cards}</div>{footer}'
+
+
+def render_vlm_review_badges_html(report: AnalysisReport) -> str:
+    review = report.vlm_review
+    if review is None:
+        return ""
+    chips = [
+        '<span class="fg-chip">ارزیابی VLM-B: '
+        f"{html.escape(_REVIEW_ASSESSMENT_LABELS[review.assessment])}</span>"
+    ]
+    if report.vlm_review_model:
+        chips.append(
+            f'<span class="fg-chip">مدل VLM-B: {html.escape(report.vlm_review_model)}</span>'
+        )
+    public_suggestion = _PUBLIC_STATUS_LABELS.get(
+        review.recommended_public_action, review.recommended_public_action.value
+    )
+    priority_suggestion = _PRIORITY_LABELS.get(
+        review.recommended_internal_priority,
+        review.recommended_internal_priority.value,
+    )
+    chips.append(
+        '<span class="fg-chip">پیشنهاد وضعیت کاربر: '
+        f"{html.escape(public_suggestion)}</span>"
+    )
+    chips.append(
+        '<span class="fg-chip">پیشنهاد اولویت: '
+        f"{html.escape(priority_suggestion)}</span>"
+    )
+    return f'<div class="fg-chip-row" dir="rtl">{"".join(chips)}</div>'
+
+
+def render_vlm_concerns_html(report: AnalysisReport) -> str:
+    review = report.vlm_review
+    if review is None:
+        return ""
+    blocks: list[str] = []
+    conflict_items: list[str] = []
+    for conflict in review.conflicts:
+        if isinstance(conflict, dict):
+            description = conflict.get("description_fa") or conflict.get("description") or ""
         else:
+            description = str(conflict)
+        if str(description).strip():
+            conflict_items.append(
+                f"<li>{html.escape(humanize_identifiers_fa(str(description)))}</li>"
+            )
+    if conflict_items:
+        blocks.append(
+            '<div class="fg-vlm-box" dir="rtl">'
+            '<div class="fg-subsection-title">تضادهای ثبت‌شده</div>'
+            f'<ul class="fg-plain-list">{"".join(conflict_items)}</ul>'
+            "</div>"
+        )
+    missing_items = [
+        f"<li>{html.escape(humanize_identifiers_fa(str(item)))}</li>"
+        for item in review.missing_evidence
+        if str(item).strip()
+    ]
+    if missing_items:
+        blocks.append(
+            '<div class="fg-vlm-box" dir="rtl">'
+            '<div class="fg-subsection-title">شواهد ناقص یا نیازمند بررسی</div>'
+            f'<ul class="fg-plain-list">{"".join(missing_items)}</ul>'
+            "</div>"
+        )
+    return "".join(blocks)
+
+
+def render_detector_scores_html(report: AnalysisReport) -> str:
+    scores = report.layer2.detector_scores
+    if not scores:
+        return (
+            '<div class="fg-empty-inline" dir="rtl">'
+            "امتیاز تحلیل‌گری برای این اجرا ثبت نشد."
+            "</div>"
+        )
+    cards: list[str] = []
+    for method, score in scores.items():
+        label, auxiliary = _DETECTOR_LABELS.get(method, (humanize_identifiers_fa(method), False))
+        tag = '<span class="fg-detector-tag">کمکی</span>' if auxiliary else ""
+        value = "—" if auxiliary else format_number_fa(round(float(score), 1))
+        cards.append(
+            '<div class="fg-detector-card">'
+            f'<span class="fg-detector-name">{html.escape(label)}{tag}</span>'
+            f'<span class="fg-detector-score">{html.escape(value)}</span>'
+            "</div>"
+        )
+    return f'<div class="fg-detector-grid" dir="rtl">{"".join(cards)}</div>'
+
+
+def _source_label(source: str) -> str:
+    if source in _SOURCE_LABELS:
+        return _SOURCE_LABELS[source]
+    if source.startswith("pixel_"):
+        method = source.removeprefix("pixel_")
+        if method in _DETECTOR_LABELS:
+            return _DETECTOR_LABELS[method][0]
+    return humanize_identifiers_fa(source)
+
+
+def render_evidence_summary_html(package: EvidencePackage | None) -> str:
+    if package is None:
+        return ""
+    chips = [
+        '<span class="fg-chip">'
+        f"پوشش تحلیل: {format_number_fa(round(package.analysis_coverage * 100))}٪</span>"
+    ]
+    if package.missing_checks:
+        labels = "، ".join(
+            html.escape(humanize_identifiers_fa(str(item)))
+            for item in package.missing_checks
+        )
+        chips.append(f'<span class="fg-chip fg-chip-warn">بررسی‌های ناقص: {labels}</span>')
+    if package.archive_matches:
+        chips.append(
+            '<span class="fg-chip fg-chip-warn">'
+            f"سند مشابه در آرشیو: {format_number_fa(len(package.archive_matches))}</span>"
+        )
+    return f'<div class="fg-chip-row" dir="rtl">{"".join(chips)}</div>'
+
+
+def render_evidence_table_html(package: EvidencePackage | None) -> str:
+    if package is None or not package.classical_evidence:
+        return (
+            '<div class="fg-empty-inline" dir="rtl">'
+            "شاهد ساخت‌یافته‌ای در بستهٔ شواهد ثبت نشده است."
+            "</div>"
+        )
+    rows = [
+        (
+            _source_label(item.source),
+            _CHECK_STATUS_LABELS.get(item.status, item.status.value),
+            severity_label(item.severity),
+            humanize_identifiers_fa(item.summary_fa),
+        )
+        for item in package.classical_evidence
+    ]
+    return render_table_html(
+        headers=("منبع", "وضعیت", "شدت", "توضیح"),
+        rows=rows,
+        empty_text="شاهد ساخت‌یافته‌ای در بستهٔ شواهد ثبت نشده است.",
+    )
+
+
+def _format_money_value(value: Decimal | None) -> str:
+    if value is None:
+        return "—"
+    return format_money_fa(value, unit="").strip()
+
+
+def render_document_facts_html(report: AnalysisReport) -> str:
+    extraction = report.layer3.extraction
+    if extraction is None:
+        return ""
+    payable = extraction.payable_total or extraction.declared_total
+    issue_date = (
+        format_number_fa(extraction.issue_date_raw)
+        if extraction.issue_date_raw
+        else "—"
+    )
+    facts = [
+        ("نوع سند", _DOCUMENT_TYPE_LABELS.get(extraction.document_type, "نامشخص")),
+        ("تاریخ سند", issue_date),
+        ("شمارهٔ فاکتور", extraction.invoice_number or "—"),
+        ("مبلغ قابل پرداخت", _format_money_value(payable)),
+        ("جمع اقلام", _format_money_value(extraction.subtotal)),
+        ("تعداد اقلام", format_number_fa(len(extraction.items))),
+    ]
+    cards = "".join(
+        '<div class="fg-fact-item">'
+        f'<div class="fg-internal-label">{html.escape(label)}</div>'
+        f'<div class="fg-internal-value">{html.escape(str(value))}</div>'
+        "</div>"
+        for label, value in facts
+    )
+    return f'<div class="fg-facts-grid" dir="rtl">{cards}</div>'
+
+
+def render_items_table_html(report: AnalysisReport) -> str:
+    extraction = report.layer3.extraction
+    if extraction is None or not extraction.items:
+        return render_table_html(
+            headers=("شرح", "تعداد", "قیمت واحد", "جمع ردیف", "سهم بیمه‌گر", "سهم بیمار"),
+            rows=[],
+            empty_text="قلمی استخراج نشد.",
+        )
+    rows = [
+        (
+            humanize_identifiers_fa(item.description),
+            format_number_fa(item.quantity) if item.quantity is not None else "—",
+
+            _format_money_value(item.unit_price),
+            _format_money_value(item.line_total),
+            _format_money_value(item.insurance_share),
+            _format_money_value(item.patient_share),
+        )
+        for item in extraction.items
+    ]
+    return render_table_html(
+        headers=("شرح", "تعداد", "قیمت واحد", "جمع ردیف", "سهم بیمه‌گر", "سهم بیمار"),
+        rows=rows,
+    )
+
+
+def render_audit_checks_table_html(report: AnalysisReport) -> str:
+    checks = report.evidence_package.audit_checks if report.evidence_package else (
+        report.layer4.audit_checks
+    )
+    rows = [
+        (
+            humanize_identifiers_fa(check.check_name),
+            _CHECK_STATUS_LABELS.get(check.status, check.status.value),
+            format_number_fa(check.actual_value) if check.actual_value is not None else "—",
+            format_number_fa(check.expected_value) if check.expected_value is not None else "—",
+            format_number_fa(check.difference) if check.difference is not None else "—",
+        )
+        for check in checks
+    ]
+    return render_table_html(
+        headers=("بررسی", "نتیجه", "مقدار سند", "مقدار مورد انتظار", "اختلاف"),
+        rows=rows,
+        empty_text="ممیزی عددی ثبت نشد.",
+    )
+
+
+def _render_customer_result_preview(
+    report: AnalysisReport,
+    settings: Settings,
+    *,
+    uploaded_bytes: bytes | None,
+    sample_path: Path | None,
+) -> None:
+    st.markdown(render_public_result_card_html(report), unsafe_allow_html=True)
+    document_path = resolve_source_document_path(report, settings.artifacts_dir)
+    preview: bytes | str | None = None
+    if document_path is not None:
+        preview = str(document_path)
+    elif uploaded_bytes is not None:
+        preview = uploaded_bytes
+    elif sample_path is not None:
+        preview = str(sample_path)
+    if preview is not None:
+        st.image(preview, caption="تصویر سند ارسالی", width="stretch")
+    st.caption(
+        "گزارش کارشناسی در تب «بررسی کارشناس» و جزئیات فنی در تب «جزئیات فنی و لاگ‌ها» ثبت شده است."
+    )
+
+
+def render_customer_tab(settings: Settings) -> None:
+    st.markdown(
+        '<div class="fg-section-title">ارسال فاکتور برای بررسی</div>',
+        unsafe_allow_html=True,
+    )
+    st.markdown(
+        '<div class="fg-panel-lead">'
+        "تصویر فاکتور را بارگذاری کنید تا وضعیت اولیهٔ آن را ببینید."
+        "</div>",
+        unsafe_allow_html=True,
+    )
+    form_col, side_col = st.columns([1.05, 0.95], gap="large")
+    uploaded_bytes: bytes | None = None
+    sample_path: Path | None = None
+    claim_total_input = ""
+    claim_date_input = ""
+    with form_col:
+        with st.container(border=True):
             st.markdown(
-                '<div class="fg-empty-inline fg-empty-ok" dir="rtl">'
-                "یافته مشکوکی ثبت نشد."
-                "</div>",
+                '<div class="fg-panel-title">اطلاعات سند</div>',
                 unsafe_allow_html=True,
             )
-    with visual_col:
-        st.markdown(
-            '<div class="fg-section-title">نواحی مشکوک (overlay)</div>',
-            unsafe_allow_html=True,
-        )
-        overlay_path = resolve_overlay_path(report, artifacts_dir)
-        if overlay_path is not None:
-            st.image(
-                str(overlay_path),
-                caption="کادر قرمز: نواحی مشکوک به دست‌کاری پیکسلی",
-                width="stretch",
-            )
-        else:
-            st.info("تصویر overlay در دسترس نیست (تحلیل پیکسلی انجام نشد).")
-
-    pair_path, contact_sheet_path = resolve_typography_artifact_paths(
-        report, artifacts_dir
-    )
-    if pair_path is not None or contact_sheet_path is not None:
-        with st.expander(
-            "شواهد تایپوگرافی نام (نوار A = نام، نوارهای B/C = خطوط مرجع)",
-            expanded=False,
-        ):
-            if pair_path is not None:
-                st.image(
-                    str(pair_path),
-                    caption="نوار A: مقدار نام — نوارهای B/C: متن‌های مرجع همان سند",
-                    width="stretch",
-                )
-            if contact_sheet_path is not None:
-                st.image(
-                    str(contact_sheet_path),
-                    caption="کانتکت‌شیت خطوط شماره‌گذاری‌شده (L1، L2، ...)",
-                    width="stretch",
-                )
-
-
-def render_expert_tab(settings: Settings) -> None:
-    with st.container(border=True):
-        st.markdown(
-            '<div class="fg-panel-title">تحلیل فاکتور جدید</div>', unsafe_allow_html=True
-        )
-        connection_a = settings.vlm_connection("a")
-        connection_b = settings.vlm_connection("b")
-        mode_caption = (
-            "تحلیل با VLM شبیه‌سازی‌شده (بدون شبکه) اجرا می‌شود."
-            if settings.vlm_mock_mode
-            else (
-                "تحلیل با VLM واقعی اجرا می‌شود "
-                f"(VLM-A: {connection_a.model or 'تنظیم‌نشده'}، "
-                f"VLM-B: {connection_b.model or 'تنظیم‌نشده'})."
-            )
-        )
-        st.caption(
-            "فایل JPEG یا PNG بارگذاری کنید یا یک نمونه دمو انتخاب کنید. " + mode_caption
-        )
-        source = st.radio(
-            "منبع فاکتور",
-            (SOURCE_UPLOAD, SOURCE_SAMPLE),
-            horizontal=True,
-            key="source_mode",
-            on_change=_clear_on_input_change,
-        )
-
-        uploaded_bytes: bytes | None = None
-        sample_path: Path | None = None
-        if source == SOURCE_UPLOAD:
-            uploaded = st.file_uploader(
-                "فایل فاکتور (JPEG یا PNG)",
-                type=["jpg", "jpeg", "png"],
-                key="invoice_upload",
+            source = st.radio(
+                "منبع فاکتور",
+                (SOURCE_UPLOAD, SOURCE_SAMPLE),
+                horizontal=True,
+                key="source_mode",
                 on_change=_clear_on_input_change,
             )
-            if uploaded is not None:
-                uploaded_bytes = uploaded.getvalue()
-        else:
-            sample_files = list_sample_files(SAMPLES_DIR)
-            if sample_files:
-                names = [path.name for path in sample_files]
-                selected_name = st.selectbox(
-                    "نمونه دمو",
-                    options=names,
-                    key="sample_choice",
+            if source == SOURCE_UPLOAD:
+                uploaded = st.file_uploader(
+                    "فایل فاکتور (JPEG یا PNG)",
+                    type=["jpg", "jpeg", "png"],
+                    key="invoice_upload",
                     on_change=_clear_on_input_change,
                 )
-                if selected_name:
-                    sample_path = SAMPLES_DIR / selected_name
+                if uploaded is not None:
+                    uploaded_bytes = uploaded.getvalue()
             else:
-                st.warning(
-                    "هیچ نمونه‌ای در پوشه samples پیدا نشد؛ "
-                    "در حالت «بارگذاری فایل» فایل خود را انتخاب کنید."
+                sample_files = list_sample_files(SAMPLES_DIR)
+                if sample_files:
+                    names = [path.name for path in sample_files]
+                    selected_name = st.selectbox(
+                        "نمونه دمو",
+                        options=names,
+                        key="sample_choice",
+                        on_change=_clear_on_input_change,
+                    )
+                    if selected_name:
+                        sample_path = SAMPLES_DIR / selected_name
+                else:
+                    st.warning(
+                        "هیچ نمونه‌ای در پوشه samples پیدا نشد؛ "
+                        "در حالت «بارگذاری فایل» فایل خود را انتخاب کنید."
+                    )
+
+            with st.expander("اطلاعات ادعای بیمه‌گذار (اختیاری)", expanded=False):
+                claim_total_input = st.text_input(
+                    "مبلغ ادعاشده توسط بیمه‌گذار",
+                    key="claim_total_input",
+                    placeholder="مثلاً ۲۵۰٬۰۰۰ ریال",
+                    on_change=_clear_on_input_change,
+                )
+                claim_date_input = st.text_input(
+                    "تاریخ حادثه/ادعا",
+                    key="claim_date_input",
+                    placeholder="مثلاً ۱۴۰۵/۰۹/۲۶",
+                    on_change=_clear_on_input_change,
                 )
 
-        with st.expander("تطبیق با ادعای ثبت‌شده کاربر (اختیاری)", expanded=False):
-            st.caption(
-                "اگر خالی بماند فقط خود سند تحلیل می‌شود؛ در صورت پر شدن، مغایرت مبلغ "
-                "و تاریخ ادعا با سند در لایه ۴ بررسی می‌شود."
+            has_source = uploaded_bytes is not None or sample_path is not None
+            analyze_clicked = st.button(
+                "بررسی فاکتور",
+                type="primary",
+                key="analyze_button",
+                disabled=not has_source,
+                width="stretch",
             )
-            claim_total_input = st.text_input(
-                "مبلغ ادعاشده توسط بیمه‌گذار",
-                key="claim_total_input",
-                placeholder="مثلاً ۲۵۰٬۰۰۰ ریال",
-                on_change=_clear_on_input_change,
-            )
-            claim_date_input = st.text_input(
-                "تاریخ حادثه/ادعا",
-                key="claim_date_input",
-                placeholder="مثلاً ۱۴۰۵/۰۹/۲۶",
-                on_change=_clear_on_input_change,
-            )
-
-        has_source = uploaded_bytes is not None or sample_path is not None
-        analyze_clicked = st.button(
-            "تحلیل فاکتور",
-            type="primary",
-            key="analyze_button",
-            disabled=not has_source,
-            width="stretch",
-        )
-        if not has_source:
-            st.caption(
-                "برای فعال شدن دکمه تحلیل، ابتدا فایل را بارگذاری کنید یا نمونه را انتخاب کنید."
-            )
+            if not has_source:
+                st.caption("برای فعال شدن دکمه، ابتدا تصویر فاکتور را انتخاب کنید.")
 
     if analyze_clicked and has_source:
         try:
@@ -1525,7 +2064,7 @@ def render_expert_tab(settings: Settings) -> None:
                 declared_total=parse_claim_total(claim_total_input),
                 declared_date=normalize_claim_date(claim_date_input),
             )
-            with st.spinner("در حال تحلیل فاکتور..."):
+            with st.spinner("در حال بررسی فاکتور..."):
                 new_report = run_analysis(request, settings=settings)
         except (UnreadableImageError, FileNotFoundError, ValueError) as exc:
             clear_stored_report()
@@ -1541,21 +2080,135 @@ def render_expert_tab(settings: Settings) -> None:
             st.session_state[STATE_REPORT] = new_report
 
     stored = st.session_state.get(STATE_REPORT)
-    if isinstance(stored, AnalysisReport):
-        render_report(stored, artifacts_dir=settings.artifacts_dir)
-    else:
+    with side_col:
+        if isinstance(stored, AnalysisReport):
+            _render_customer_result_preview(
+                stored,
+                settings,
+                uploaded_bytes=uploaded_bytes,
+                sample_path=sample_path,
+            )
+        else:
+            st.markdown(
+                '<div class="fg-panel-title">مراحل بررسی</div>',
+                unsafe_allow_html=True,
+            )
+            st.markdown(
+                '<div class="fg-flow-steps" dir="rtl">'
+                '<div class="fg-flow-step"><span class="fg-step-num">۱</span>'
+                "<span>تصویر فاکتور را بارگذاری کنید یا یک نمونه انتخاب کنید.</span></div>"
+                '<div class="fg-flow-step"><span class="fg-step-num">۲</span>'
+                "<span>دکمهٔ «بررسی فاکتور» را بزنید.</span></div>"
+                '<div class="fg-flow-step"><span class="fg-step-num">۳</span>'
+                "<span>وضعیت درخواست و کد پیگیری همین‌جا نمایش داده می‌شود.</span></div>"
+                "</div>",
+                unsafe_allow_html=True,
+            )
+
+
+def render_review_tab(settings: Settings) -> None:
+    stored = st.session_state.get(STATE_REPORT)
+    if not isinstance(stored, AnalysisReport):
         st.markdown(
             render_empty_state_html(
-                icon="🧾",
-                title="آماده تحلیل فاکتور",
+                icon="📋",
+                title="هنوز نتیجه‌ای برای بررسی ثبت نشده است",
                 text=(
-                    "فاکتور را بارگذاری کنید یا از نمونه‌های دمو انتخاب کنید؛ نتیجه شامل "
-                    "تصمیم پیشنهادی، امتیاز ریسک، خلاصه فارسی، یافته‌های اصلی و نقشه "
-                    "نواحی مشکوک است."
+                    "پس از ارسال سند در تب «ثبت و پیگیری سند»، خلاصهٔ تحلیل، "
+                    "دلایل و نواحی مشکوک اینجا نمایش داده می‌شود."
                 ),
             ),
             unsafe_allow_html=True,
         )
+        return
+    report = stored
+    st.markdown(render_decision_card_html(report), unsafe_allow_html=True)
+    internal_html = render_internal_result_strip_html(report)
+    if internal_html:
+        st.markdown(internal_html, unsafe_allow_html=True)
+    badges_html = render_vlm_review_badges_html(report)
+    if badges_html:
+        st.markdown(badges_html, unsafe_allow_html=True)
+
+    main_col, visual_col = st.columns([1.3, 1.0], gap="large")
+    with main_col:
+        st.markdown(
+            '<div class="fg-section-title">خلاصهٔ تحلیل</div>',
+            unsafe_allow_html=True,
+        )
+        summary_text = (
+            report.vlm_review.summary_fa
+            if report.vlm_review is not None
+            else report.plain_report_fa
+        )
+        st.markdown(
+            f'<div class="fg-report" dir="rtl">{html.escape(summary_text)}</div>',
+            unsafe_allow_html=True,
+        )
+        concerns_html = render_vlm_concerns_html(report)
+        if concerns_html:
+            st.markdown(concerns_html, unsafe_allow_html=True)
+        facts_html = render_document_facts_html(report)
+        if facts_html:
+            st.markdown(
+                '<div class="fg-section-title">اطلاعات کلیدی سند</div>',
+                unsafe_allow_html=True,
+            )
+            st.markdown(facts_html, unsafe_allow_html=True)
+        st.markdown(
+            '<div class="fg-section-title">دلایل و یافته‌ها</div>',
+            unsafe_allow_html=True,
+        )
+        if report.findings:
+            for finding in report.findings:
+                st.markdown(render_finding_card_html(finding), unsafe_allow_html=True)
+        else:
+            st.markdown(
+                '<div class="fg-empty-inline fg-empty-ok" dir="rtl">'
+                "یافتهٔ مشکوکی ثبت نشد."
+                "</div>",
+                unsafe_allow_html=True,
+            )
+    with visual_col:
+        st.markdown(
+            '<div class="fg-section-title">نواحی مشکوک روی سند</div>',
+            unsafe_allow_html=True,
+        )
+        overlay_path = resolve_overlay_path(report, settings.artifacts_dir)
+        if overlay_path is not None:
+            st.image(
+                str(overlay_path),
+                caption="کادر قرمز: نواحی مشکوک به دست‌کاری پیکسلی",
+                width="stretch",
+            )
+        else:
+            st.markdown(
+                '<div class="fg-empty-inline" dir="rtl">'
+                "تصویر overlay در دسترس نیست (تحلیل پیکسلی انجام نشد)."
+                "</div>",
+                unsafe_allow_html=True,
+            )
+
+    pair_path, contact_sheet_path = resolve_typography_artifact_paths(
+        report, settings.artifacts_dir
+    )
+    if pair_path is not None or contact_sheet_path is not None:
+        with st.expander(
+            "شواهد تایپوگرافی نام (نوار A = نام، نوارهای B/C = خطوط مرجع)",
+            expanded=False,
+        ):
+            if pair_path is not None:
+                st.image(
+                    str(pair_path),
+                    caption="نوار A: مقدار نام — نوارهای B/C: متن‌های مرجع همان سند",
+                    width="stretch",
+                )
+            if contact_sheet_path is not None:
+                st.image(
+                    str(contact_sheet_path),
+                    caption="کانتکت‌شیت خطوط شماره‌گذاری‌شده",
+                    width="stretch",
+                )
 
 
 def render_log_expander(settings: Settings) -> None:
@@ -1569,7 +2222,7 @@ def render_log_expander(settings: Settings) -> None:
             st.caption("هنوز رویدادی در لاگ ثبت نشده است.")
 
 
-def render_lab_tab(settings: Settings) -> None:
+def render_technical_tab(settings: Settings) -> None:
     stored = st.session_state.get(STATE_REPORT)
     if not isinstance(stored, AnalysisReport):
         st.markdown(
@@ -1577,15 +2230,14 @@ def render_lab_tab(settings: Settings) -> None:
                 icon="🔬",
                 title="هنوز تحلیلی انجام نشده است",
                 text=(
-                    "برای مشاهده JSON خام، جدول EXIF، نقشه حرارتی، hotspotها، وزن‌ها و "
-                    "سوابق آرشیو، ابتدا از تب «کارشناس» یک فاکتور را تحلیل کنید."
+                    "پس از بررسی سند، جدول لایه‌ها، متادیتا، شواهد تحلیل‌گرها، "
+                    "آرشیو و لاگ سیستم در این تب نمایش داده می‌شود."
                 ),
             ),
             unsafe_allow_html=True,
         )
         render_log_expander(settings)
         return
-
     report = stored
     artifacts_dir = settings.artifacts_dir
     st.markdown(render_result_bar_html(report), unsafe_allow_html=True)
@@ -1595,6 +2247,12 @@ def render_lab_tab(settings: Settings) -> None:
         unsafe_allow_html=True,
     )
     st.markdown(render_layers_table_html(report), unsafe_allow_html=True)
+
+    st.markdown(
+        '<div class="fg-section-title">امتیاز تحلیل‌گرهای پیکسلی</div>',
+        unsafe_allow_html=True,
+    )
+    st.markdown(render_detector_scores_html(report), unsafe_allow_html=True)
 
     weights_col, heatmap_col = st.columns([1.0, 1.15], gap="large")
     with weights_col:
@@ -1619,7 +2277,34 @@ def render_lab_tab(settings: Settings) -> None:
         if heatmap_path is not None:
             st.image(str(heatmap_path), caption="نقشه حرارتی ELA + SRM", width="stretch")
         else:
-            st.info("تصویر heatmap در دسترس نیست (تحلیل پیکسلی انجام نشد).")
+            st.markdown(
+                '<div class="fg-empty-inline" dir="rtl">'
+                "تصویر heatmap در دسترس نیست (تحلیل پیکسلی انجام نشد)."
+                "</div>",
+                unsafe_allow_html=True,
+            )
+
+    with st.expander("فهرست شواهد تحلیل‌گرها", expanded=False):
+        st.markdown(
+            render_evidence_summary_html(report.evidence_package),
+            unsafe_allow_html=True,
+        )
+        st.markdown(
+            render_evidence_table_html(report.evidence_package),
+            unsafe_allow_html=True,
+        )
+    if report.layer3.extraction is not None or report.layer4.audit_checks:
+        with st.expander("جزئیات استخراج و ممیزی", expanded=False):
+            st.markdown(
+                '<div class="fg-subsection-title">اقلام استخراج‌شده</div>',
+                unsafe_allow_html=True,
+            )
+            st.markdown(render_items_table_html(report), unsafe_allow_html=True)
+            st.markdown(
+                '<div class="fg-subsection-title">ممیزی‌های عددی</div>',
+                unsafe_allow_html=True,
+            )
+            st.markdown(render_audit_checks_table_html(report), unsafe_allow_html=True)
 
     st.markdown(
         '<div class="fg-section-title">متادیتا (EXIF / XMP)</div>',
@@ -1655,6 +2340,15 @@ def render_lab_tab(settings: Settings) -> None:
     else:
         st.markdown(render_archive_table_html(entries), unsafe_allow_html=True)
 
+    mask_path = resolve_named_artifact(report, artifacts_dir, "doctamper_mask.png")
+    if mask_path is not None:
+        with st.expander("ماسک کاندید DocTamper/DTD", expanded=False):
+            st.image(
+                str(mask_path),
+                caption="نواحی سفید: کاندید دست‌کاری از مدل کمکی DTD",
+                width="stretch",
+            )
+
     with st.expander("JSON خام گزارش", expanded=False):
         st.code(report.model_dump_json(indent=2), language="json")
     render_log_expander(settings)
@@ -1685,11 +2379,15 @@ def main() -> None:
     inject_global_styles()
     render_header()
     st.markdown(render_mode_notice_html(settings), unsafe_allow_html=True)
-    expert_tab, lab_tab = st.tabs([TAB_EXPERT, TAB_LAB])
-    with expert_tab:
-        render_expert_tab(settings)
-    with lab_tab:
-        render_lab_tab(settings)
+    upload_tab, review_tab, technical_tab = st.tabs(
+        [TAB_UPLOAD, TAB_REVIEW, TAB_TECHNICAL]
+    )
+    with upload_tab:
+        render_customer_tab(settings)
+    with review_tab:
+        render_review_tab(settings)
+    with technical_tab:
+        render_technical_tab(settings)
 
 
 if __name__ == "__main__":

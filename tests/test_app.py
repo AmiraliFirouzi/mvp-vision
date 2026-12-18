@@ -20,20 +20,35 @@ from fraudguard.logs import LOG_FILE_NAME
 from fraudguard.report import ReportComposer
 from fraudguard.schemas import (
     AnalysisReport,
+    AnalysisStatus,
     ArchiveEntry,
+    AuditCheck,
+    CheckStatus,
     Decision,
+    DocumentType,
     DuplicateCandidate,
+    EvidenceItem,
+    EvidencePackage,
     Finding,
     Hotspot,
+    InternalPriority,
+    InternalResult,
+    InternalVerdict,
+    InvoiceExtraction,
+    InvoiceItem,
     Layer0Report,
     Layer1Report,
     Layer2Report,
     Layer3Report,
     Layer4Report,
     MetadataState,
+    PublicResult,
+    PublicStatus,
+    ReviewAssessment,
     RiskLevel,
     Severity,
     TimestampAnomaly,
+    VLMReviewResult,
 )
 from fraudguard.vlm import factory as vlm_factory_module
 from fraudguard.vlm.base import VLMClient
@@ -716,7 +731,11 @@ def test_app_initial_layout_has_no_settings_controls_and_shows_logs(
     at = _run_app(monkeypatch, tmp_path)
 
     assert not at.exception
-    assert [tab.label for tab in at.tabs] == [app.TAB_EXPERT, app.TAB_LAB]
+    assert [tab.label for tab in at.tabs] == [
+        app.TAB_UPLOAD,
+        app.TAB_REVIEW,
+        app.TAB_TECHNICAL,
+    ]
     assert len(at.toggle) == 0
     assert len(at.slider) == 0
     assert len(at.selectbox) == 0
@@ -729,14 +748,14 @@ def test_app_initial_layout_has_no_settings_controls_and_shows_logs(
 
     expander_labels = [expander.label for expander in at.expander]
     assert "لاگ سیستم" in expander_labels
-    assert "تطبیق با ادعای ثبت‌شده کاربر (اختیاری)" in expander_labels
+    assert "اطلاعات ادعای بیمه‌گذار (اختیاری)" in expander_labels
     assert all("آستانه" not in label for label in expander_labels)
-    assert all("اطلاعات ادعا" not in label for label in expander_labels)
 
     joined = _markdown(at)
     assert "حالت شبیه‌سازی فعال است" in joined
-    assert "آماده تحلیل فاکتور" in joined
+    assert "مراحل بررسی" in joined
     assert "هنوز تحلیلی انجام نشده است" in joined
+    assert "هنوز نتیجه‌ای برای بررسی ثبت نشده است" in joined
     assert at.button(key="analyze_button").disabled is True
     assert len(at.image) == 0
     assert len(at.code) == 1
@@ -755,7 +774,7 @@ def test_upload_mock_analyzes_and_renders_verdict_all_reasons_and_lab(
     _write_mock_sidecar(tmp_path / "samples", image_bytes)
 
     button = at.button(key="analyze_button")
-    assert button.label == "تحلیل فاکتور"
+    assert button.label == "بررسی فاکتور"
     assert button.disabled is True
 
     at.file_uploader(key="invoice_upload").set_value(
@@ -800,7 +819,13 @@ def test_upload_mock_analyzes_and_renders_verdict_all_reasons_and_lab(
     assert len(finding_cards) == len(data["findings"])
     assert len(finding_cards) >= 1
 
-    assert len(at.image) == 2
+    assert "وضعیت درخواست شما" in joined
+    assert "کد پیگیری" in joined
+    assert "fg-public-card" in joined
+    assert "fg-internal-strip" in joined
+    assert "امتیاز تحلیل‌گرهای پیکسلی" in joined
+    assert "فهرست شواهد تحلیل‌گرها" in expander_labels
+    assert len(at.image) == 3
     assert len(at.info) == 0
     assert len(list((tmp_path / "artifacts").glob("*/overlay.png"))) == 1
     assert len(list((tmp_path / "artifacts").glob("*/heatmap.png"))) == 1
@@ -907,7 +932,7 @@ def test_sample_selection_persists_result_and_clears_on_input_change(
 
     assert not at.exception
     assert len(at.error) == 0
-    assert len(at.image) == 2
+    assert len(at.image) == 3
     assert any("fg-report" in item.value for item in at.markdown)
     entries = PhashArchive(tmp_path / "data" / "archive.json").entries()
     assert [entry.filename for entry in entries] == ["demo_invoice.png"]
@@ -1188,6 +1213,38 @@ def test_lab_tab_renders_injected_report_details_images_and_log(
     assert "dashboard start" in _log_text(tmp_path)
 
 
+def test_review_and_technical_tabs_render_rich_results(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    at = _run_app(monkeypatch, tmp_path)
+    at.session_state[app.STATE_REPORT] = _rich_report()
+    at.run()
+
+    assert not at.exception
+    joined = _markdown(at)
+    for expected in (
+        "وضعیت درخواست شما",
+        "پیام عمومی نمونه",
+        "fg-internal-strip",
+        "مشکوک شدید",
+        "بحرانی",
+        "خلاصهٔ نهایی تحلیل",
+        "تضاد نمونه",
+        "ویژگی تایپوگرافی",
+        "دلایل و یافته‌ها",
+        "امتیاز تحلیل‌گرهای پیکسلی",
+        "پوشش تحلیل: ۹۰٪",
+        "DocTamper/DTD",
+        "شاهد کمکی نمونه",
+    ):
+        assert expected in joined
+    assert "fg-public-card" in joined
+    assert "fg-vlm-box" in joined
+    expander_labels = [expander.label for expander in at.expander]
+    assert "فهرست شواهد تحلیل‌گرها" in expander_labels
+    assert "اطلاعات ادعای بیمه‌گذار (اختیاری)" in expander_labels
+
+
 def test_lab_tab_warns_when_archive_is_corrupt(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1202,3 +1259,161 @@ def test_lab_tab_warns_when_archive_is_corrupt(
     assert "خواندن آرشیو ناموفق بود" in at.warning[0].value
     _, data = _json_code(at)
     assert data["run_id"] == "run-ui-test"
+
+
+def _rich_report() -> AnalysisReport:
+    evidence = EvidenceItem(
+        evidence_id="ev-1",
+        source="pixel_doctamper",
+        code="L2_DETECTOR_DOCTAMPER",
+        status=CheckStatus.FOUND,
+        severity=Severity.MEDIUM,
+        summary_fa="شاهد کمکی نمونه",
+    )
+    package = EvidencePackage(
+        analysis_id="run-ui-test",
+        classical_evidence=[evidence],
+        missing_checks=["typography"],
+        analysis_coverage=0.9,
+    )
+    review = VLMReviewResult(
+        assessment=ReviewAssessment.HIGH_SUSPICION,
+        summary_fa="خلاصهٔ نهایی تحلیل",
+        key_evidence_ids=["ev-1"],
+        conflicts=[{"evidence_ids": ["ev-1"], "description_fa": "تضاد نمونه"}],
+        missing_evidence=["ویژگی تایپوگرافی"],
+        recommended_public_action=PublicStatus.UNDER_REVIEW,
+        recommended_internal_priority=InternalPriority.HIGH,
+    )
+    return _make_report(
+        decision=Decision.REJECT,
+        risk_level=RiskLevel.HIGH,
+        risk_score=61.2,
+        layer2=Layer2Report(
+            detector_scores={"ela": 42.5, "resampling": 0.0},
+            pixel_risk=10.0,
+        ),
+        findings=[_finding("L3_NAME_FONT_MISMATCH", Severity.HIGH, layer=3)],
+    ).model_copy(
+        update={
+            "public_result": PublicResult(
+                status=PublicStatus.UNDER_REVIEW,
+                message_fa="پیام عمومی نمونه",
+                analysis_id="run-ui-test",
+            ),
+            "internal_result": InternalResult(
+                verdict=InternalVerdict.HIGH_SUSPICION,
+                priority=InternalPriority.CRITICAL,
+                review_required=True,
+                analysis_status=AnalysisStatus.COMPLETE,
+                evidence_coverage=1.0,
+                conflicts=[{"type": "sample"}],
+                vlm_review=review,
+            ),
+            "vlm_review": review,
+            "vlm_review_model": "gemini-x",
+            "evidence_package": package,
+        }
+    )
+
+
+def test_public_internal_vlm_and_evidence_helpers() -> None:
+    report = _rich_report()
+
+    public_html = app.render_public_result_card_html(report)
+    assert "در حال بررسی" in public_html
+    assert "پیام عمومی نمونه" in public_html
+    assert "run-ui-test" in public_html
+    for internal_only in ("HIGH_SUSPICION", "CRITICAL", "بحرانی", "خلاصهٔ نهایی تحلیل"):
+        assert internal_only not in public_html
+    assert "بدون نشانهٔ قابل توجه" in app.render_public_result_card_html(
+        _make_report(decision=Decision.APPROVE)
+    )
+
+    internal_html = app.render_internal_result_strip_html(report)
+    assert "مشکوک شدید" in internal_html
+    assert "بحرانی" in internal_html
+    assert "کامل" in internal_html
+    assert "۱۰۰٪" in internal_html
+    assert "تضاد ثبت‌شده" in internal_html
+    assert app.render_internal_result_strip_html(_make_report()) == ""
+
+    badges = app.render_vlm_review_badges_html(report)
+    assert "ارزیابی VLM-B" in badges
+    assert "gemini-x" in badges
+    assert "پیشنهاد وضعیت کاربر" in badges
+    concerns = app.render_vlm_concerns_html(report)
+    assert "تضاد نمونه" in concerns
+    assert "ویژگی تایپوگرافی" in concerns
+    assert app.render_vlm_concerns_html(_make_report()) == ""
+
+    scores_html = app.render_detector_scores_html(report)
+    assert "ELA" in scores_html
+    assert "۴۲٫۵" in scores_html
+    assert "کمکی" in scores_html
+    assert "resampling" not in scores_html
+
+    package = report.evidence_package
+    assert package is not None
+    summary_html = app.render_evidence_summary_html(package)
+    assert "پوشش تحلیل: ۹۰٪" in summary_html
+    assert "بررسی‌های ناقص: typography" in summary_html
+    evidence_html = app.render_evidence_table_html(package)
+    assert "DocTamper/DTD" in evidence_html
+    assert "شاهد کمکی نمونه" in evidence_html
+    assert "قابل اجرا نبود" not in evidence_html
+
+
+def test_document_facts_items_and_audit_checks_helpers() -> None:
+    extraction = InvoiceExtraction(
+        document_type=DocumentType.MEDICAL_PRESCRIPTION,
+        invoice_number="A-1",
+        issue_date_raw="1405/09/26",
+        items=[
+            InvoiceItem(
+                description="داروی نمونه",
+                quantity=Decimal("2"),
+                unit_price=Decimal("100"),
+                line_total=Decimal("200"),
+                insurance_share=Decimal("150"),
+                patient_share=Decimal("50"),
+            )
+        ],
+        subtotal=Decimal("200"),
+        payable_total=Decimal("200"),
+    )
+    report = _make_report(
+        layer3=Layer3Report(model="scripted-vlm", mock=True, extraction=extraction),
+    ).model_copy(
+        update={
+            "layer4": Layer4Report(
+                audit_checks=[
+                    AuditCheck(
+                        check_name="items_subtotal",
+                        actual_value=Decimal("200"),
+                        expected_value=Decimal("200"),
+                        difference=Decimal("0"),
+                        tolerance=Decimal("100"),
+                        status=CheckStatus.PASSED,
+                    )
+                ]
+            )
+        }
+    )
+
+    facts = app.render_document_facts_html(report)
+    assert "نسخه پزشکی" in facts
+    assert "A-1" in facts
+    assert "۱۴۰۵/۰۹/۲۶" in facts
+    assert "۲۰۰" in facts
+    assert app.render_document_facts_html(_make_report()) == ""
+
+    items = app.render_items_table_html(report)
+    assert "داروی نمونه" in items
+    assert "۱۵۰" in items
+    assert "قلمی استخراج نشد." in app.render_items_table_html(_make_report())
+
+    checks = app.render_audit_checks_table_html(report)
+    assert "بدون یافته" in checks
+    assert "مقدار مورد انتظار" in checks
+    assert "ممیزی عددی ثبت نشد." in app.render_audit_checks_table_html(_make_report())
