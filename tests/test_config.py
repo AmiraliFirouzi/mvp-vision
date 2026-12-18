@@ -204,8 +204,16 @@ def test_streamlit_theme_config() -> None:
     root = Path(__file__).resolve().parents[1]
     config = tomllib.loads((root / ".streamlit" / "config.toml").read_text(encoding="utf-8"))
 
-    assert config["theme"]["base"] == "dark"
-    for key in ("primaryColor", "backgroundColor", "secondaryBackgroundColor", "textColor"):
+    assert config["theme"]["base"] == "light"
+    assert config["theme"]["primaryColor"].lower() == "#1a4cac"
+    assert config["theme"]["backgroundColor"].lower() == "#f4f6f9"
+    for key in (
+        "primaryColor",
+        "backgroundColor",
+        "secondaryBackgroundColor",
+        "textColor",
+        "borderColor",
+    ):
         assert re.fullmatch(r"#[0-9a-fA-F]{6}", config["theme"][key])
     assert config["browser"]["gatherUsageStats"] is False
 
