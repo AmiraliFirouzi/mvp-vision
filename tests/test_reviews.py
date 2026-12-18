@@ -21,18 +21,24 @@ from fraudguard.reviews import (
 )
 from fraudguard.schemas import (
     AnalysisReport,
+    AnalysisStatus,
     AuditCheck,
     CheckStatus,
-    Decision,
     EvidenceItem,
+    EvidenceKind,
     EvidencePackage,
+    InternalPriority,
+    InternalResult,
+    InternalVerdict,
     Layer0Report,
     Layer1Report,
     Layer2Report,
     Layer3Report,
     Layer4Report,
     MetadataState,
-    RiskLevel,
+    PublicResult,
+    PublicStatus,
+    VerificationStatus,
 )
 
 
@@ -44,6 +50,10 @@ def _report(*, source_document_id: str | None = "sha-source") -> AnalysisReport:
         status=CheckStatus.PASSED,
         severity="info",
         summary_fa="نمونه",
+        evidence_kind=EvidenceKind.CLASSICAL_IMAGE,
+        lineage_id="pixel:ela",
+        independence_group="pixel:ela",
+        verification_status=VerificationStatus.NOT_REQUIRED,
     )
     audit = AuditCheck(
         check_name="subtotal_payable",
@@ -62,11 +72,20 @@ def _report(*, source_document_id: str | None = "sha-source") -> AnalysisReport:
         layer2=Layer2Report(),
         layer3=Layer3Report(model="m", mock=True),
         layer4=Layer4Report(),
-        risk_score=10.0,
-        risk_level=RiskLevel.LOW,
-        decision=Decision.MANUAL_REVIEW,
         plain_report_fa="گزارش",
         evidence_package=package,
+        public_result=PublicResult(
+            status=PublicStatus.UNDER_REVIEW,
+            message_fa="پیام امن.",
+            analysis_id="analysis-1",
+        ),
+        internal_result=InternalResult(
+            verdict=InternalVerdict.SUSPICIOUS,
+            priority=InternalPriority.MEDIUM,
+            review_required=True,
+            analysis_status=AnalysisStatus.COMPLETE,
+            evidence_coverage=1.0,
+        ),
         source_document_id=source_document_id,
     )
 

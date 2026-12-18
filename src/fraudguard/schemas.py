@@ -53,18 +53,30 @@ class MetadataState(StrEnum):
     STRIPPED_UNKNOWN = "stripped_unknown"
 
 
-class RiskLevel(StrEnum):
-    LOW = "low"
-    MEDIUM = "medium"
-    HIGH = "high"
-    CRITICAL = "critical"
+class EvidenceKind(StrEnum):
+    """Origin class of one evidence item (updated zero-training plan §5.3)."""
+
+    CLASSICAL_IMAGE = "CLASSICAL_IMAGE"
+    FILE_METADATA = "FILE_METADATA"
+    VLM_EXTRACTION = "VLM_EXTRACTION"
+    VLM_VISUAL = "VLM_VISUAL"
+    DETERMINISTIC_AUDIT = "DETERMINISTIC_AUDIT"
+    ARCHIVE_MATCH = "ARCHIVE_MATCH"
+    VLM_REVIEW = "VLM_REVIEW"
 
 
-class Decision(StrEnum):
-    APPROVE = "approve"
-    MANUAL_REVIEW = "manual_review"
-    REJECT = "reject"
-    REFER_INSPECTION = "refer_inspection"
+class VerificationStatus(StrEnum):
+    """Verification state of one evidence item (updated plan §5.3)."""
+
+    UNVERIFIED = "UNVERIFIED"
+    CONFIRMED = "CONFIRMED"
+    CONTRADICTED = "CONTRADICTED"
+    NOT_REQUIRED = "NOT_REQUIRED"
+
+
+# All layer-3 VLM-A findings and the layer-4 checks derived from its extraction
+# share this lineage so they can never become independent policy groups.
+VLM_A_LINEAGE_ID = "vlm-a-extraction"
 
 
 class DocumentType(StrEnum):
@@ -157,12 +169,26 @@ class EvidenceItem(StrictModel):
     applicable: bool = True
     applicability_reason_fa: str | None = None
     limitations_fa: str | None = None
+    evidence_kind: EvidenceKind
+    lineage_id: str = Field(min_length=1)
+    independence_group: str = Field(min_length=1)
+    derived_from: list[str] = Field(default_factory=list)
+    verification_status: VerificationStatus
 
-    @field_validator("evidence_id", "source", "code")
+    @field_validator(
+        "evidence_id", "source", "code", "lineage_id", "independence_group"
+    )
     @classmethod
     def _non_blank_identifier(cls, value: str) -> str:
         if not value.strip():
             raise ValueError("identifier fields must not be blank")
+        return value
+
+    @field_validator("derived_from")
+    @classmethod
+    def _non_blank_derived_from(cls, value: list[str]) -> list[str]:
+        if any(not item.strip() for item in value):
+            raise ValueError("derived_from entries must not be blank")
         return value
 
     @field_validator("bbox")
@@ -486,10 +512,6 @@ class Layer4Report(StrictModel):
     subtotal_payable_diff: Decimal | None = None
     claim_document_diff: Decimal | None = None
     date_valid: bool | None = None
-    weights_used: dict[str, float] = Field(default_factory=dict)
-    risk_score: float = Field(default=0.0, ge=0, le=100)
-    risk_level: RiskLevel = RiskLevel.LOW
-    decision: Decision = Decision.MANUAL_REVIEW
     findings: list[Finding] = Field(default_factory=list)
     audit_checks: list[AuditCheck] = Field(default_factory=list)
 
@@ -568,15 +590,12 @@ class AnalysisReport(StrictModel):
     layer3: Layer3Report
     layer4: Layer4Report
     findings: list[Finding] = Field(default_factory=list)
-    risk_score: float = Field(ge=0, le=100)
-    risk_level: RiskLevel
-    decision: Decision
     plain_report_fa: str
     durations_ms: dict[str, int] = Field(default_factory=dict)
     evidence_package: EvidencePackage | None = None
     vlm_review: VLMReviewResult | None = None
-    public_result: PublicResult | None = None
-    internal_result: InternalResult | None = None
+    public_result: PublicResult
+    internal_result: InternalResult
     source_document_id: str | None = None
     vlm_review_model: str | None = None
     vlm_review_mock: bool | None = None

@@ -12,15 +12,18 @@ from fraudguard.policy import (
     validate_vlm_review,
 )
 from fraudguard.schemas import (
+    VLM_A_LINEAGE_ID,
     AnalysisStatus,
     AuditCheck,
     CheckStatus,
     EvidenceItem,
+    EvidenceKind,
     EvidencePackage,
     InternalPriority,
     InternalVerdict,
     PublicStatus,
     Severity,
+    VerificationStatus,
     VLMReviewResult,
 )
 
@@ -33,6 +36,13 @@ def _item(
     status: CheckStatus = CheckStatus.FOUND,
     severity: Severity = Severity.HIGH,
     bbox: tuple[int, int, int, int] | None = None,
+    evidence_kind: EvidenceKind = EvidenceKind.FILE_METADATA,
+    lineage_id: str = "metadata:file",
+    independence_group: str = "metadata:file",
+    derived_from: list[str] | None = None,
+    verification_status: VerificationStatus = VerificationStatus.NOT_REQUIRED,
+    applicable: bool = True,
+    applicability_reason_fa: str | None = None,
 ) -> EvidenceItem:
     return EvidenceItem(
         evidence_id=evidence_id,
@@ -42,6 +52,13 @@ def _item(
         severity=severity,
         summary_fa="شاهد آزمایشی",
         bbox=bbox,
+        evidence_kind=evidence_kind,
+        lineage_id=lineage_id,
+        independence_group=independence_group,
+        derived_from=list(derived_from or []),
+        verification_status=verification_status,
+        applicable=applicable,
+        applicability_reason_fa=applicability_reason_fa,
     )
 
 
@@ -203,27 +220,45 @@ def test_validate_vlm_review_consistency_checks() -> None:
     )
 
 
+def _pixel_item(
+    evidence_id: str,
+    *,
+    source: str = "pixel_ela",
+    code: str = "L2_SUSPICIOUS_REGION",
+    bbox: tuple[int, int, int, int] = (10, 20, 30, 40),
+    lineage_id: str | None = None,
+    independence_group: str | None = None,
+    severity: Severity = Severity.HIGH,
+) -> EvidenceItem:
+    lineage = lineage_id or f"pixel:{source.removeprefix('pixel_')}"
+    group = independence_group or f"pixel:bbox:{bbox}"
+    return _item(
+        evidence_id,
+        source=source,
+        code=code,
+        bbox=bbox,
+        severity=severity,
+        evidence_kind=EvidenceKind.CLASSICAL_IMAGE,
+        lineage_id=lineage,
+        independence_group=group,
+        verification_status=VerificationStatus.NOT_REQUIRED,
+    )
+
+
 def test_validate_vlm_review_groups_duplicate_pixel_hotspot_representations() -> None:
     package = _package(
         items=[
-            _item(
+            _pixel_item(
                 "ev-pixel-ela",
                 source="pixel_ela",
                 code="L2_DETECTOR_ELA",
-                bbox=(10, 20, 30, 40),
             ),
-            _item(
+            _pixel_item(
                 "ev-pixel-srm",
                 source="pixel_srm",
                 code="L2_DETECTOR_SRM",
-                bbox=(10, 20, 30, 40),
             ),
-            _item(
-                "ev-l2-1",
-                source="pixel_ela",
-                code="L2_SUSPICIOUS_REGION",
-                bbox=(10, 20, 30, 40),
-            ),
+            _pixel_item("ev-l2-1", source="pixel_ela", code="L2_SUSPICIOUS_REGION"),
         ]
     )
     review = _suspicious_review(evidence_ids=["ev-pixel-ela"])
@@ -283,55 +318,78 @@ def test_policy_blurry_with_amount_anomaly_preserves_suspicion() -> None:
     assert internal_fallback.analysis_status is AnalysisStatus.PARTIAL
 
 
-def test_policy_groups_duplicate_script_findings_and_audit_backed_l4_items() -> None:
+def test_policy_groups_same_vlm_lineage_and_requires_independent_groups() -> None:
     script_l3 = _item(
         "ev-l3-script",
         source="digit_scripts",
         code="L3_NUMERAL_SCRIPT_INCONSISTENCY",
+        evidence_kind=EvidenceKind.VLM_VISUAL,
+        lineage_id=VLM_A_LINEAGE_ID,
+        independence_group=VLM_A_LINEAGE_ID,
+        verification_status=VerificationStatus.UNVERIFIED,
+    )
+    audit_meta = dict(
+        source="audit",
+        evidence_kind=EvidenceKind.DETERMINISTIC_AUDIT,
+        lineage_id=VLM_A_LINEAGE_ID,
+        independence_group=VLM_A_LINEAGE_ID,
+        verification_status=VerificationStatus.NOT_REQUIRED,
     )
     script_l4 = _item(
         "ev-l4-script",
-        source="audit",
         code="L4_NUMERAL_SCRIPT_MISMATCH",
+        **audit_meta,
     )
     l4_total = EvidenceItem(
         evidence_id="ev-l4-total",
-        source="audit",
         code="L4_TOTAL_MISMATCH",
         status=CheckStatus.FOUND,
         severity=Severity.HIGH,
         summary_fa="ناسازگاری جمع",
         raw_metrics={"source": "extraction.subtotal_split"},
+        **audit_meta,
     )
-    script_package = _package(items=[script_l3, script_l4])
-    review_scripts_only = _suspicious_review(evidence_ids=["ev-l3-script"])
-    assert validate_vlm_review(review_scripts_only, script_package) == []
-    _, single_script = evaluate_policy(script_package, vlm_review=review_scripts_only)
-    assert single_script.verdict is InternalVerdict.SUSPICIOUS
-
-    audit_package = _package(
-        items=[l4_total],
-        checks=[_check("subtotal_split")],
+    vlm_only_package = _package(items=[script_l3])
+    review_vlm_only = _suspicious_review(evidence_ids=["ev-l3-script"])
+    assert validate_vlm_review(review_vlm_only, vlm_only_package) == []
+    _, vlm_only = evaluate_policy(vlm_only_package, vlm_review=review_vlm_only)
+    assert vlm_only.verdict is InternalVerdict.SUSPICIOUS
+    assert any(
+        conflict["type"] == "vlm_suspicion_without_strong_evidence"
+        for conflict in vlm_only.conflicts
     )
-    review_audit_only = _suspicious_review(evidence_ids=["subtotal_split"])
-    assert validate_vlm_review(review_audit_only, audit_package) == []
-    _, single_audit = evaluate_policy(audit_package, vlm_review=review_audit_only)
-    assert single_audit.verdict is InternalVerdict.SUSPICIOUS
 
-    combined_package = _package(
+    same_lineage_package = _package(
         items=[script_l3, script_l4, l4_total],
         checks=[_check("subtotal_split")],
     )
-    _, two_groups = evaluate_policy(combined_package, vlm_review=_suspicious_review(
+    review_same_lineage = _suspicious_review(
         evidence_ids=["ev-l3-script", "subtotal_split"]
-    ))
-    assert two_groups.verdict is InternalVerdict.HIGH_SUSPICION
-
-    missing_script = validate_vlm_review(
-        _suspicious_review(evidence_ids=["subtotal_split"]),
-        _package(items=[script_l3], checks=[_check("subtotal_split")]),
     )
-    assert any("ev-l3-script" in error for error in missing_script)
+    assert validate_vlm_review(review_same_lineage, same_lineage_package) == []
+    _, same_lineage = evaluate_policy(
+        same_lineage_package, vlm_review=review_same_lineage
+    )
+    assert same_lineage.verdict is InternalVerdict.SUSPICIOUS
+
+    independent_package = _package(
+        items=[script_l3, script_l4, l4_total, _item("ev-strong")],
+        checks=[_check("subtotal_split")],
+    )
+    _, independent = evaluate_policy(
+        independent_package,
+        vlm_review=_suspicious_review(
+            evidence_ids=["ev-l3-script", "subtotal_split", "ev-strong"],
+            assessment="HIGH_SUSPICION",
+        ),
+    )
+    assert independent.verdict is InternalVerdict.HIGH_SUSPICION
+
+    missing_audit = validate_vlm_review(
+        _suspicious_review(evidence_ids=["ev-l4-script"]),
+        _package(items=[script_l4], checks=[_check("subtotal_split")]),
+    )
+    assert missing_audit == []
 
 
 def test_policy_multiple_independent_strong_evidence_yields_high_suspicion() -> None:
@@ -532,6 +590,113 @@ def test_policy_preserves_vlm_conflicts_and_evidence_metadata() -> None:
     assert internal.evidence_coverage == 0.875
     assert internal.analysis_status is AnalysisStatus.PARTIAL
     assert internal.verdict is InternalVerdict.SUSPICIOUS
+
+
+def test_policy_high_severity_metadata_alone_is_review_not_healthy() -> None:
+    package = _package(items=[_item("ev-strong")])
+    review = _review(key_evidence_ids=["ev-strong"])
+
+    assert validate_vlm_review(review, package)
+    errors = validate_vlm_review(_review(), package)
+    assert any("وجود شواهد قوی" in error for error in errors)
+
+    public, internal = evaluate_policy(package, vlm_review=review)
+    assert public.status is PublicStatus.UNDER_REVIEW
+    assert internal.verdict is InternalVerdict.SUSPICIOUS
+
+
+def test_policy_vlm_only_evidence_never_forms_strong_group() -> None:
+    package = _package(
+        items=[
+            _item(
+                "ev-vlm-1",
+                source="vlm_visual",
+                code="L3_WHITE_OUT_ERASE",
+                evidence_kind=EvidenceKind.VLM_VISUAL,
+                lineage_id=VLM_A_LINEAGE_ID,
+                independence_group=VLM_A_LINEAGE_ID,
+                verification_status=VerificationStatus.UNVERIFIED,
+            ),
+            _item(
+                "ev-vlm-2",
+                source="vlm_extraction",
+                code="L3_AMOUNT_DISAGREEMENT",
+                evidence_kind=EvidenceKind.VLM_EXTRACTION,
+                lineage_id=VLM_A_LINEAGE_ID,
+                independence_group=VLM_A_LINEAGE_ID,
+                verification_status=VerificationStatus.UNVERIFIED,
+            ),
+        ]
+    )
+    healthy = _review()
+    assert validate_vlm_review(healthy, package) == []
+    public, internal = evaluate_policy(package, vlm_review=healthy)
+    assert public.status is PublicStatus.NO_SIGNIFICANT_SIGNAL
+    assert internal.verdict is InternalVerdict.NO_SIGNIFICANT_SIGNAL
+
+    suspicious = _suspicious_review(
+        evidence_ids=["ev-vlm-1", "ev-vlm-2"],
+        assessment="HIGH_SUSPICION",
+    )
+    _, reviewed = evaluate_policy(package, vlm_review=suspicious)
+    assert reviewed.verdict is InternalVerdict.SUSPICIOUS
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"status": CheckStatus.ERROR},
+        {
+            "status": CheckStatus.NOT_APPLICABLE,
+            "applicable": False,
+            "applicability_reason_fa": "روی این تصویر قابل اجرا نیست.",
+        },
+        {"verification_status": VerificationStatus.CONTRADICTED},
+        {"verification_status": VerificationStatus.UNVERIFIED},
+    ],
+)
+def test_policy_invalid_or_non_found_evidence_never_strong(
+    overrides: dict[str, object],
+) -> None:
+    package = _package(items=[_item("ev-invalid", **overrides)])
+    _, internal = evaluate_policy(
+        package,
+        vlm_review=_suspicious_review(
+            evidence_ids=["ev-invalid"],
+            assessment="HIGH_SUSPICION",
+        ),
+    )
+    assert internal.verdict is InternalVerdict.SUSPICIOUS
+    assert any(
+        conflict["type"] == "vlm_suspicion_without_strong_evidence"
+        for conflict in internal.conflicts
+    )
+
+
+def test_policy_same_lineage_audit_checks_collapse_into_one_group() -> None:
+    two_checks = _package(
+        checks=[_check("subtotal_payable"), _check("claim_document")]
+    )
+    review = _suspicious_review(
+        evidence_ids=["subtotal_payable"],
+        assessment="HIGH_SUSPICION",
+    )
+    assert validate_vlm_review(review, two_checks) == []
+    _, internal = evaluate_policy(two_checks, vlm_review=review)
+    assert internal.verdict is InternalVerdict.SUSPICIOUS
+
+    with_independent_pixel = _package(
+        items=[_pixel_item("ev-pixel-ela")],
+        checks=[_check("subtotal_payable"), _check("claim_document")],
+    )
+    _, combined = evaluate_policy(
+        with_independent_pixel,
+        vlm_review=_suspicious_review(
+            evidence_ids=["subtotal_payable", "ev-pixel-ela"],
+            assessment="HIGH_SUSPICION",
+        ),
+    )
+    assert combined.verdict is InternalVerdict.HIGH_SUSPICION
 
 
 @pytest.mark.parametrize("status", list(PublicStatus))

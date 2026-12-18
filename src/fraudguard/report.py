@@ -1,9 +1,10 @@
 """Deterministic Persian plain-language report builder.
 
-``ReportComposer`` turns layer outputs and the scored ``Layer4Report`` into one
-human-readable Persian text. It performs no arithmetic on money or dates: every
-number is formatted from values already computed by layer 4 or scoring, and the
-VLM narrative is included only as a descriptive section.
+``ReportComposer`` turns layer outputs and the single policy result
+(``PublicResult``/``InternalResult``) into one human-readable Persian text. It
+performs no arithmetic on money or dates: every number is formatted from values
+already computed by layer 4/policy, and the VLM narrative is included only as a
+descriptive section.
 """
 
 from __future__ import annotations
@@ -12,9 +13,12 @@ from decimal import Decimal
 
 from fraudguard.persian import format_money_fa, to_persian_digits
 from fraudguard.schemas import (
+    AnalysisStatus,
     CheckStatus,
-    Decision,
     Finding,
+    InternalPriority,
+    InternalResult,
+    InternalVerdict,
     Layer0Report,
     Layer1Report,
     Layer2Report,
@@ -22,23 +26,37 @@ from fraudguard.schemas import (
     Layer4Report,
     LayerStatus,
     MetadataState,
-    RiskLevel,
+    PublicResult,
+    PublicStatus,
     Severity,
 )
 
 _TITLE = "گزارش ساده تحلیل فاکتور بیمه"
 
-_DECISION_LABELS: dict[Decision, str] = {
-    Decision.APPROVE: "تأیید",
-    Decision.MANUAL_REVIEW: "بررسی دستی",
-    Decision.REJECT: "رد",
-    Decision.REFER_INSPECTION: "ارجاع به بازرسی",
+_PUBLIC_STATUS_LABELS: dict[PublicStatus, str] = {
+    PublicStatus.RESUBMIT_REQUIRED: "نیاز به ارسال تصویر واضح‌تر",
+    PublicStatus.UNDER_REVIEW: "در حال بررسی",
+    PublicStatus.NO_SIGNIFICANT_SIGNAL: "بدون نشانهٔ قابل توجه",
+    PublicStatus.TEMPORARILY_UNAVAILABLE: "موقتاً در دسترس نیست",
 }
-_RISK_LABELS: dict[RiskLevel, str] = {
-    RiskLevel.LOW: "کم",
-    RiskLevel.MEDIUM: "متوسط",
-    RiskLevel.HIGH: "بالا",
-    RiskLevel.CRITICAL: "بحرانی",
+_INTERNAL_VERDICT_LABELS: dict[InternalVerdict, str] = {
+    InternalVerdict.NO_SIGNIFICANT_SIGNAL: "بدون نشانهٔ قابل توجه",
+    InternalVerdict.SUSPICIOUS: "مشکوک",
+    InternalVerdict.HIGH_SUSPICION: "احتمال بالای تقلب",
+    InternalVerdict.INCONCLUSIVE: "نتیجه‌گیری نامشخص",
+    InternalVerdict.ANALYSIS_FAILED: "تحلیل ناموفق",
+}
+_PRIORITY_LABELS: dict[InternalPriority, str] = {
+    InternalPriority.LOW: "کم",
+    InternalPriority.MEDIUM: "متوسط",
+    InternalPriority.HIGH: "بالا",
+    InternalPriority.CRITICAL: "بحرانی",
+}
+_ANALYSIS_STATUS_LABELS: dict[AnalysisStatus, str] = {
+    AnalysisStatus.COMPLETE: "کامل",
+    AnalysisStatus.PARTIAL: "ناقص",
+    AnalysisStatus.INSUFFICIENT: "ناکافی",
+    AnalysisStatus.FAILED: "ناموفق",
 }
 _SEVERITY_LABELS: dict[Severity, str] = {
     Severity.INFO: "اطلاعاتی",
@@ -229,7 +247,7 @@ def _finding_line(finding: Finding) -> str:
 
 
 class ReportComposer:
-    """Compose the deterministic Persian plain report for a scored claim."""
+    """Compose the deterministic Persian plain report from policy results."""
 
     def compose(
         self,
@@ -239,19 +257,24 @@ class ReportComposer:
         layer2: Layer2Report,
         layer3: Layer3Report,
         layer4: Layer4Report,
+        public_result: PublicResult,
+        internal_result: InternalResult,
         claim_id: str | None = None,
     ) -> str:
         lines: list[str] = [_TITLE]
         if claim_id and claim_id.strip():
             lines.append(f"شناسه ادعا: {claim_id.strip()}")
 
+        coverage = to_persian_digits(f"{internal_result.evidence_coverage * 100:.0f}")
         lines.extend(
             [
                 "",
                 "نتیجه کلی",
-                f"- تصمیم پیشنهادی: {_DECISION_LABELS[layer4.decision]}",
-                f"- سطح ریسک: {_RISK_LABELS[layer4.risk_level]}",
-                f"- امتیاز ریسک: {_decimal_fa(layer4.risk_score)} از ۱۰۰",
+                f"- وضعیت کاربر: {_PUBLIC_STATUS_LABELS[public_result.status]}",
+                f"- نتیجه داخلی: {_INTERNAL_VERDICT_LABELS[internal_result.verdict]}",
+                f"- اولویت بررسی: {_PRIORITY_LABELS[internal_result.priority]}",
+                f"- وضعیت تحلیل: {_ANALYSIS_STATUS_LABELS[internal_result.analysis_status]}",
+                f"- پوشش شواهد: {coverage}٪",
                 "",
                 "ممیزی عددی و تاریخ",
                 f"- جمع‌های فاکتور: {_math_status(layer4)}",

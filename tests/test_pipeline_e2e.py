@@ -21,11 +21,12 @@ from fraudguard.imaging import UnreadableImageError
 from fraudguard.pipeline import build_evidence_package, run_analysis
 from fraudguard.privacy import sanitize_artifact_payload
 from fraudguard.schemas import (
+    VLM_A_LINEAGE_ID,
     AnalysisReport,
     AnalysisRequest,
     AuditCheck,
     CheckStatus,
-    Decision,
+    EvidenceKind,
     Finding,
     Hotspot,
     Layer0Report,
@@ -35,9 +36,9 @@ from fraudguard.schemas import (
     Layer4Report,
     LayerStatus,
     MetadataState,
-    RiskLevel,
     Severity,
     TimestampAnomaly,
+    VerificationStatus,
 )
 from fraudguard.vlm import factory as vlm_factory
 from fraudguard.vlm.base import VLMClient, VLMError
@@ -194,17 +195,14 @@ def test_full_pipeline_with_scripted_vlm_approves_clean_invoice(tmp_path: Path) 
     assert report.layer4.claim_document_diff is None
     assert report.layer4.date_valid is True
     assert report.layer4.findings == []
-    assert report.risk_level is RiskLevel.LOW
-    assert report.decision is Decision.APPROVE
-    assert 0 < report.risk_score < 25
-    assert set(report.layer4.weights_used) == {"l1", "l2", "l3", "l4"}
-    assert report.layer4.weights_used["l1"] == pytest.approx(0.06)
-    assert report.layer4.weights_used["l2"] == pytest.approx(0.32)
-    assert report.layer4.weights_used["l3"] == pytest.approx(0.26)
-    assert report.layer4.weights_used["l4"] == pytest.approx(0.36)
-    assert report.risk_score == report.layer4.risk_score
-    assert report.risk_level is report.layer4.risk_level
-    assert report.decision is report.layer4.decision
+    assert report.public_result.status.value == "TEMPORARILY_UNAVAILABLE"
+    assert report.internal_result.verdict.value == "INCONCLUSIVE"
+    assert report.internal_result.analysis_status.value == "PARTIAL"
+    assert not any(
+        key in stored_report for key in ("decision", "risk_score", "risk_level")
+    )
+    assert "weights_used" not in stored_report["layer4"]
+    assert stored_report["policy_version"] == "policy-v2"
 
     assert report.findings
     ranks = [_SEVERITY_RANK[finding.severity.value] for finding in report.findings]
@@ -217,7 +215,9 @@ def test_full_pipeline_with_scripted_vlm_approves_clean_invoice(tmp_path: Path) 
     assert all(isinstance(value, int) and value >= 0 for value in report.durations_ms.values())
     assert report.plain_report_fa.splitlines()[0] == "گزارش ساده تحلیل فاکتور بیمه"
     assert "شناسه ادعا: CLM-100" in report.plain_report_fa
-    assert "- تصمیم پیشنهادی: تأیید" in report.plain_report_fa
+    assert "- وضعیت کاربر: موقتاً در دسترس نیست" in report.plain_report_fa
+    assert "- نتیجه داخلی: نتیجه‌گیری نامشخص" in report.plain_report_fa
+    assert "تصمیم پیشنهادی" not in report.plain_report_fa
     assert "مشاهدات بصری اولیهٔ VLM-A" in report.plain_report_fa
 
     entries = PhashArchive(settings.archive_path).entries()
@@ -500,6 +500,23 @@ def test_evidence_package_includes_layer3_and_layer4_findings_for_vlm_b() -> Non
     assert items["L3_AMOUNT_DISAGREEMENT"].source == "vlm_extraction"
     assert items["L4_TOTAL_MISMATCH"].source == "audit"
     assert items["L4_NATIONAL_ID_INVALID"].source == "audit"
+    assert items["L3_STAMP_SIGNATURE_SUSPICIOUS"].evidence_kind is EvidenceKind.VLM_VISUAL
+    assert items["L3_NAME_FONT_MISMATCH"].evidence_kind is EvidenceKind.VLM_VISUAL
+    assert items["L3_NUMERAL_SCRIPT_INCONSISTENCY"].evidence_kind is EvidenceKind.VLM_VISUAL
+    assert items["L3_AMOUNT_DISAGREEMENT"].evidence_kind is EvidenceKind.VLM_EXTRACTION
+    assert items["L4_TOTAL_MISMATCH"].evidence_kind is EvidenceKind.DETERMINISTIC_AUDIT
+    assert items["L4_NATIONAL_ID_INVALID"].evidence_kind is EvidenceKind.DETERMINISTIC_AUDIT
+    for item in items.values():
+        if item.code.startswith(("L3_", "L4_")):
+            assert item.lineage_id == VLM_A_LINEAGE_ID
+            assert item.independence_group == VLM_A_LINEAGE_ID
+        if item.code.startswith("L3_"):
+            assert item.verification_status is VerificationStatus.UNVERIFIED
+        else:
+            assert item.verification_status is VerificationStatus.NOT_REQUIRED
+            assert item.derived_from == ["extraction"]
+    assert items["L3_NAME_FONT_MISMATCH"].derived_from == ["extraction"]
+    assert items["L3_NUMERAL_SCRIPT_INCONSISTENCY"].derived_from == ["extraction"]
     assert (
         items["L3_STAMP_SIGNATURE_SUSPICIOUS"].raw_metrics["location_hint"]
         == "روی ردیف 5 و 6"
@@ -568,6 +585,10 @@ def test_evidence_package_converts_pixel_hotspot_with_bbox_and_artifact() -> Non
     assert item.image_artifact_path == "artifacts/x/overlay.png"
     assert item.raw_metrics["score"] == 70.0
     assert item.status is CheckStatus.FOUND
+    assert item.evidence_kind is EvidenceKind.CLASSICAL_IMAGE
+    assert item.lineage_id == "pixel:fusion"
+    assert item.independence_group == "pixel:bbox:(1, 2, 30, 40)"
+    assert item.verification_status is VerificationStatus.NOT_REQUIRED
     assert package.missing_checks == ["extraction", "math_audit", "date_audit"]
     assert package.analysis_coverage == 0.5
 
@@ -674,7 +695,7 @@ def test_pipeline_runs_vlm_b_after_audit_and_attaches_vlm_review(
     assert report.vlm_review.assessment.value == "NO_SIGNIFICANT_SIGNAL"
     assert report.vlm_review.key_evidence_ids == ["items_total"]
     assert report.vlm_review.recommended_internal_priority.value == "LOW"
-    assert report.decision is Decision.APPROVE
+    assert not hasattr(report, "decision")
     assert report.public_result is not None
     assert report.public_result.status.value == "NO_SIGNIFICANT_SIGNAL"
     assert report.public_result.analysis_id == "run-vlm-b"
@@ -723,7 +744,6 @@ def test_pipeline_vlm_b_failure_is_soft_and_preserves_decision(tmp_path: Path) -
     assert report.vlm_review is None
     assert len(client.calls) == 3
     assert report.layer3.status is LayerStatus.OK
-    assert report.decision is Decision.APPROVE
     assert report.public_result is not None
     assert report.public_result.status.value == "TEMPORARILY_UNAVAILABLE"
     assert report.public_result.status.value != "NO_SIGNIFICANT_SIGNAL"
@@ -819,7 +839,6 @@ def test_pipeline_policy_fallback_keeps_suspicion_when_vlm_claims_healthy(
 
     assert len(client.calls) == 3
     assert report.vlm_review is None
-    assert report.decision is Decision.REJECT
     assert report.public_result is not None
     assert report.public_result.status.value == "UNDER_REVIEW"
     assert report.internal_result is not None
@@ -854,7 +873,8 @@ def test_file_path_input_autogenerates_run_id_and_records_filename(tmp_path: Pat
     assert (settings.artifacts_dir / report.run_id / "overlay.png").exists()
     assert (settings.artifacts_dir / report.run_id / "report.json").exists()
     assert report.layer4.date_valid is True
-    assert report.decision is Decision.APPROVE
+    assert report.public_result.status.value == "TEMPORARILY_UNAVAILABLE"
+    assert report.internal_result.verdict.value == "INCONCLUSIVE"
 
 
 def test_mismatched_invoice_is_rejected_by_strict_floor(tmp_path: Path) -> None:
@@ -881,18 +901,17 @@ def test_mismatched_invoice_is_rejected_by_strict_floor(tmp_path: Path) -> None:
     assert report.layer4.claim_document_diff is None
     codes = {finding.code for finding in report.layer4.findings}
     assert {"L4_LINE_TOTAL_MISMATCH", "L4_TOTAL_MISMATCH"} <= codes
-    assert report.risk_level is RiskLevel.MEDIUM
-    assert report.decision is Decision.REJECT
-    assert 25 <= report.risk_score < 50
-    assert "- تصمیم پیشنهادی: رد" in report.plain_report_fa
+    assert report.public_result.status.value == "UNDER_REVIEW"
+    assert report.internal_result.verdict.value == "SUSPICIOUS"
+    assert report.internal_result.analysis_status.value == "PARTIAL"
+    assert "- وضعیت کاربر: در حال بررسی" in report.plain_report_fa
+    assert "- نتیجه داخلی: مشکوک" in report.plain_report_fa
     assert "- جمع‌های فاکتور: جمع‌های فاکتور ناسازگار است." in report.plain_report_fa
     assert "- اختلاف جمع اقلام: ۵۰" in report.plain_report_fa
     for finding in report.layer4.findings:
         if finding.code in {"L4_LINE_TOTAL_MISMATCH", "L4_TOTAL_MISMATCH"}:
             assert "نشانه احتمال دست‌کاری مبلغ در سند" in finding.detail_fa
-    assert report.layer4.weights_used == pytest.approx(
-        {"l1": 0.06, "l2": 0.32, "l3": 0.26, "l4": 0.36}
-    )
+    assert not hasattr(report.layer4, "weights_used")
 
 
 def test_tdata_style_comma_amounts_and_deleted_zero_end_in_reject_without_repair(
@@ -959,9 +978,9 @@ def test_tdata_style_comma_amounts_and_deleted_zero_end_in_reject_without_repair
     assert report.layer4.math_ok is False
     codes = {finding.code for finding in report.layer4.findings}
     assert {"L4_LINE_TOTAL_MISMATCH", "L4_TOTAL_MISMATCH"} <= codes
-    assert report.risk_level is RiskLevel.MEDIUM
-    assert report.decision is Decision.REJECT
-    assert "- تصمیم پیشنهادی: رد" in report.plain_report_fa
+    assert report.public_result.status.value == "UNDER_REVIEW"
+    assert report.internal_result.verdict.value == "SUSPICIOUS"
+    assert "- نتیجه داخلی: مشکوک" in report.plain_report_fa
     finding = next(
         item for item in report.layer4.findings if item.code == "L4_LINE_TOTAL_MISMATCH"
     )
@@ -970,7 +989,9 @@ def test_tdata_style_comma_amounts_and_deleted_zero_end_in_reject_without_repair
         encoding="utf-8"
     )
     assert "sk-test-never-leaked-123456" not in report_text
-    assert json.loads(report_text)["decision"] == "reject"
+    stored = json.loads(report_text)
+    assert "decision" not in stored
+    assert stored["internal_result"]["verdict"] == "SUSPICIOUS"
 
 
 def test_tampered_pharmacy_prescription_is_rejected(tmp_path: Path) -> None:
@@ -1031,12 +1052,13 @@ def test_tampered_pharmacy_prescription_is_rejected(tmp_path: Path) -> None:
     finding = next(f for f in report.layer4.findings if f.code == "L4_TOTAL_MISMATCH")
     assert finding.severity.value == "high"
     assert "نشانه احتمال دست‌کاری مبلغ در سند" in finding.detail_fa
-    assert report.decision is Decision.REJECT
-    assert "- تصمیم پیشنهادی: رد" in report.plain_report_fa
+    assert report.public_result.status.value == "UNDER_REVIEW"
+    assert report.internal_result.verdict.value == "SUSPICIOUS"
+    assert "- نتیجه داخلی: مشکوک" in report.plain_report_fa
     assert "- جمع‌های فاکتور: جمع‌های فاکتور ناسازگار است." in report.plain_report_fa
 
 
-def test_healthy_pharmacy_prescription_is_approved(tmp_path: Path) -> None:
+def test_healthy_pharmacy_prescription_is_not_flagged_without_review(tmp_path: Path) -> None:
     settings = _settings(tmp_path)
     payload = json.dumps(
         {
@@ -1090,7 +1112,8 @@ def test_healthy_pharmacy_prescription_is_approved(tmp_path: Path) -> None:
 
     assert report.layer4.math_ok is True
     assert report.layer4.findings == []
-    assert report.decision is Decision.APPROVE
+    assert report.public_result.status.value == "TEMPORARILY_UNAVAILABLE"
+    assert report.internal_result.verdict.value == "INCONCLUSIVE"
     assert "L4_TOTAL_MISMATCH" not in {finding.code for finding in report.findings}
 
 
@@ -1127,8 +1150,10 @@ def test_police_report_is_manual_review_not_approve(tmp_path: Path) -> None:
         f for f in report.layer4.findings if f.code == "L4_NON_FINANCIAL_DOCUMENT"
     )
     assert finding.severity.value == "info"
-    assert report.decision is Decision.MANUAL_REVIEW
-    assert "- تصمیم پیشنهادی: بررسی دستی" in report.plain_report_fa
+    assert report.public_result.status.value == "TEMPORARILY_UNAVAILABLE"
+    assert report.internal_result.verdict.value == "INCONCLUSIVE"
+    assert report.public_result.status.value != "NO_SIGNIFICANT_SIGNAL"
+    assert "- نتیجه داخلی: نتیجه‌گیری نامشخص" in report.plain_report_fa
 
 
 def test_mixed_numeral_script_in_extraction_requires_review(tmp_path: Path) -> None:
@@ -1154,7 +1179,8 @@ def test_mixed_numeral_script_in_extraction_requires_review(tmp_path: Path) -> N
     assert finding.severity.value == "high"
     assert finding.layer == 4
     assert "L4_NATIONAL_ID_INVALID" not in {f.code for f in report.findings}
-    assert report.decision is Decision.MANUAL_REVIEW
+    assert report.public_result.status.value == "UNDER_REVIEW"
+    assert report.internal_result.verdict.value == "SUSPICIOUS"
     assert "ناهمگونی خط ارقام در فیلدهای سند" in report.plain_report_fa
 
 
@@ -1199,8 +1225,9 @@ def test_scripted_name_font_and_mixed_digit_script_fraud_never_approves(
         "L4_NUMERAL_SCRIPT_MISMATCH",
     } <= codes
     assert "L3_FONT_MISMATCH" not in codes
-    assert report.decision is Decision.MANUAL_REVIEW
-    assert "- تصمیم پیشنهادی: بررسی دستی" in report.plain_report_fa
+    assert report.public_result.status.value == "UNDER_REVIEW"
+    assert report.internal_result.verdict.value == "SUSPICIOUS"
+    assert "- نتیجه داخلی: مشکوک" in report.plain_report_fa
     assert "فونت نام بیمه‌شده ناهمگون است" in report.plain_report_fa
     assert "ناهمگونی خط ارقام در فیلدهای سند" in report.plain_report_fa
 
@@ -1218,17 +1245,22 @@ def test_second_identical_upload_is_flagged_and_requires_review(tmp_path: Path) 
         second_request, settings=settings, client=client, run_id="run-2", today=TODAY
     )
 
-    assert first.decision is Decision.APPROVE
+    assert first.public_result.status.value == "TEMPORARILY_UNAVAILABLE"
     assert second.layer0.duplicate_candidates
     candidate = second.layer0.duplicate_candidates[0]
     assert candidate.doc_id == "run-1"
     assert candidate.hamming_distance == 0
     assert "L0_DUPLICATE_CANDIDATE" in {f.code for f in second.layer0.findings}
-    assert second.risk_score == pytest.approx(first.risk_score + 12.0, abs=0.01)
-    assert second.risk_level is RiskLevel.LOW
-    assert second.decision is Decision.MANUAL_REVIEW
-    assert "- تصمیم پیشنهادی: بررسی دستی" in second.plain_report_fa
+    assert second.public_result.status.value == "UNDER_REVIEW"
+    assert second.internal_result.verdict.value == "SUSPICIOUS"
+    assert "- نتیجه داخلی: مشکوک" in second.plain_report_fa
     assert "فاکتور مشابه در آرشیو پیدا شد" in second.plain_report_fa
+    duplicate_item = next(
+        item
+        for item in second.evidence_package.classical_evidence
+        if item.code == "L0_DUPLICATE_CANDIDATE"
+    )
+    assert duplicate_item.evidence_kind is EvidenceKind.ARCHIVE_MATCH
     entries = PhashArchive(settings.archive_path).entries()
     assert [entry.doc_id for entry in entries] == ["run-1", "run-2"]
     assert [entry.claim_id for entry in entries] == ["CLM-100", "CLM-101"]
@@ -1248,8 +1280,8 @@ def test_same_claim_reupload_is_not_duplicate_and_archives_once(tmp_path: Path) 
 
     assert first.layer0.duplicate_candidates == []
     assert second.layer0.duplicate_candidates == []
-    assert second.risk_score == pytest.approx(first.risk_score, abs=0.01)
-    assert second.decision is Decision.APPROVE
+    assert second.public_result.status.value == first.public_result.status.value
+    assert second.internal_result.verdict.value == "INCONCLUSIVE"
     assert "L0_DUPLICATE_CANDIDATE" not in {f.code for f in second.findings}
     entries = PhashArchive(settings.archive_path).entries()
     assert [entry.doc_id for entry in entries] == ["run-1"]
@@ -1274,12 +1306,12 @@ def test_reupload_without_claim_id_flags_duplicate_but_does_not_accumulate(
         request, settings=settings, client=client, run_id="run-2", today=TODAY
     )
 
-    assert first.decision is Decision.APPROVE
+    assert first.public_result.status.value == "TEMPORARILY_UNAVAILABLE"
     assert [(c.doc_id, c.hamming_distance) for c in second.layer0.duplicate_candidates] == [
         ("run-1", 0)
     ]
-    assert second.risk_score == pytest.approx(first.risk_score + 12.0, abs=0.01)
-    assert second.decision is Decision.MANUAL_REVIEW
+    assert second.public_result.status.value == "UNDER_REVIEW"
+    assert second.internal_result.verdict.value == "SUSPICIOUS"
     entries = PhashArchive(settings.archive_path).entries()
     assert [entry.doc_id for entry in entries] == ["run-1"]
     assert entries[0].claim_id is None
@@ -1532,7 +1564,7 @@ def test_failed_vlm_analysis_is_not_archived(tmp_path: Path) -> None:
     assert not settings.archive_path.exists()
 
 
-def test_blurry_image_gets_manual_review_floor(tmp_path: Path) -> None:
+def test_blurry_image_requires_resubmit(tmp_path: Path) -> None:
     settings = _settings(tmp_path)
     request = AnalysisRequest(
         file_bytes=_invoice_image(lines=False),
@@ -1552,13 +1584,15 @@ def test_blurry_image_gets_manual_review_floor(tmp_path: Path) -> None:
     assert report.layer0.status is LayerStatus.WARNING
     assert "L0_BLURRY" in {finding.code for finding in report.layer0.findings}
     assert report.layer4.status is LayerStatus.OK
-    assert report.risk_level is RiskLevel.LOW
-    assert report.decision is Decision.MANUAL_REVIEW
+    assert report.public_result.status.value == "RESUBMIT_REQUIRED"
+    assert report.internal_result.verdict.value == "INCONCLUSIVE"
     assert "کیفیت تصویر پایین است" in report.plain_report_fa
-    assert "- تصمیم پیشنهادی: بررسی دستی" in report.plain_report_fa
+    assert "- وضعیت کاربر: نیاز به ارسال تصویر واضح‌تر" in report.plain_report_fa
 
 
-def test_vlm_failure_degrades_to_error_and_renormalizes_weights(tmp_path: Path) -> None:
+def test_vlm_failure_degrades_to_error_and_marks_analysis_insufficient(
+    tmp_path: Path,
+) -> None:
     settings = _settings(tmp_path)
     client = _ScriptedClient(VLMError("offline"))
     request = AnalysisRequest(
@@ -1586,12 +1620,11 @@ def test_vlm_failure_degrades_to_error_and_renormalizes_weights(tmp_path: Path) 
     assert report.layer4.subtotal_payable_diff is None
     assert report.layer4.claim_document_diff is None
     assert report.layer4.date_valid is True
-    assert "l3" not in report.layer4.weights_used
-    assert set(report.layer4.weights_used) == {"l1", "l2", "l4"}
-    assert sum(report.layer4.weights_used.values()) == pytest.approx(1.0, abs=1e-5)
-    assert report.layer4.weights_used["l1"] == pytest.approx(0.06 / 0.74, abs=1e-5)
-    assert report.risk_level is RiskLevel.LOW
-    assert report.decision is Decision.MANUAL_REVIEW
+    assert not hasattr(report.layer4, "weights_used")
+    assert report.public_result.status.value == "TEMPORARILY_UNAVAILABLE"
+    assert report.internal_result.verdict.value == "INCONCLUSIVE"
+    assert report.internal_result.analysis_status.value == "INSUFFICIENT"
+    assert not report.public_result.status.value == "NO_SIGNIFICANT_SIGNAL"
     assert "روایت مشاهدات سند" not in report.plain_report_fa
     error_line = next(
         line for line in report.plain_report_fa.splitlines() if line.startswith("توجه:")
@@ -1615,8 +1648,9 @@ def test_vlm_429_error_without_claims_never_approves(tmp_path: Path) -> None:
     assert report.layer3.status is LayerStatus.ERROR
     assert report.layer4.status is LayerStatus.SKIPPED
     assert report.layer4.math_ok is None
-    assert report.decision is Decision.MANUAL_REVIEW
-    assert "- تصمیم پیشنهادی: بررسی دستی" in report.plain_report_fa
+    assert report.public_result.status.value == "TEMPORARILY_UNAVAILABLE"
+    assert report.internal_result.verdict.value == "INCONCLUSIVE"
+    assert "- وضعیت کاربر: موقتاً در دسترس نیست" in report.plain_report_fa
 
 
 @pytest.mark.parametrize(
@@ -1660,7 +1694,8 @@ def test_layer_failure_is_isolated(
         line for line in report.plain_report_fa.splitlines() if line.startswith("توجه:")
     )
     assert error_line == f"توجه: این بررسی‌ها با خطا مواجه شدند: {error_label}"
-    assert 0 <= report.risk_score <= 100
+    assert report.public_result is not None
+    assert report.internal_result is not None
     assert AnalysisReport.model_validate_json(report.model_dump_json()) == report
 
     if layer_index == 0:
@@ -1671,17 +1706,12 @@ def test_layer_failure_is_isolated(
         assert "کیفیت تصویر" not in prompt
     elif layer_index == 1:
         assert "- وضعیت متادیتا: نامشخص (خطا در بررسی متادیتا)" in report.plain_report_fa
-        assert "l1" not in report.layer4.weights_used
-        assert report.layer4.weights_used["l2"] == pytest.approx(0.25 / 0.80, abs=1e-5)
         assert "متادیتا" not in client.calls[0]["user_prompt"]
     elif layer_index == 2:
         prompt = client.calls[0]["user_prompt"]
         assert "تحلیل پیکسلی انجام نشد." not in prompt
         assert "- تحلیل پیکسلی:" not in prompt
-    if layer_index in (2, 3, 4):
-        assert f"l{layer_index}" not in report.layer4.weights_used
-    if layer_index in (1, 2, 3, 4):
-        assert sum(report.layer4.weights_used.values()) == pytest.approx(1.0, abs=1e-5)
+    assert not hasattr(report.layer4, "weights_used")
 
 
 def test_mock_mode_default_uses_mock_vlm_without_network(
@@ -1739,8 +1769,8 @@ def test_mock_mode_missing_sidecar_fails_softly_without_fabricated_data(
     assert report.layer4.status is LayerStatus.SKIPPED
     assert report.layer4.math_ok is None
     assert report.layer4.findings == []
-    assert report.decision is Decision.MANUAL_REVIEW
-    assert report.risk_score < 25.0
+    assert report.public_result.status.value == "TEMPORARILY_UNAVAILABLE"
+    assert report.internal_result.verdict.value == "INCONCLUSIVE"
     assert not any(
         finding.layer in (3, 4) for finding in report.findings
     )
@@ -2039,20 +2069,28 @@ def test_invalid_run_id_rejected_before_side_effects(tmp_path: Path, run_id: str
     assert not settings.artifacts_dir.exists()
 
 
-def test_scoring_settings_are_passed_through(tmp_path: Path) -> None:
-    settings = _settings(tmp_path, risk_threshold_medium=2.0)
+def test_legacy_risk_threshold_does_not_create_decision_path(
+    tmp_path: Path,
+) -> None:
+    settings = _settings(
+        tmp_path,
+        risk_threshold_medium=2.0,
+        vlm_review_enabled=True,
+    )
+    client = _ReviewScriptedClient([_payload(), _review_json()])
 
     report = run_analysis(
         _request(),
         settings=settings,
-        client=_ScriptedClient(_payload()),
+        client=client,
         run_id="run-threshold",
         today=TODAY,
     )
 
-    assert report.risk_score >= 2.0
-    assert report.risk_level is RiskLevel.MEDIUM
-    assert report.decision is Decision.MANUAL_REVIEW
+    assert report.public_result.status.value == "NO_SIGNIFICANT_SIGNAL"
+    assert report.internal_result.verdict.value == "NO_SIGNIFICANT_SIGNAL"
+    assert not hasattr(report, "decision")
+    assert not hasattr(report, "risk_score")
 
 
 def test_vlm_context_includes_metadata_and_hotspot_locations() -> None:
@@ -2155,10 +2193,11 @@ def test_scripted_white_out_erase_anomaly_never_approves(tmp_path: Path) -> None
     finding = next(f for f in report.findings if f.code == "L3_WHITE_OUT_ERASE")
     assert finding.layer == 3
     assert finding.severity.value == "high"
-    assert report.decision is Decision.MANUAL_REVIEW
-    assert report.decision is not Decision.APPROVE
-    assert report.risk_score > 0.0
-    assert "بررسی دستی" in report.plain_report_fa
+    assert report.public_result.status.value == "TEMPORARILY_UNAVAILABLE"
+    assert report.public_result.status.value != "NO_SIGNIFICANT_SIGNAL"
+    assert report.internal_result.verdict.value == "INCONCLUSIVE"
+    assert not hasattr(report, "decision")
+    assert "نتیجه داخلی: نتیجه‌گیری نامشخص" in report.plain_report_fa
     assert "لکه سفید پاک‌کن روی رقم" in report.plain_report_fa
 
 
@@ -2195,7 +2234,7 @@ def test_pipeline_saves_source_document_metadata_and_can_opt_out(tmp_path: Path)
     saved = settings.artifacts_dir / "run-doc-keep" / "document.jpg"
     assert saved.read_bytes() == source_bytes
     assert report.source_document_id == hashlib.sha256(source_bytes).hexdigest()
-    assert report.policy_version == "policy-v1"
+    assert report.policy_version == "policy-v2"
     assert set(report.prompt_versions) == {
         "vlm_a_extraction",
         "vlm_a_digit_scripts",

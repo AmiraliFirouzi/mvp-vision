@@ -7,7 +7,7 @@ Minimal local web application. This guide explains how to run it on another mach
 - [docs/DEVELOPER_GUIDE.md](docs/DEVELOPER_GUIDE.md) — canonical developer guide: data flow, layer-by-layer behavior, all filters/detectors (main fusion vs auxiliary), thresholds, limitations, schemas, API/dashboard, env vars, testing and remaining backlog.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — architecture overview and project structure.
 - [docs/PROGRESS.md](docs/PROGRESS.md) and [docs/HANDOFF.md](docs/HANDOFF.md) — implementation status, manual test results and session handoff.
-- [docs/DECISIONS.md](docs/DECISIONS.md) — ADR log (ADR-050..081 cover the zero-training architecture, API, DocTamper plugin and UI).
+- [docs/DECISIONS.md](docs/DECISIONS.md) — ADR log (ADR-050..082 cover the zero-training architecture, API, DocTamper plugin, UI, and single-policy decision/evidence-lineage consolidation).
 - [docs/PENDING_FIXES.md](docs/PENDING_FIXES.md) — historical pre-zero-training plan (superseded; kept for reference only).
 
 ## Requirements

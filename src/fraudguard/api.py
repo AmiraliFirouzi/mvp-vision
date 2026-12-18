@@ -150,6 +150,27 @@ def _analysis_dir(artifacts_dir: Path, analysis_id: str) -> Path:
     return candidate
 
 
+_LEGACY_REPORT_KEYS = frozenset({"decision", "risk_score", "risk_level"})
+_LEGACY_LAYER4_KEYS = frozenset(
+    {"weights_used", "risk_score", "risk_level", "decision"}
+)
+
+
+def _without_legacy_decision_fields(payload: dict[str, Any]) -> dict[str, Any]:
+    """Hide deprecated dual-path scoring fields from API consumers."""
+    cleaned = {
+        key: value for key, value in payload.items() if key not in _LEGACY_REPORT_KEYS
+    }
+    layer4 = cleaned.get("layer4")
+    if isinstance(layer4, dict):
+        cleaned["layer4"] = {
+            key: value
+            for key, value in layer4.items()
+            if key not in _LEGACY_LAYER4_KEYS
+        }
+    return cleaned
+
+
 def _load_stored_report(artifacts_dir: Path, analysis_id: str) -> dict[str, Any]:
     run_dir = _analysis_dir(artifacts_dir, analysis_id)
     report_path = run_dir / "report.json"
@@ -328,7 +349,7 @@ def create_app(
         document = _find_stored_document(app_settings.artifacts_dir, analysis_id)
         return {
             "analysis_id": analysis_id,
-            "report": stored,
+            "report": _without_legacy_decision_fields(stored),
             "reviews": reviews_json,
             "latest_review": reviews_json[-1] if reviews_json else None,
             "reviewed": bool(reviews_json),
@@ -368,7 +389,9 @@ def create_app(
     def create_review(analysis_id: str, payload: ReviewInput) -> dict[str, Any]:
         stored = _load_stored_report(app_settings.artifacts_dir, analysis_id)
         try:
-            report = AnalysisReport.model_validate(stored)
+            report = AnalysisReport.model_validate(
+                _without_legacy_decision_fields(stored)
+            )
         except ValidationError:
             logger.exception("stored report invalid for review analysis_id=%s", analysis_id)
             raise HTTPException(status_code=500, detail=STORE_ERROR_MESSAGE) from None

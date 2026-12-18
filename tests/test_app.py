@@ -24,10 +24,10 @@ from fraudguard.schemas import (
     ArchiveEntry,
     AuditCheck,
     CheckStatus,
-    Decision,
     DocumentType,
     DuplicateCandidate,
     EvidenceItem,
+    EvidenceKind,
     EvidencePackage,
     Finding,
     Hotspot,
@@ -45,9 +45,9 @@ from fraudguard.schemas import (
     PublicResult,
     PublicStatus,
     ReviewAssessment,
-    RiskLevel,
     Severity,
     TimestampAnomaly,
+    VerificationStatus,
     VLMReviewResult,
 )
 from fraudguard.vlm import factory as vlm_factory_module
@@ -135,15 +135,16 @@ def _finding(
 def _make_report(
     *,
     run_id: str = "run-ui-test",
-    decision: Decision = Decision.APPROVE,
-    risk_level: RiskLevel = RiskLevel.LOW,
-    risk_score: float = 8.44,
+    public_status: PublicStatus = PublicStatus.UNDER_REVIEW,
+    internal_verdict: InternalVerdict = InternalVerdict.SUSPICIOUS,
+    internal_priority: InternalPriority = InternalPriority.MEDIUM,
+    analysis_status: AnalysisStatus = AnalysisStatus.COMPLETE,
+    evidence_coverage: float = 0.9,
     findings: list[Finding] | None = None,
     layer0: Layer0Report | None = None,
     layer1: Layer1Report | None = None,
     layer2: Layer2Report | None = None,
     layer3: Layer3Report | None = None,
-    weights_used: dict[str, float] | None = None,
     durations_ms: dict[str, int] | None = None,
 ) -> AnalysisReport:
     layer0_report = layer0 or Layer0Report(
@@ -152,19 +153,23 @@ def _make_report(
     layer1_report = layer1 or Layer1Report(metadata_state=MetadataState.STRIPPED_UNKNOWN)
     layer2_report = layer2 if layer2 is not None else Layer2Report()
     layer3_report = layer3 or Layer3Report(model="scripted-vlm", mock=False)
-    weights = (
-        weights_used
-        if weights_used is not None
-        else {"l1": 0.06, "l2": 0.32, "l3": 0.26, "l4": 0.36}
-    )
     layer4 = Layer4Report(
         math_ok=True,
         date_valid=True,
-        weights_used=dict(weights),
-        risk_score=risk_score,
-        risk_level=risk_level,
-        decision=decision,
         findings=list(findings or []),
+    )
+    public_result = PublicResult(
+        status=public_status,
+        message_fa="پیام امن.",
+        analysis_id=run_id,
+    )
+    internal_result = InternalResult(
+        verdict=internal_verdict,
+        priority=internal_priority,
+        review_required=internal_verdict is not InternalVerdict.NO_SIGNIFICANT_SIGNAL,
+        analysis_status=analysis_status,
+        evidence_coverage=evidence_coverage,
+        conflicts=[{"type": "sample"}] if internal_verdict is InternalVerdict.SUSPICIOUS else [],
     )
     plain_report = ReportComposer().compose(
         layer0=layer0_report,
@@ -172,6 +177,8 @@ def _make_report(
         layer2=layer2_report,
         layer3=layer3_report,
         layer4=layer4,
+        public_result=public_result,
+        internal_result=internal_result,
     )
     return AnalysisReport(
         run_id=run_id,
@@ -181,12 +188,11 @@ def _make_report(
         layer3=layer3_report,
         layer4=layer4,
         findings=list(findings or []),
-        risk_score=risk_score,
-        risk_level=risk_level,
-        decision=decision,
         plain_report_fa=plain_report,
         durations_ms=durations_ms
         or {"layer0": 1, "layer1": 1, "layer2": 1, "layer3": 1, "layer4": 1},
+        public_result=public_result,
+        internal_result=internal_result,
     )
 
 
@@ -426,40 +432,39 @@ def test_render_mode_notice_for_mock_real_missing_and_no_key_leak() -> None:
     assert "sk-never-print-this" not in role_html
 
 
-def test_decision_card_maps_all_verdicts_and_persian_score() -> None:
+def test_policy_card_maps_all_internal_verdicts_and_persian_coverage() -> None:
     cases = [
-        (Decision.APPROVE, RiskLevel.LOW, "fg-decision-approve", "بدون نشانه تقلب", "تأیید", "کم"),
         (
-            Decision.MANUAL_REVIEW,
-            RiskLevel.MEDIUM,
-            "fg-decision-review",
-            "نیازمند بررسی انسانی",
-            "بررسی دستی",
-            "متوسط",
+            InternalVerdict.NO_SIGNIFICANT_SIGNAL,
+            "fg-decision-approve",
+            "بدون نشانهٔ قابل توجه",
         ),
-        (Decision.REJECT, RiskLevel.HIGH, "fg-decision-reject", "مشکوک به تقلب", "رد", "بالا"),
+        (InternalVerdict.SUSPICIOUS, "fg-decision-review", "مشکوک"),
         (
-            Decision.REFER_INSPECTION,
-            RiskLevel.CRITICAL,
-            "fg-decision-inspect",
-            "مشکوک به تقلب",
-            "ارجاع به بازرسی",
-            "بحرانی",
+            InternalVerdict.HIGH_SUSPICION,
+            "fg-decision-reject",
+            "مشکوک شدید",
         ),
+        (InternalVerdict.INCONCLUSIVE, "fg-decision-inspect", "نامشخص"),
+        (InternalVerdict.ANALYSIS_FAILED, "fg-decision-inspect", "تحلیل ناموفق"),
     ]
-    for decision, risk_level, css_class, verdict, label, risk_fa in cases:
-        report = _make_report(decision=decision, risk_level=risk_level, risk_score=8.44)
+    for verdict, css_class, label in cases:
+        report = _make_report(
+            internal_verdict=verdict,
+            evidence_coverage=0.875,
+        )
         card = app.render_decision_card_html(report)
 
         assert f'class="fg-card fg-result-card {css_class}"' in card
-        assert f'<div class="fg-decision">{verdict}</div>' in card
-        assert f"تصمیم پیشنهادی: <b>{label}</b>" in card
-        assert f"سطح ریسک: <b>{risk_fa}</b>" in card
-        assert '<div class="fg-score-value">۸٫۴۴<span> از ۱۰۰</span></div>' in card
-        assert '<div class="fg-score-fill" style="width: 8.44%"></div>' in card
+        assert f'<div class="fg-decision">{label}</div>' in card
+        assert "اولویت بررسی:" in card
+        assert "وضعیت تحلیل:" in card
+        assert '<div class="fg-score-value">۸۸<span>٪</span></div>' in card
+        assert '<div class="fg-score-fill" style="width: 88%"></div>' in card
         assert "تصمیم نهایی با بازبین انسانی" in card
-        assert app.verdict_label(decision) == verdict
-        assert app.decision_label(decision) == label
+        assert "تصمیم پیشنهادی" not in card
+        assert "امتیاز ریسک" not in card
+        assert "fg-risk-" not in card
 
 
 def test_finding_card_escapes_text_and_marks_severity() -> None:
@@ -596,21 +601,7 @@ def test_layer_overview_rows_and_table_include_model_status_and_durations() -> N
     assert "خطا" in failed_html
 
 
-def test_weights_and_hotspots_helpers() -> None:
-    report = _make_report()
-    weights_html = app.render_weights_html(report)
-    for label, value in (
-        ("متادیتا", "۰٫۰۶"),
-        ("تحلیل پیکسلی", "۰٫۳۲"),
-        ("VLM-A (استخراج)", "۰٫۲۶"),
-        ("ممیزی ریاضی/تاریخ", "۰٫۳۶"),
-    ):
-        assert label in weights_html
-        assert f'<span class="fg-weight-value">{value}</span>' in weights_html
-
-    empty_weights = app.render_weights_html(_make_report(weights_used={}))
-    assert "وزنی اعمال نشد" in empty_weights
-
+def test_hotspots_helper() -> None:
     with_hotspots = _make_report(
         layer2=Layer2Report(
             hotspots=[Hotspot(bbox=(1, 20, 300, 40), score=42.5, method="ela")],
@@ -792,10 +783,10 @@ def test_upload_mock_analyzes_and_renders_verdict_all_reasons_and_lab(
     raw_json, data = _json_code(at)
 
     assert 'class="fg-card fg-result-card fg-decision-' in joined
-    assert "نتیجه تحلیل" in joined
-    assert app.verdict_label(Decision(data["decision"])) in joined
-    assert "امتیاز ریسک" in joined
-    assert "از ۱۰۰" in joined
+    assert "نتیجهٔ سیاست واحد تحلیل" in joined
+    assert "مشکوک" in joined
+    assert "امتیاز ریسک" not in joined
+    assert "تصمیم پیشنهادی" not in joined
     assert "fg-report" in joined
     assert "نتیجه کلی" in joined
     assert "شناسه ادعا" not in joined
@@ -806,7 +797,6 @@ def test_upload_mock_analyzes_and_renders_verdict_all_reasons_and_lab(
         "VLM-A — استخراج و بازرسی",
         "ممیزی قطعی پایتون",
         "VLM-B — تحلیل نهایی شواهد",
-        "وزن‌های استفاده‌شده",
         "نواحی مشکوک (hotspots)",
         "نقشه حرارتی تلفیقی",
         "متادیتا (EXIF / XMP)",
@@ -814,6 +804,7 @@ def test_upload_mock_analyzes_and_renders_verdict_all_reasons_and_lab(
         "آرشیو pHash",
     ):
         assert section in joined
+    assert "وزن‌های استفاده‌شده" not in joined
     expander_labels = [expander.label for expander in at.expander]
     assert "JSON خام گزارش" in expander_labels
     assert "لاگ سیستم" in expander_labels
@@ -841,7 +832,13 @@ def test_upload_mock_analyzes_and_renders_verdict_all_reasons_and_lab(
         "layer3",
         "layer4",
     }
-    assert set(data["layer4"]["weights_used"]) <= {"l1", "l2", "l3", "l4"}
+    assert not any(
+        key in data for key in ("decision", "risk_score", "risk_level")
+    )
+    assert "weights_used" not in data["layer4"]
+    assert data["public_result"]["status"] == "UNDER_REVIEW"
+    assert data["internal_result"]["verdict"] == "SUSPICIOUS"
+    assert data["policy_version"] == "policy-v2"
     assert data["layer3"]["mock"] is True
     assert "api_key" not in raw_json
     assert "api_key" not in joined
@@ -857,7 +854,7 @@ def test_upload_mock_analyzes_and_renders_verdict_all_reasons_and_lab(
     assert at.code[-1].value in log_text
 
 
-def test_claim_amount_mismatch_in_ui_yields_fraud_reject_verdict(
+def test_claim_amount_mismatch_in_ui_yields_policy_suspicion(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     secret = "sk-claim-secret-123456"
@@ -906,10 +903,12 @@ def test_claim_amount_mismatch_in_ui_yields_fraud_reject_verdict(
     raw_json, data = _json_code(at)
     codes = {finding["code"] for finding in data["findings"]}
     assert "L4_CLAIM_TOTAL_MISMATCH" in codes
-    assert data["decision"] == "reject"
+    assert data["public_result"]["status"] == "UNDER_REVIEW"
+    assert data["internal_result"]["verdict"] == "SUSPICIOUS"
+    assert "decision" not in data
     joined = _markdown(at)
-    assert app.verdict_label(Decision.REJECT) == "مشکوک به تقلب"
-    assert "مشکوک به تقلب" in joined
+    assert "مشکوک" in joined
+    assert "مشکوک به تقلب" not in joined
     assert "L4_CLAIM_TOTAL_MISMATCH" in joined
     assert secret not in raw_json
     assert secret not in joined
@@ -1079,8 +1078,10 @@ def test_real_dotenv_scripted_client_reports_reasons_duplicate_and_hides_key(
     assert data["layer4"]["math_ok"] is False
     codes = {finding["code"] for finding in data["findings"]}
     assert {"L1_EDITOR_MARKERS", "L4_LINE_TOTAL_MISMATCH"} <= codes
-    assert data["decision"] in {"manual_review", "reject"}
-    assert app.verdict_label(Decision(data["decision"])) in joined
+    assert data["public_result"]["status"] == "UNDER_REVIEW"
+    assert data["internal_result"]["verdict"] == "HIGH_SUSPICION"
+    assert "decision" not in data
+    assert "احتمال بالای تقلب" in joined
 
     finding_cards = [item.value for item in at.markdown if 'class="fg-finding ' in item.value]
     assert len(finding_cards) == len(data["findings"])
@@ -1092,7 +1093,6 @@ def test_real_dotenv_scripted_client_reports_reasons_duplicate_and_hides_key(
     for text in (joined, raw_json, _page_text(at), _log_text(tmp_path)):
         assert secret not in text
 
-    first_risk = float(data["risk_score"])
     assert "analysis done" in _log_text(tmp_path)
     assert "model_a=gemini-test-model" in _log_text(tmp_path)
 
@@ -1109,9 +1109,10 @@ def test_real_dotenv_scripted_client_reports_reasons_duplicate_and_hides_key(
     assert "L0_DUPLICATE_CANDIDATE" in second_codes
     assert "L1_EDITOR_MARKERS" in second_codes
     assert "L4_LINE_TOTAL_MISMATCH" in second_codes
-    assert float(second["risk_score"]) > first_risk
-    assert second["decision"] == "reject"
-    assert "مشکوک به تقلب" in second_joined
+    assert second["public_result"]["status"] == "UNDER_REVIEW"
+    assert second["internal_result"]["verdict"] == "HIGH_SUSPICION"
+    assert "decision" not in second
+    assert "احتمال بالای تقلب" in second_joined
     assert "فاکتور مشابه در آرشیو پیدا شد" in second_joined
     assert len(PhashArchive(tmp_path / "data" / "archive.json").entries()) == 1
     for text in (second_joined, json.dumps(second, ensure_ascii=False), _page_text(at)):
@@ -1188,8 +1189,6 @@ def test_lab_tab_renders_injected_report_details_images_and_log(
         "مدل: <span class=\"fg-ltr\">scripted-vlm</span> (شبیه‌سازی)",
         "۲۵۰ میلی‌ثانیه",
         "اجرا نشده",
-        "وزن‌های استفاده‌شده",
-        "۰٫۳۶",
         "نواحی مشکوک (hotspots)",
         "(۱، ۲۰، ۳۰۰، ۴۰)",
         "۴۲٫۵",
@@ -1211,7 +1210,8 @@ def test_lab_tab_renders_injected_report_details_images_and_log(
     raw, data = _json_code(at)
     assert data["run_id"] == "run-lab"
     assert data["layer2"]["hotspots"][0]["method"] == "ela"
-    assert data["layer4"]["weights_used"]["l4"] == 0.36
+    assert "weights_used" not in data["layer4"]
+    assert "وزن‌های استفاده‌شده" not in joined
     assert "api_key" not in raw
     assert "JSON خام گزارش" in [expander.label for expander in at.expander]
     assert "لاگ سیستم" in [expander.label for expander in at.expander]
@@ -1274,6 +1274,10 @@ def _rich_report() -> AnalysisReport:
         status=CheckStatus.FOUND,
         severity=Severity.MEDIUM,
         summary_fa="شاهد کمکی نمونه",
+        evidence_kind=EvidenceKind.CLASSICAL_IMAGE,
+        lineage_id="pixel:doctamper",
+        independence_group="pixel:doctamper",
+        verification_status=VerificationStatus.NOT_REQUIRED,
     )
     package = EvidencePackage(
         analysis_id="run-ui-test",
@@ -1291,9 +1295,9 @@ def _rich_report() -> AnalysisReport:
         recommended_internal_priority=InternalPriority.HIGH,
     )
     return _make_report(
-        decision=Decision.REJECT,
-        risk_level=RiskLevel.HIGH,
-        risk_score=61.2,
+        public_status=PublicStatus.UNDER_REVIEW,
+        internal_verdict=InternalVerdict.HIGH_SUSPICION,
+        internal_priority=InternalPriority.CRITICAL,
         layer2=Layer2Report(
             detector_scores={"ela": 42.5, "resampling": 0.0},
             pixel_risk=10.0,
@@ -1332,7 +1336,7 @@ def test_public_internal_vlm_and_evidence_helpers() -> None:
     for internal_only in ("HIGH_SUSPICION", "CRITICAL", "بحرانی", "خلاصهٔ نهایی تحلیل"):
         assert internal_only not in public_html
     assert "بدون نشانهٔ قابل توجه" in app.render_public_result_card_html(
-        _make_report(decision=Decision.APPROVE)
+        _make_report(public_status=PublicStatus.NO_SIGNIFICANT_SIGNAL)
     )
 
     internal_html = app.render_internal_result_strip_html(report)
@@ -1341,7 +1345,7 @@ def test_public_internal_vlm_and_evidence_helpers() -> None:
     assert "کامل" in internal_html
     assert "۱۰۰٪" in internal_html
     assert "تضاد ثبت‌شده" in internal_html
-    assert app.render_internal_result_strip_html(_make_report()) == ""
+    assert "مشکوک" in app.render_internal_result_strip_html(_make_report())
 
     badges = app.render_vlm_review_badges_html(report)
     assert "ارزیابی VLM-B" in badges
@@ -1372,6 +1376,10 @@ def test_public_internal_vlm_and_evidence_helpers() -> None:
                     summary_fa="قابل اجرا نبود",
                     applicable=False,
                     applicability_reason_fa="سند دیجیتال",
+                    evidence_kind=EvidenceKind.CLASSICAL_IMAGE,
+                    lineage_id="pixel:erasure",
+                    independence_group="pixel:erasure",
+                    verification_status=VerificationStatus.NOT_REQUIRED,
                 )
             ],
         )

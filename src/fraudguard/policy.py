@@ -13,8 +13,11 @@ from collections.abc import Sequence
 from typing import Any
 
 from fraudguard.schemas import (
+    VLM_A_LINEAGE_ID,
     AnalysisStatus,
     CheckStatus,
+    EvidenceItem,
+    EvidenceKind,
     EvidencePackage,
     InternalPriority,
     InternalResult,
@@ -23,10 +26,11 @@ from fraudguard.schemas import (
     PublicStatus,
     ReviewAssessment,
     Severity,
+    VerificationStatus,
     VLMReviewResult,
 )
 
-POLICY_VERSION = "policy-v1"
+POLICY_VERSION = "policy-v2"
 
 PUBLIC_MESSAGES_FA: dict[PublicStatus, str] = {
     PublicStatus.RESUBMIT_REQUIRED: (
@@ -46,11 +50,17 @@ PUBLIC_MESSAGES_FA: dict[PublicStatus, str] = {
 
 _STRONG_SEVERITIES = (Severity.HIGH, Severity.CRITICAL)
 _ESSENTIAL_CHECKS = frozenset({"extraction", "math_audit"})
-_SHARED_EVIDENCE_GROUPS = {
-    "L3_NUMERAL_SCRIPT_INCONSISTENCY": "numeral_script",
-    "L4_NUMERAL_SCRIPT_MISMATCH": "numeral_script",
-}
-
+_STRONG_EVIDENCE_KINDS = frozenset(
+    {
+        EvidenceKind.CLASSICAL_IMAGE,
+        EvidenceKind.FILE_METADATA,
+        EvidenceKind.DETERMINISTIC_AUDIT,
+        EvidenceKind.ARCHIVE_MATCH,
+    }
+)
+_STRONG_VERIFICATION = frozenset(
+    {VerificationStatus.CONFIRMED, VerificationStatus.NOT_REQUIRED}
+)
 
 
 def _valid_evidence_ids(package: EvidencePackage) -> set[str]:
@@ -59,82 +69,86 @@ def _valid_evidence_ids(package: EvidencePackage) -> set[str]:
     return ids
 
 
-def _audit_group_key(
-    item: Any, found_audit_checks: set[str]
-) -> str | None:
-    """Map a layer-4 finding item to its backing audit check group when possible."""
-    if item.code == "L4_CLAIM_TOTAL_MISMATCH":
-        if "claim_document" in found_audit_checks:
-            return "audit:claim_document"
-        return None
-    if item.code == "L4_TOTAL_MISMATCH":
-        source = item.raw_metrics.get("source")
-        if source == "extraction.subtotal_split":
-            candidates = ("subtotal_split",)
-        elif source == "extraction.payable_total":
-            candidates = ("subtotal_payable", "split_payable", "items_total")
-        elif source == "extraction.subtotal":
-            candidates = ("items_subtotal", "items_total")
-        else:
-            candidates = (
-                "claim_document",
-                "subtotal_split",
-                "subtotal_payable",
-                "split_payable",
-                "items_subtotal",
-                "items_total",
-            )
-        for candidate in candidates:
-            if candidate in found_audit_checks:
-                return f"audit:{candidate}"
-        return None
-    if item.code == "L4_LINE_TOTAL_MISMATCH":
-        for prefix in ("item_line_total", "item_shares_total"):
-            matches = sorted(
-                name for name in found_audit_checks if name.startswith(prefix)
-            )
-            if matches:
-                return f"audit:{matches[0]}"
-        return None
-    return None
+def _is_strong_item(item: EvidenceItem) -> bool:
+    """Severity alone is never enough; origin, status and verification matter."""
+    return (
+        item.status is CheckStatus.FOUND
+        and item.severity in _STRONG_SEVERITIES
+        and item.applicable
+        and item.evidence_kind in _STRONG_EVIDENCE_KINDS
+        and item.verification_status in _STRONG_VERIFICATION
+    )
 
 
 def _strong_evidence_groups(package: EvidencePackage) -> dict[str, list[str]]:
     """Group strong deterministic evidence into independent signal units.
 
-    Multiple representations of the same pixel hotspot (detector scores, layer-2
-    finding) share one ``bbox`` group so repeating one signal is not counted as
-    multiple independent pieces of evidence. Layer-4 findings that mirror an
-    audit check, and the two numeral-script findings from layers 3/4, share the
-    same group instead of double-counting one issue. Each independent found audit
-    check remains its own group.
+    Items sharing a ``lineage_id`` (e.g. VLM-A visual observations and the
+    layer-4 audits derived from the same extraction) or an
+    ``independence_group`` (e.g. multiple representations of one pixel hotspot)
+    are merged; they never count as independent evidence groups. Audit checks
+    belong to the VLM-A extraction lineage, so derived money/date checks cannot
+    be double-counted as independent findings either. VLM evidence kinds and
+    unverified/contradicted/error/not-applicable items never enter strong groups.
     """
-    groups: dict[str, list[str]] = {}
-    found_audit_checks = {
-        check.check_name
-        for check in package.audit_checks
-        if check.status is CheckStatus.FOUND
-    }
+    nodes: list[tuple[str, str, str, tuple[int, int, int, int] | None, EvidenceKind]] = []
     for item in package.classical_evidence:
-        if (
-            item.status is CheckStatus.FOUND
-            and item.severity in _STRONG_SEVERITIES
-        ):
-            shared = _SHARED_EVIDENCE_GROUPS.get(item.code)
-            audit_key = _audit_group_key(item, found_audit_checks)
-            if shared is not None:
-                key = f"shared:{shared}"
-            elif audit_key is not None:
-                key = audit_key
-            elif item.source.startswith("pixel"):
-                key = f"pixel:{item.bbox}" if item.bbox is not None else f"pixel:{item.evidence_id}"
-            else:
-                key = f"classical:{item.evidence_id}"
-            groups.setdefault(key, []).append(item.evidence_id)
+        if _is_strong_item(item):
+            nodes.append(
+                (
+                    item.evidence_id,
+                    item.lineage_id,
+                    item.independence_group,
+                    item.bbox,
+                    item.evidence_kind,
+                )
+            )
     for check in package.audit_checks:
         if check.status is CheckStatus.FOUND:
-            groups.setdefault(f"audit:{check.check_name}", []).append(check.check_name)
-    return groups
+            nodes.append(
+                (
+                    check.check_name,
+                    VLM_A_LINEAGE_ID,
+                    VLM_A_LINEAGE_ID,
+                    None,
+                    EvidenceKind.DETERMINISTIC_AUDIT,
+                )
+            )
+    if not nodes:
+        return {}
+
+    parents = list(range(len(nodes)))
+
+    def find(index: int) -> int:
+        while parents[index] != index:
+            parents[index] = parents[parents[index]]
+            index = parents[index]
+        return index
+
+    def union(left: int, right: int) -> None:
+        left_root, right_root = find(left), find(right)
+        if left_root != right_root:
+            parents[right_root] = left_root
+
+    seen: dict[tuple[str, str], int] = {}
+    for index, (_, lineage_id, independence_group, bbox, kind) in enumerate(nodes):
+        keys = [
+            ("lineage", lineage_id),
+            ("independence", independence_group),
+        ]
+        if kind is EvidenceKind.CLASSICAL_IMAGE and bbox is not None:
+            keys.append(("pixel_bbox", str(bbox)))
+        for key in keys:
+            existing = seen.get(key)
+            if existing is None:
+                seen[key] = index
+            else:
+                union(index, existing)
+
+    grouped: dict[int, list[str]] = {}
+    for index, node in enumerate(nodes):
+        grouped.setdefault(find(index), []).append(node[0])
+    return {f"group:{root}": ids for root, ids in grouped.items()}
 
 
 def validate_vlm_review(review: VLMReviewResult, package: EvidencePackage) -> list[str]:

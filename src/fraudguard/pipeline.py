@@ -17,7 +17,6 @@ import uuid
 from datetime import UTC, date, datetime
 from pathlib import Path
 
-from fraudguard import scoring
 from fraudguard.archive import PhashArchive
 from fraudguard.config import Settings
 from fraudguard.imaging import load_image
@@ -38,11 +37,13 @@ from fraudguard.privacy import sanitize_artifact_payload, sanitize_vlm_response_
 from fraudguard.report import ReportComposer
 from fraudguard.retention import prune_old_artifacts
 from fraudguard.schemas import (
+    VLM_A_LINEAGE_ID,
     AnalysisReport,
     AnalysisRequest,
     ArchiveEntry,
     CheckStatus,
     EvidenceItem,
+    EvidenceKind,
     EvidencePackage,
     Finding,
     Hotspot,
@@ -55,6 +56,7 @@ from fraudguard.schemas import (
     LayerStatus,
     MetadataState,
     Severity,
+    VerificationStatus,
 )
 from fraudguard.vlm.base import VLMClient
 from fraudguard.vlm.factory import build_vlm_clients
@@ -356,6 +358,77 @@ def _finding_source(finding: Finding) -> str:
     return _LAYER_EVIDENCE_SOURCES.get(finding.layer, f"layer{finding.layer}")
 
 
+def _finding_lineage(
+    finding: Finding, source: str, bbox: tuple[int, int, int, int] | None
+) -> tuple[
+    EvidenceKind, str, str, VerificationStatus, list[str]
+]:
+    """Classify one finding by origin, lineage, independence and verification."""
+    if finding.layer == 0:
+        if finding.code == "L0_DUPLICATE_CANDIDATE":
+            doc_id = str(finding.evidence.get("doc_id", "unknown"))
+            return (
+                EvidenceKind.ARCHIVE_MATCH,
+                "archive:phash",
+                f"archive:duplicate:{doc_id}",
+                VerificationStatus.NOT_REQUIRED,
+                ["archive_match"],
+            )
+        return (
+            EvidenceKind.CLASSICAL_IMAGE,
+            "quality:blur",
+            "quality:blur",
+            VerificationStatus.NOT_REQUIRED,
+            ["layer0.blur"],
+        )
+    if finding.layer == 1:
+        return (
+            EvidenceKind.FILE_METADATA,
+            "metadata:file",
+            "metadata:file",
+            VerificationStatus.NOT_REQUIRED,
+            ["file_metadata"],
+        )
+    if finding.layer == 2:
+        group = f"pixel:bbox:{bbox}" if bbox is not None else f"pixel:{source}"
+        return (
+            EvidenceKind.CLASSICAL_IMAGE,
+            f"pixel:{source.removeprefix('pixel_')}",
+            group,
+            VerificationStatus.NOT_REQUIRED,
+            [],
+        )
+    if finding.layer == 3:
+        kind = (
+            EvidenceKind.VLM_EXTRACTION
+            if source == "vlm_extraction"
+            else EvidenceKind.VLM_VISUAL
+        )
+        derived_from = ["extraction"] if source in {"typography", "digit_scripts"} else []
+        return (
+            kind,
+            VLM_A_LINEAGE_ID,
+            VLM_A_LINEAGE_ID,
+            VerificationStatus.UNVERIFIED,
+            derived_from,
+        )
+    if finding.layer == 4:
+        return (
+            EvidenceKind.DETERMINISTIC_AUDIT,
+            VLM_A_LINEAGE_ID,
+            VLM_A_LINEAGE_ID,
+            VerificationStatus.NOT_REQUIRED,
+            ["extraction"],
+        )
+    return (
+        EvidenceKind.CLASSICAL_IMAGE,
+        f"layer{finding.layer}",
+        f"layer{finding.layer}",
+        VerificationStatus.NOT_REQUIRED,
+        [],
+    )
+
+
 def _evidence_item_from_finding(
     finding: Finding, index: int, *, layer2: Layer2Report | None = None
 ) -> EvidenceItem:
@@ -370,6 +443,9 @@ def _evidence_item_from_finding(
         else:
             if x >= 0 and y >= 0 and w > 0 and h > 0:
                 bbox = (x, y, w, h)
+    kind, lineage_id, independence_group, verification, derived_from = (
+        _finding_lineage(finding, source, bbox)
+    )
     return EvidenceItem(
         evidence_id=f"ev-l{finding.layer}-{index}",
         source=source,
@@ -384,6 +460,11 @@ def _evidence_item_from_finding(
             if finding.layer == 2 and layer2 is not None
             else None
         ),
+        evidence_kind=kind,
+        lineage_id=lineage_id,
+        independence_group=independence_group,
+        derived_from=derived_from,
+        verification_status=verification,
     )
 
 
@@ -494,7 +575,7 @@ def run_analysis(
     run_id: str | None = None,
     today: date | None = None,
 ) -> AnalysisReport:
-    """Run layers 0-4 sequentially, score the claim and compose the Persian report."""
+    """Run layers 0-4, apply the single policy engine and compose the report."""
     for api_key in settings.vlm_api_keys():
         register_secret(api_key)
     if run_id is None:
@@ -637,22 +718,13 @@ def run_analysis(
         },
         durations,
     )
-    scored = scoring.score(layer0, layer1, layer2, layer3, layer4, settings)
-    plain_report = ReportComposer().compose(
-        layer0=layer0,
-        layer1=layer1,
-        layer2=layer2,
-        layer3=layer3,
-        layer4=scored,
-        claim_id=request.claim_id,
-    )
     evidence_package = build_evidence_package(
         analysis_id=run_id,
         layer0=layer0,
         layer1=layer1,
         layer2=layer2,
         layer3=layer3,
-        layer4=scored,
+        layer4=layer4,
         archive=active_archive,
         image_size=(info.width, info.height),
         claim_id=request.claim_id,
@@ -729,6 +801,16 @@ def run_analysis(
         internal_result.analysis_status.value,
         internal_result.evidence_coverage,
     )
+    plain_report = ReportComposer().compose(
+        layer0=layer0,
+        layer1=layer1,
+        layer2=layer2,
+        layer3=layer3,
+        layer4=layer4,
+        public_result=public_result,
+        internal_result=internal_result,
+        claim_id=request.claim_id,
+    )
     report = AnalysisReport(
         run_id=run_id,
         created_at=datetime.now(UTC),
@@ -737,11 +819,8 @@ def run_analysis(
         layer1=layer1,
         layer2=layer2,
         layer3=layer3,
-        layer4=scored,
-        findings=_collect_findings((layer0, layer1, layer2, layer3, scored)),
-        risk_score=scored.risk_score,
-        risk_level=scored.risk_level,
-        decision=scored.decision,
+        layer4=layer4,
+        findings=_collect_findings((layer0, layer1, layer2, layer3, layer4)),
         plain_report_fa=plain_report,
         durations_ms=durations,
         evidence_package=evidence_package,
@@ -843,11 +922,13 @@ def run_analysis(
                 ",".join(removed),
             )
     logger.info(
-        "analysis done run_id=%s decision=%s risk_level=%s risk_score=%.2f findings=%d",
+        "analysis done run_id=%s public_status=%s verdict=%s priority=%s "
+        "analysis_status=%s findings=%d",
         run_id,
-        report.decision.value,
-        report.risk_level.value,
-        report.risk_score,
+        report.public_result.status.value,
+        report.internal_result.verdict.value,
+        report.internal_result.priority.value,
+        report.internal_result.analysis_status.value,
         len(report.findings),
     )
     return report

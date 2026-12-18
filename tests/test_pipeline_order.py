@@ -13,10 +13,12 @@ from fraudguard import pipeline
 from fraudguard.config import Settings
 from fraudguard.pipeline import run_analysis
 from fraudguard.schemas import (
+    VLM_A_LINEAGE_ID,
     AnalysisRequest,
-    Decision,
+    EvidenceKind,
     LayerStatus,
     PublicStatus,
+    VerificationStatus,
 )
 from fraudguard.vlm.base import VLMClient, VLMError
 from fraudguard.vlm.reviewer import VLM_B_SYSTEM_PROMPT
@@ -150,14 +152,6 @@ def _install_trace(
     wrap_layer(pipeline.layer3_vlm, "analyze", "vlm_a")
     wrap_layer(pipeline.layer4_audit, "audit", "audit")
 
-    original_score = pipeline.scoring.score
-
-    def score_wrapper(*args: object, **kwargs: object) -> object:
-        events.append("scoring")
-        return original_score(*args, **kwargs)
-
-    monkeypatch.setattr(pipeline.scoring, "score", score_wrapper)
-
     original_prepare = pipeline.prepare_vlm_review_input
 
     def prepare_wrapper(**kwargs: object) -> object:
@@ -221,7 +215,6 @@ def test_execution_order_classic_vlm_a_audit_vlm_b_policy_with_full_evidence(
         "classic:pixel",
         "vlm_a",
         "audit",
-        "scoring",
         "review_input",
         "vlm_b",
         "policy:validate",
@@ -259,7 +252,15 @@ def test_execution_order_classic_vlm_a_audit_vlm_b_policy_with_full_evidence(
     assert report.internal_result is not None
     assert report.internal_result.verdict.value == "NO_SIGNIFICANT_SIGNAL"
     assert report.internal_result.analysis_status.value == "COMPLETE"
-    assert report.decision is Decision.APPROVE
+    assert not hasattr(report, "decision")
+    assert not hasattr(report, "risk_score")
+    assert not hasattr(report.layer4, "weights_used")
+    assert "- وضعیت کاربر: بدون نشانهٔ قابل توجه" in report.plain_report_fa
+    kinds = {item.evidence_kind for item in package.classical_evidence}
+    assert EvidenceKind.FILE_METADATA in kinds
+    assert EvidenceKind.CLASSICAL_IMAGE in kinds
+    assert package.audit_checks
+    assert all(item.lineage_id and item.independence_group for item in package.classical_evidence)
 
 
 def test_vlm_b_policy_failure_runs_fallback_after_policy_validation_and_keeps_evidence(
@@ -286,13 +287,12 @@ def test_vlm_b_policy_failure_runs_fallback_after_policy_validation_and_keeps_ev
         today=TODAY,
     )
 
-    assert events[:6] == [
+    assert events[:5] == [
         "classic:quality",
         "classic:metadata",
         "classic:pixel",
         "vlm_a",
         "audit",
-        "scoring",
     ]
     assert "review_input" in events
     assert events.count("vlm_b") == 1
@@ -318,11 +318,19 @@ def test_vlm_b_policy_failure_runs_fallback_after_policy_validation_and_keeps_ev
     assert any("نقض قواعد سیاست" in error for error in errors)
 
     assert report.vlm_review is None
-    assert report.decision is Decision.REJECT
+    l4_items = [item for item in package.classical_evidence if item.code.startswith("L4_")]
+    assert l4_items
+    for item in l4_items:
+        assert item.evidence_kind is EvidenceKind.DETERMINISTIC_AUDIT
+        assert item.lineage_id == VLM_A_LINEAGE_ID
+        assert item.independence_group == VLM_A_LINEAGE_ID
+        assert item.verification_status is VerificationStatus.NOT_REQUIRED
+        assert item.derived_from == ["extraction"]
+
     assert report.public_result is not None
     assert report.public_result.status is PublicStatus.UNDER_REVIEW
     assert report.internal_result is not None
-    assert report.internal_result.verdict.value == "HIGH_SUSPICION"
+    assert report.internal_result.verdict.value == "SUSPICIOUS"
     assert report.internal_result.analysis_status.value == "PARTIAL"
     assert report.internal_result.review_required is True
     assert report.internal_result.vlm_review is None
@@ -361,7 +369,6 @@ def test_vlm_b_vlm_error_runs_fallback_and_preserves_classical_evidence(
         "classic:pixel",
         "vlm_a",
         "audit",
-        "scoring",
         "review_input",
         "vlm_b",
         "policy",

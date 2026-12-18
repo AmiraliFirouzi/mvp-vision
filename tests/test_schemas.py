@@ -15,10 +15,10 @@ from fraudguard.schemas import (
     ArchiveEntry,
     AuditCheck,
     CheckStatus,
-    Decision,
     DocumentType,
     DuplicateCandidate,
     EvidenceItem,
+    EvidenceKind,
     EvidencePackage,
     Finding,
     Hotspot,
@@ -39,9 +39,9 @@ from fraudguard.schemas import (
     PublicResult,
     PublicStatus,
     ReviewAssessment,
-    RiskLevel,
     Severity,
     TimestampAnomaly,
+    VerificationStatus,
     VisualAnomaly,
     VLMReviewResult,
 )
@@ -471,17 +471,22 @@ def _analysis_report(**overrides: object) -> AnalysisReport:
             math_ok=True,
             subtotal_payable_diff=Decimal("-850000"),
             date_valid=True,
-            weights_used={"l1": 0.2, "l2": 0.25, "l3": 0.2, "l4": 0.35},
-            risk_score=18.5,
-            risk_level=RiskLevel.LOW,
-            decision=Decision.APPROVE,
         ),
         "findings": [_finding()],
-        "risk_score": 18.5,
-        "risk_level": RiskLevel.LOW,
-        "decision": Decision.APPROVE,
         "plain_report_fa": "گزارش فارسی ساده.",
         "durations_ms": {"layer0": 3, "layer1": 1, "layer2": 20, "layer3": 15, "layer4": 0},
+        "public_result": PublicResult(
+            status=PublicStatus.UNDER_REVIEW,
+            message_fa="پیام امن.",
+            analysis_id="run-1",
+        ),
+        "internal_result": InternalResult(
+            verdict=InternalVerdict.SUSPICIOUS,
+            priority=InternalPriority.MEDIUM,
+            review_required=True,
+            analysis_status=AnalysisStatus.COMPLETE,
+            evidence_coverage=1.0,
+        ),
     }
     payload.update(overrides)
     return AnalysisReport.model_validate(payload)
@@ -495,11 +500,8 @@ def test_layer4_report_defaults() -> None:
     assert report.subtotal_payable_diff is None
     assert report.claim_document_diff is None
     assert report.date_valid is None
-    assert report.weights_used == {}
-    assert report.risk_score == 0.0
-    assert report.risk_level is RiskLevel.LOW
-    assert report.decision is Decision.MANUAL_REVIEW
     assert report.findings == []
+    assert report.audit_checks == []
 
 
 def test_check_status_enum_values() -> None:
@@ -527,6 +529,11 @@ def _evidence_payload(**overrides: object) -> dict[str, object]:
         "applicable": True,
         "applicability_reason_fa": None,
         "limitations_fa": "ELA به‌تنهایی اثبات تقلب نیست.",
+        "evidence_kind": EvidenceKind.CLASSICAL_IMAGE,
+        "lineage_id": "pixel:ela",
+        "independence_group": "pixel:bbox:(10,20,120,40)",
+        "derived_from": [],
+        "verification_status": VerificationStatus.NOT_REQUIRED,
     }
     payload.update(overrides)
     return payload
@@ -546,6 +553,10 @@ def test_evidence_item_round_trip_and_defaults() -> None:
         status=CheckStatus.PASSED,
         severity=Severity.INFO,
         summary_fa="بررسی متادیتا انجام شد.",
+        evidence_kind=EvidenceKind.FILE_METADATA,
+        lineage_id="metadata:file",
+        independence_group="metadata:file",
+        verification_status=VerificationStatus.NOT_REQUIRED,
     )
     assert minimal.raw_metrics == {}
     assert minimal.bbox is None
@@ -553,6 +564,8 @@ def test_evidence_item_round_trip_and_defaults() -> None:
     assert minimal.applicable is True
     assert minimal.applicability_reason_fa is None
     assert minimal.limitations_fa is None
+    assert minimal.derived_from == []
+    assert minimal.verification_status is VerificationStatus.NOT_REQUIRED
 
 
 @pytest.mark.parametrize(
@@ -566,6 +579,11 @@ def test_evidence_item_round_trip_and_defaults() -> None:
         {"bbox": (-1, 0, 10, 10)},
         {"bbox": (0, 0, 0, 10)},
         {"bbox": (0, 0, 10, -2)},
+        {"evidence_kind": "UNKNOWN"},
+        {"lineage_id": "  "},
+        {"independence_group": ""},
+        {"derived_from": ["ev-1", " "]},
+        {"verification_status": "MAYBE"},
     ],
 )
 def test_evidence_item_rejects_invalid_values(overrides: dict[str, object]) -> None:
@@ -895,13 +913,21 @@ def test_public_and_internal_results_round_trip_and_validation() -> None:
         )
 
 
-def test_risk_and_decision_enum_values() -> None:
-    assert [level.value for level in RiskLevel] == ["low", "medium", "high", "critical"]
-    assert [decision.value for decision in Decision] == [
-        "approve",
-        "manual_review",
-        "reject",
-        "refer_inspection",
+def test_evidence_lineage_enum_values() -> None:
+    assert [kind.value for kind in EvidenceKind] == [
+        "CLASSICAL_IMAGE",
+        "FILE_METADATA",
+        "VLM_EXTRACTION",
+        "VLM_VISUAL",
+        "DETERMINISTIC_AUDIT",
+        "ARCHIVE_MATCH",
+        "VLM_REVIEW",
+    ]
+    assert [status.value for status in VerificationStatus] == [
+        "UNVERIFIED",
+        "CONFIRMED",
+        "CONTRADICTED",
+        "NOT_REQUIRED",
     ]
 
 
@@ -1081,7 +1107,8 @@ def test_analysis_report_created_at_defaults_to_utc_aware() -> None:
 @pytest.mark.parametrize(
     ("model", "payload"),
     [
-        (Layer4Report, {"risk_score": 10.0, "extra": 1}),
+        (Layer4Report, {"risk_score": 10.0}),
+        (Layer4Report, {"weight_used": {}, "extra": 1}),
         (AnalysisReport, {"run_id": "r", "unexpected": True}),
     ],
 )
@@ -1090,23 +1117,17 @@ def test_layer4_models_reject_extra_fields(model: type, payload: dict[str, objec
         model.model_validate(payload)
 
 
-@pytest.mark.parametrize("score", [-0.1, 100.1])
-def test_layer4_report_rejects_out_of_range_risk_score(score: float) -> None:
+def test_analysis_report_rejects_legacy_decision_fields() -> None:
     with pytest.raises(ValidationError):
-        Layer4Report(risk_score=score)
-
-
-@pytest.mark.parametrize("score", [-0.1, 100.1])
-def test_analysis_report_rejects_out_of_range_risk_score(score: float) -> None:
+        _analysis_report(decision="approve")
     with pytest.raises(ValidationError):
-        _analysis_report(risk_score=score)
-
-
-def test_analysis_report_accepts_boundary_risk_scores() -> None:
-    low = _analysis_report(risk_score=0.0, layer4=Layer4Report(risk_score=0.0))
-    high = _analysis_report(risk_score=100.0, layer4=Layer4Report(risk_score=100.0))
-    assert low.risk_score == 0.0
-    assert high.risk_score == 100.0
+        _analysis_report(risk_score=10.0)
+    with pytest.raises(ValidationError):
+        _analysis_report(risk_level="low")
+    with pytest.raises(ValidationError):
+        _analysis_report(public_result=None)
+    with pytest.raises(ValidationError):
+        _analysis_report(internal_result=None)
 
 
 def test_analysis_report_rejects_negative_duration() -> None:

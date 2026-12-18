@@ -9,7 +9,14 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from fraudguard.schemas import CheckStatus, EvidenceItem, EvidencePackage, Severity
+from fraudguard.schemas import (
+    CheckStatus,
+    EvidenceItem,
+    EvidenceKind,
+    EvidencePackage,
+    Severity,
+    VerificationStatus,
+)
 from fraudguard.vlm.review_input import (
     build_review_sheet,
     build_review_text,
@@ -41,6 +48,10 @@ def _evidence(**overrides: object) -> EvidenceItem:
         "severity": Severity.HIGH,
         "summary_fa": "ناحیه مشکوک",
         "bbox": (30, 20, 60, 50),
+        "evidence_kind": EvidenceKind.CLASSICAL_IMAGE,
+        "lineage_id": "pixel:ela",
+        "independence_group": "pixel:bbox:(30, 20, 60, 50)",
+        "verification_status": VerificationStatus.NOT_REQUIRED,
     }
     payload.update(overrides)
     return EvidenceItem.model_validate(payload)

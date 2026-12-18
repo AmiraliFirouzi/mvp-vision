@@ -207,9 +207,11 @@ def _evaluate_case(
             "expected_document_type": case.get("document_type"),
             "document_type": None,
             "expected_decision": case["expected_decision"],
-            "actual_decision": None,
-            "risk_level": None,
-            "risk_score": None,
+            "public_status": None,
+            "internal_verdict": None,
+            "internal_priority": None,
+            "analysis_status": None,
+            "policy_version": None,
             "math_ok": None,
             "found_findings": [],
             "required_findings": sorted(required),
@@ -224,12 +226,29 @@ def _evaluate_case(
     actual_document_type = (
         extraction.document_type.value if extraction is not None else None
     )
-    actual_decision = report.decision.value
+    public_status = report.public_result.status.value
+    internal_verdict = report.internal_result.verdict.value
     found = sorted({finding.code for finding in report.findings})
+    expected_public = (
+        "NO_SIGNIFICANT_SIGNAL"
+        if case["expected_decision"] == "approve"
+        else "UNDER_REVIEW"
+    )
+    expected_verdicts = (
+        {"NO_SIGNIFICANT_SIGNAL"}
+        if case["expected_decision"] == "approve"
+        else {"SUSPICIOUS", "HIGH_SUSPICION"}
+    )
     failures: list[str] = []
-    if actual_decision != case["expected_decision"]:
+    if public_status != expected_public:
         failures.append(
-            f"decision: expected {case['expected_decision']}, got {actual_decision}"
+            f"public_status: expected {expected_public}, got {public_status}"
+        )
+    if internal_verdict not in expected_verdicts:
+        failures.append(
+            "internal_verdict: expected "
+            + "/".join(sorted(expected_verdicts))
+            + f", got {internal_verdict}"
         )
     if (
         case.get("document_type") is not None
@@ -244,6 +263,7 @@ def _evaluate_case(
     unexpected = sorted(forbidden & set(found))
     if unexpected:
         failures.append("forbidden_findings: " + ",".join(unexpected))
+    actual_flagged = internal_verdict in {"SUSPICIOUS", "HIGH_SUSPICION"}
     return {
         "id": case_id,
         "file": str(case["file"]),
@@ -251,15 +271,17 @@ def _evaluate_case(
         "expected_document_type": case.get("document_type"),
         "document_type": actual_document_type,
         "expected_decision": case["expected_decision"],
-        "actual_decision": actual_decision,
-        "risk_level": report.risk_level.value,
-        "risk_score": report.risk_score,
+        "public_status": public_status,
+        "internal_verdict": internal_verdict,
+        "internal_priority": report.internal_result.priority.value,
+        "analysis_status": report.internal_result.analysis_status.value,
+        "policy_version": report.policy_version,
         "math_ok": report.layer4.math_ok,
         "found_findings": found,
         "required_findings": sorted(required),
         "forbidden_findings": sorted(forbidden),
         "expected_flagged": expected_flagged,
-        "actual_flagged": actual_decision != "approve",
+        "actual_flagged": actual_flagged,
         "artifacts_dir": case_artifacts,
         "passed": not failures,
         "failures": failures,
@@ -271,14 +293,15 @@ def _aggregate_case(
 ) -> dict[str, Any]:
     if len(runs) == 1:
         aggregate = dict(runs[0])
+        outcome_key = f"{runs[0]['public_status']}|{runs[0]['internal_verdict']}"
         aggregate.update(
             {
                 "runs": 1,
                 "runs_passed": 1 if runs[0]["passed"] else 0,
                 "pass_rate": 1.0 if runs[0]["passed"] else 0.0,
-                "decision_stable": True,
+                "outcome_stable": True,
                 "findings_stable": True,
-                "decision_counts": {str(runs[0]["actual_decision"]): 1},
+                "outcome_counts": {outcome_key: 1},
                 "finding_frequency": {
                     code: 1 for code in runs[0]["found_findings"]
                 },
@@ -286,27 +309,30 @@ def _aggregate_case(
             }
         )
         return aggregate
-    decisions = [run["actual_decision"] for run in runs]
-    findings = [tuple(run["found_findings"]) for run in runs]
-    risk_levels = [run["risk_level"] for run in runs]
-    risk_scores = [
-        run["risk_score"]
-        for run in runs
-        if isinstance(run["risk_score"], (int, float))
+    outcomes = [
+        (run["public_status"], run["internal_verdict"]) for run in runs
     ]
+    findings = [tuple(run["found_findings"]) for run in runs]
+    priorities = [run["internal_priority"] for run in runs]
+    analysis_statuses = [run["analysis_status"] for run in runs]
     math_values = {run["math_ok"] for run in runs}
     doc_types = [run["document_type"] for run in runs]
-    unique_decisions = list(dict.fromkeys(decisions))
-    unique_risk_levels = list(dict.fromkeys(risk_levels))
+    unique_outcomes = list(dict.fromkeys(outcomes))
+    unique_priorities = list(dict.fromkeys(priorities))
+    unique_analysis = list(dict.fromkeys(analysis_statuses))
     unique_doc_types = list(dict.fromkeys(doc_types))
-    actual_decision = (
-        unique_decisions[0] if len(unique_decisions) == 1 else "mixed"
+    public_status = (
+        unique_outcomes[0][0] if len(unique_outcomes) == 1 else "mixed"
+    )
+    internal_verdict = (
+        unique_outcomes[0][1] if len(unique_outcomes) == 1 else "mixed"
     )
     actual_flagged = (
-        actual_decision != "approve" if len(unique_decisions) == 1 else True
+        internal_verdict in {"SUSPICIOUS", "HIGH_SUSPICION"}
+        if len(unique_outcomes) == 1
+        else True
     )
     runs_passed = sum(1 for run in runs if run["passed"])
-    mean_risk = round(sum(risk_scores) / len(risk_scores), 2) if risk_scores else None
     first = runs[0]
     return {
         "id": first["id"],
@@ -316,12 +342,15 @@ def _aggregate_case(
             unique_doc_types[0] if len(unique_doc_types) == 1 else "mixed"
         ),
         "expected_decision": first["expected_decision"],
-        "actual_decision": actual_decision,
-        "risk_level": (
-            unique_risk_levels[0] if len(unique_risk_levels) == 1 else "mixed"
+        "public_status": public_status,
+        "internal_verdict": internal_verdict,
+        "internal_priority": (
+            unique_priorities[0] if len(unique_priorities) == 1 else "mixed"
         ),
-        "risk_score": mean_risk,
-        "risk_score_mean": mean_risk,
+        "analysis_status": (
+            unique_analysis[0] if len(unique_analysis) == 1 else "mixed"
+        ),
+        "policy_version": first["policy_version"],
         "math_ok": next(iter(math_values)) if len(math_values) == 1 else None,
         "found_findings": sorted(
             {code for run in runs for code in run["found_findings"]}
@@ -338,8 +367,9 @@ def _aggregate_case(
         "failures": [
             failure for run in runs for failure in run["failures"]
         ],
-        "decision_counts": {
-            str(key): value for key, value in Counter(decisions).items()
+        "outcome_counts": {
+            f"{key[0]}|{key[1]}": value
+            for key, value in Counter(outcomes).items()
         },
         "finding_frequency": dict(
             Counter(
@@ -349,7 +379,7 @@ def _aggregate_case(
         "runs": len(runs),
         "runs_passed": runs_passed,
         "pass_rate": round(runs_passed / len(runs), 4),
-        "decision_stable": len(set(decisions)) == 1,
+        "outcome_stable": len(set(outcomes)) == 1,
         "findings_stable": len(set(findings)) == 1,
         "run_records": runs,
     }
@@ -464,7 +494,7 @@ def evaluate_golden_set(
         "run_pass_rate": (
             round(runs_passed / len(all_runs), 4) if all_runs else None
         ),
-        "decision_stability": _stability(results, "decision_stable"),
+        "outcome_stability": _stability(results, "outcome_stable"),
         "findings_stability": _stability(results, "findings_stable"),
         "by_document_type": {
             doc_type: _metrics(
@@ -559,7 +589,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "runs_passed": summary["runs_passed"],
                 "runs_total": summary["runs_total"],
                 "run_pass_rate": summary["run_pass_rate"],
-                "decision_stability": summary["decision_stability"],
+                "outcome_stability": summary["outcome_stability"],
                 "findings_stability": summary["findings_stability"],
                 "flagged_precision": summary["flagged_precision"],
                 "flagged_recall": summary["flagged_recall"],

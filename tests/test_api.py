@@ -14,6 +14,7 @@ from PIL import Image, ImageDraw
 
 from fraudguard.api import (
     SlidingWindowRateLimiter,
+    _without_legacy_decision_fields,
     create_app,
     detect_image_format,
     parse_declared_total,
@@ -123,6 +124,27 @@ def _upload_analysis(
     )
 
 
+def test_stored_legacy_scoring_fields_are_not_exposed() -> None:
+    cleaned = _without_legacy_decision_fields(
+        {
+            "run_id": "old-run",
+            "decision": "approve",
+            "risk_score": 8.4,
+            "risk_level": "low",
+            "layer4": {
+                "math_ok": True,
+                "weights_used": {"l4": 0.36},
+                "risk_score": 8.4,
+                "risk_level": "low",
+                "decision": "approve",
+            },
+            "public_result": {"status": "UNDER_REVIEW"},
+        }
+    )
+    assert set(cleaned) == {"run_id", "layer4", "public_result"}
+    assert cleaned["layer4"] == {"math_ok": True}
+
+
 def test_public_analysis_returns_only_public_result_and_internal_report(
     tmp_path: Path,
 ) -> None:
@@ -179,7 +201,7 @@ def test_public_analysis_returns_only_public_result_and_internal_report(
     assert report["run_id"] == analysis_id
     assert internal["total_duration_ms"] == sum(report["durations_ms"].values())
     assert report["source_document_id"] == hashlib.sha256(image_bytes).hexdigest()
-    assert report["policy_version"] == "policy-v1"
+    assert report["policy_version"] == "policy-v2"
     assert set(report["prompt_versions"]) >= {
         "vlm_a_extraction",
         "vlm_a_digit_scripts",
@@ -194,6 +216,20 @@ def test_public_analysis_returns_only_public_result_and_internal_report(
     assert report["public_result"] == public
     assert report["internal_result"]["verdict"]
     assert report["evidence_package"]["classical_evidence"]
+    assert not any(
+        key in report for key in ("decision", "risk_score", "risk_level")
+    )
+    assert not any(
+        key in report["layer4"]
+        for key in ("weights_used", "risk_score", "risk_level", "decision")
+    )
+    assert all(
+        item["evidence_kind"]
+        and item["lineage_id"]
+        and item["independence_group"]
+        and item["verification_status"]
+        for item in report["evidence_package"]["classical_evidence"]
+    )
     assert report["vlm_review_model"] is None
     assert report["vlm_review_mock"] is None
 

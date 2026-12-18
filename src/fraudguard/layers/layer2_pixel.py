@@ -23,12 +23,14 @@ from fraudguard.pixel.statistics import LocalResidualStatisticsDetector
 from fraudguard.schemas import (
     CheckStatus,
     EvidenceItem,
+    EvidenceKind,
     Finding,
     Hotspot,
     Layer2Report,
     LayerStatus,
     PixelForensicsResult,
     Severity,
+    VerificationStatus,
 )
 
 _RUN_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
@@ -156,6 +158,19 @@ def analyze(
     )
 
 
+def _pixel_evidence_meta(
+    method: str, bbox: tuple[int, int, int, int] | None = None
+) -> dict[str, object]:
+    return {
+        "evidence_kind": EvidenceKind.CLASSICAL_IMAGE,
+        "lineage_id": f"pixel:{method}",
+        "independence_group": (
+            f"pixel:bbox:{bbox}" if bbox is not None else f"pixel:{method}"
+        ),
+        "verification_status": VerificationStatus.NOT_REQUIRED,
+    }
+
+
 def _evidence_raw_metrics(
     result: PixelForensicsResult,
     score: float,
@@ -199,6 +214,7 @@ def _detector_evidence_item(
             applicable=False,
             applicability_reason_fa=reason,
             limitations_fa=limitations,
+            **_pixel_evidence_meta(method),
         )
     if auxiliary:
         valid_blocks = result.raw_metrics.get("blocks_valid", 0)
@@ -236,6 +252,7 @@ def _detector_evidence_item(
                 applicable=True,
                 applicability_reason_fa=None,
                 limitations_fa=limitations,
+                **_pixel_evidence_meta(method),
             )
         if method == "copy_move":
             clusters = result.raw_metrics.get("suspicious_clusters") or []
@@ -261,6 +278,7 @@ def _detector_evidence_item(
                     applicable=True,
                     applicability_reason_fa=None,
                     limitations_fa=limitations,
+                    **_pixel_evidence_meta(method),
                 )
             summary_fa = (
                 f"روش copy_move خوشهٔ Copy-Move مشکوکی پیدا نکرد "
@@ -280,6 +298,7 @@ def _detector_evidence_item(
                 applicable=True,
                 applicability_reason_fa=None,
                 limitations_fa=limitations,
+                **_pixel_evidence_meta(method),
             )
         if method == "doctamper":
             components = int(result.raw_metrics.get("component_count", 0) or 0)
@@ -309,6 +328,7 @@ def _detector_evidence_item(
                     applicable=True,
                     applicability_reason_fa=None,
                     limitations_fa=limitations,
+                    **_pixel_evidence_meta(method, bbox_tuple),
                 )
             summary_fa = (
                 "روش doctamper (DTD) ناحیهٔ کاندید معناداری پیدا نکرد "
@@ -327,6 +347,7 @@ def _detector_evidence_item(
                 applicable=True,
                 applicability_reason_fa=None,
                 limitations_fa=limitations,
+                **_pixel_evidence_meta(method),
             )
         if method == "color_channels":
             excluded = result.raw_metrics.get("blocks_excluded")
@@ -358,6 +379,7 @@ def _detector_evidence_item(
             applicable=True,
             applicability_reason_fa=None,
             limitations_fa=limitations,
+            **_pixel_evidence_meta(method),
         )
     matching = [
         hotspot
@@ -383,6 +405,7 @@ def _detector_evidence_item(
             applicable=True,
             applicability_reason_fa=None,
             limitations_fa=limitations,
+            **_pixel_evidence_meta(method, top.bbox),
         )
     if score >= _HIGH_SCORE:
         score_note = (
@@ -403,6 +426,7 @@ def _detector_evidence_item(
         applicable=True,
         applicability_reason_fa=None,
         limitations_fa=limitations,
+        **_pixel_evidence_meta(method),
     )
 
 

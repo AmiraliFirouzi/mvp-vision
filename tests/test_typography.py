@@ -16,7 +16,6 @@ from fraudguard.pipeline import run_analysis
 from fraudguard.schemas import (
     AnalysisRequest,
     CheckStatus,
-    Decision,
     LayerStatus,
     Severity,
 )
@@ -541,7 +540,8 @@ def test_pipeline_runs_typography_pass_and_requires_review(tmp_path: Path) -> No
     assert finding.severity is Severity.HIGH
     assert finding.evidence["source"] == "typography_pass"
     assert report.layer3.subcheck_status["typography"] is CheckStatus.FOUND
-    assert report.decision is Decision.MANUAL_REVIEW
+    assert report.public_result.status.value == "TEMPORARILY_UNAVAILABLE"
+    assert report.internal_result.verdict.value == "INCONCLUSIVE"
     assert "ناهمگونی فونت یا اندازه نام/کد ملی" in report.plain_report_fa
     typography_dir = settings.artifacts_dir / "run-typography-pass" / "typography"
     assert (typography_dir / "contact_sheet.png").is_file()

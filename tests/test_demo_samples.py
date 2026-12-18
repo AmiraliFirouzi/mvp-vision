@@ -12,7 +12,6 @@ from fraudguard.pipeline import run_analysis
 from fraudguard.schemas import (
     AnalysisReport,
     AnalysisRequest,
-    Decision,
     DocumentType,
     LayerStatus,
     MetadataState,
@@ -83,7 +82,7 @@ def test_make_demo_samples_is_reproducible(tmp_path: Path) -> None:
         assert (generated_dir / path.name).read_bytes() == path.read_bytes()
 
 
-def test_pharmacy_clean_demo_is_approved(tmp_path: Path) -> None:
+def test_pharmacy_clean_demo_has_no_strong_findings(tmp_path: Path) -> None:
     report = _run_sample(PHARMACY, tmp_path)
 
     assert report.layer1.status is LayerStatus.OK
@@ -98,9 +97,9 @@ def test_pharmacy_clean_demo_is_approved(tmp_path: Path) -> None:
     assert report.layer4.date_valid is True
     assert report.layer4.findings == []
     assert report.findings == []
-    assert report.decision is Decision.APPROVE
-    assert report.risk_score == 0.0
-    assert "- تصمیم پیشنهادی: تأیید" in report.plain_report_fa
+    assert report.public_result.status.value == "TEMPORARILY_UNAVAILABLE"
+    assert report.internal_result.verdict.value == "INCONCLUSIVE"
+    assert "- وضعیت کاربر: موقتاً در دسترس نیست" in report.plain_report_fa
     assert "یافته‌ای ثبت نشد." in report.plain_report_fa
 
 
@@ -120,8 +119,9 @@ def test_auto_repair_edited_demo_is_rejected(tmp_path: Path) -> None:
     line_finding = next(f for f in report.findings if f.code == "L4_LINE_TOTAL_MISMATCH")
     assert line_finding.severity is Severity.HIGH
     assert "نشانه احتمال دست‌کاری مبلغ در سند" in line_finding.detail_fa
-    assert report.decision is Decision.REJECT
-    assert "- تصمیم پیشنهادی: رد" in report.plain_report_fa
+    assert report.public_result.status.value == "UNDER_REVIEW"
+    assert report.internal_result.verdict.value == "HIGH_SUSPICION"
+    assert "- نتیجه داخلی: احتمال بالای تقلب" in report.plain_report_fa
 
 
 def test_hospital_paint_erased_demo_flags_all_three_layers(tmp_path: Path) -> None:
@@ -159,10 +159,10 @@ def test_hospital_paint_erased_demo_flags_all_three_layers(tmp_path: Path) -> No
     assert "نشانه احتمال دست‌کاری مبلغ در سند" in total_finding.detail_fa
     assert report.layer4.math_ok is False
 
-    assert report.decision in {Decision.REJECT, Decision.MANUAL_REVIEW}
-    assert report.decision is Decision.REJECT
-    assert report.decision is not Decision.APPROVE
-    assert "- تصمیم پیشنهادی: رد" in report.plain_report_fa
+    assert report.public_result.status.value == "UNDER_REVIEW"
+    assert report.internal_result.verdict.value in {"SUSPICIOUS", "HIGH_SUSPICION"}
+    assert report.public_result.status.value != "NO_SIGNIFICANT_SIGNAL"
+    assert "- وضعیت کاربر: در حال بررسی" in report.plain_report_fa
     assert "لکه سفید پاک‌کن روی رقم مبلغ" in report.plain_report_fa
     assert "ناحیه" in report.plain_report_fa
 
@@ -181,12 +181,13 @@ def test_police_report_demo_is_manual_review(tmp_path: Path) -> None:
     finding = report.layer4.findings[0]
     assert finding.severity is Severity.INFO
     assert finding.evidence["document_type"] == "police_report"
-    assert report.decision is Decision.MANUAL_REVIEW
-    assert report.decision is not Decision.APPROVE
-    assert "- تصمیم پیشنهادی: بررسی دستی" in report.plain_report_fa
+    assert report.public_result.status.value == "TEMPORARILY_UNAVAILABLE"
+    assert report.internal_result.verdict.value == "INCONCLUSIVE"
+    assert report.public_result.status.value != "NO_SIGNIFICANT_SIGNAL"
+    assert "- نتیجه داخلی: نتیجه‌گیری نامشخص" in report.plain_report_fa
 
 
-def test_english_general_invoice_demo_is_approved(tmp_path: Path) -> None:
+def test_english_general_invoice_demo_has_no_strong_findings(tmp_path: Path) -> None:
     report = _run_sample(ENGLISH_CLEAN, tmp_path)
 
     assert report.layer3.extraction is not None
@@ -196,9 +197,8 @@ def test_english_general_invoice_demo_is_approved(tmp_path: Path) -> None:
     assert report.layer4.math_ok is True
     assert report.layer4.findings == []
     assert report.findings == []
-    assert report.decision is Decision.APPROVE
-    assert report.risk_score == 0.0
-    assert report.risk_level.value == "low"
+    assert report.public_result.status.value == "TEMPORARILY_UNAVAILABLE"
+    assert report.internal_result.verdict.value == "INCONCLUSIVE"
 
 
 def test_english_role_swap_demo_is_manual_review_not_tampering_mismatch(
@@ -214,9 +214,8 @@ def test_english_role_swap_demo_is_manual_review_not_tampering_mismatch(
     codes = [finding.code for finding in report.findings]
     assert codes == ["L3_AMOUNT_DISAGREEMENT", "L4_PAYMENT_ROLE_SWAP_SUSPECTED"]
     assert "L4_TOTAL_MISMATCH" not in codes
-    assert report.decision is Decision.MANUAL_REVIEW
-    assert report.risk_level.value == "low"
-    assert report.risk_score == 24.75
+    assert report.public_result.status.value == "UNDER_REVIEW"
+    assert report.internal_result.verdict.value in {"SUSPICIOUS", "HIGH_SUSPICION"}
 
 
 def test_whatsapp_digit_tamper_demo_combines_messenger_and_tampering(
@@ -238,9 +237,8 @@ def test_whatsapp_digit_tamper_demo_combines_messenger_and_tampering(
         f for f in report.findings if f.code == "L1_METADATA_STRIPPED_MESSENGER"
     )
     assert messenger.severity is Severity.LOW
-    assert report.decision is Decision.REJECT
-    assert report.risk_level.value == "medium"
-    assert report.risk_score == 47.4
+    assert report.public_result.status.value == "UNDER_REVIEW"
+    assert report.internal_result.verdict.value == "SUSPICIOUS"
 
 
 def test_medical_certificate_font_mismatch_demo_is_rejected(tmp_path: Path) -> None:
@@ -257,6 +255,5 @@ def test_medical_certificate_font_mismatch_demo_is_rejected(tmp_path: Path) -> N
     )
     assert non_financial.severity is Severity.INFO
     assert report.layer4.math_ok is True
-    assert report.decision is Decision.REJECT
-    assert report.risk_level.value == "low"
-    assert report.risk_score == 15.0
+    assert report.public_result.status.value == "TEMPORARILY_UNAVAILABLE"
+    assert report.internal_result.verdict.value == "INCONCLUSIVE"

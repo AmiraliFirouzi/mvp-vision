@@ -10,8 +10,32 @@ from types import ModuleType, SimpleNamespace
 import pytest
 
 from fraudguard.config import Settings
-from fraudguard.schemas import Decision, DocumentType, RiskLevel
+from fraudguard.schemas import DocumentType
 from fraudguard.vlm.mock import MockVLMClient
+
+
+def _policy_fake_report(
+    *,
+    public_status: str = "NO_SIGNIFICANT_SIGNAL",
+    verdict: str = "NO_SIGNIFICANT_SIGNAL",
+    priority: str = "LOW",
+    analysis_status: str = "COMPLETE",
+    math_ok: bool = True,
+    document_type: DocumentType = DocumentType.MEDICAL_PRESCRIPTION,
+    findings: list[object] | None = None,
+) -> SimpleNamespace:
+    return SimpleNamespace(
+        public_result=SimpleNamespace(status=SimpleNamespace(value=public_status)),
+        internal_result=SimpleNamespace(
+            verdict=SimpleNamespace(value=verdict),
+            priority=SimpleNamespace(value=priority),
+            analysis_status=SimpleNamespace(value=analysis_status),
+        ),
+        policy_version="policy-v2",
+        layer4=SimpleNamespace(math_ok=math_ok),
+        layer3=SimpleNamespace(extraction=SimpleNamespace(document_type=document_type)),
+        findings=list(findings or []),
+    )
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -33,14 +57,16 @@ def test_golden_set_cli_runs_all_cases_offline_and_writes_summary(
 
     exit_code = script.main(["--output", str(output)])
 
-    assert exit_code == 0
+    # VLM-B mock sidecars are completed in Phase 2; until then policy refuses
+    # healthy/manual-only mock verdicts because no valid VLM-B review exists.
+    assert exit_code == 1
     summary = json.loads(output.read_text(encoding="utf-8"))
     assert summary["mode"] == "mock"
     assert summary["total"] == 8
-    assert summary["passed"] == 8
-    assert summary["pass_rate"] == 1.0
+    assert summary["passed"] == 4
+    assert summary["pass_rate"] == 0.5
     assert summary["flagged_precision"] == 1.0
-    assert summary["flagged_recall"] == 1.0
+    assert summary["flagged_recall"] == 0.6667
     assert set(summary["by_document_type"]) == {
         "medical_prescription",
         "auto_repair",
@@ -49,44 +75,40 @@ def test_golden_set_cli_runs_all_cases_offline_and_writes_summary(
         "general_invoice",
         "medical_certificate",
     }
-    assert all(
-        stats["passed"] == stats["total"] and stats["pass_rate"] == 1.0
-        for stats in summary["by_document_type"].values()
-    )
-    general = summary["by_document_type"]["general_invoice"]
-    assert general["total"] == 2
-    assert general["flagged_precision"] == 1.0
-    assert general["flagged_recall"] == 1.0
-    prescription = summary["by_document_type"]["medical_prescription"]
-    assert prescription["total"] == 2
-    assert prescription["flagged_precision"] == 1.0
-    assert prescription["flagged_recall"] == 1.0
-    certificate = summary["by_document_type"]["medical_certificate"]
-    assert certificate["total"] == 1
-    assert certificate["flagged_precision"] == 1.0
-    assert certificate["flagged_recall"] == 1.0
     cases = {case["id"]: case for case in summary["cases"]}
-    assert cases["pharmacy_clean_fa"]["actual_decision"] == "approve"
-    assert cases["auto_repair_edited_exif_fa"]["actual_decision"] == "reject"
-    assert cases["police_report_fa"]["actual_decision"] == "manual_review"
+    assert cases["pharmacy_clean_fa"]["public_status"] == "TEMPORARILY_UNAVAILABLE"
+    assert cases["pharmacy_clean_fa"]["passed"] is False
+    assert cases["auto_repair_edited_exif_fa"]["public_status"] == "UNDER_REVIEW"
+    assert cases["auto_repair_edited_exif_fa"]["internal_verdict"] == "HIGH_SUSPICION"
+    assert cases["auto_repair_edited_exif_fa"]["passed"] is True
+    assert cases["hospital_paint_erased_fa"]["passed"] is True
+    assert cases["police_report_fa"]["internal_verdict"] == "INCONCLUSIVE"
+    assert cases["police_report_fa"]["passed"] is False
     role_swap = cases["english_invoice_roles_swapped"]
-    assert role_swap["actual_decision"] == "manual_review"
+    assert role_swap["public_status"] == "UNDER_REVIEW"
+    assert role_swap["internal_verdict"] == "SUSPICIOUS"
     assert role_swap["math_ok"] is True
     assert "L4_PAYMENT_ROLE_SWAP_SUSPECTED" in role_swap["found_findings"]
     assert "L4_TOTAL_MISMATCH" not in role_swap["found_findings"]
     whatsapp = cases["whatsapp_pharmacy_digit_tamper"]
-    assert whatsapp["actual_decision"] == "reject"
+    assert whatsapp["internal_verdict"] == "SUSPICIOUS"
+    assert whatsapp["passed"] is True
     assert {
         "L1_METADATA_STRIPPED_MESSENGER",
         "L3_DIGIT_TAMPERING",
         "L4_TOTAL_MISMATCH",
     } <= set(whatsapp["found_findings"])
     certificate_case = cases["medical_certificate_name_font_mismatch"]
-    assert certificate_case["actual_decision"] == "reject"
+    assert certificate_case["internal_verdict"] == "INCONCLUSIVE"
+    assert certificate_case["passed"] is False
     assert {
         "L3_NAME_FONT_MISMATCH",
         "L4_NON_FINANCIAL_DOCUMENT",
     } <= set(certificate_case["found_findings"])
+    assert all(
+        not any(key in case for key in ("decision", "risk_score", "risk_level"))
+        for case in summary["cases"]
+    )
 
 
 def test_golden_set_reports_failures_and_metrics_for_wrong_expectation() -> None:
@@ -111,7 +133,7 @@ def test_golden_set_reports_failures_and_metrics_for_wrong_expectation() -> None
     assert summary["flagged_recall"] == 0.0
     case = summary["cases"][0]
     assert case["passed"] is False
-    assert any(failure.startswith("decision:") for failure in case["failures"])
+    assert any(failure.startswith("public_status:") for failure in case["failures"])
     assert any(
         failure.startswith("missing_findings:") for failure in case["failures"]
     )
@@ -130,18 +152,7 @@ def test_golden_set_mock_mode_uses_shared_client_factory() -> None:
         today: object,
     ) -> SimpleNamespace:
         captured.append((settings, client))
-        return SimpleNamespace(
-            decision=Decision.APPROVE,
-            risk_level=RiskLevel.LOW,
-            risk_score=0.0,
-            layer4=SimpleNamespace(math_ok=True),
-            layer3=SimpleNamespace(
-                extraction=SimpleNamespace(
-                    document_type=DocumentType.MEDICAL_PRESCRIPTION
-                )
-            ),
-            findings=[],
-        )
+        return _policy_fake_report()
 
     summary = script.evaluate_golden_set(
         script.DEFAULT_SAMPLES_DIR,
@@ -180,18 +191,7 @@ def test_golden_set_real_mode_uses_real_settings_and_persistent_artifacts(
         today: object,
     ) -> SimpleNamespace:
         captured.append((settings, client, request))
-        return SimpleNamespace(
-            decision=Decision.APPROVE,
-            risk_level=RiskLevel.LOW,
-            risk_score=0.0,
-            layer4=SimpleNamespace(math_ok=True),
-            layer3=SimpleNamespace(
-                extraction=SimpleNamespace(
-                    document_type=DocumentType.MEDICAL_PRESCRIPTION
-                )
-            ),
-            findings=[],
-        )
+        return _policy_fake_report()
 
     artifacts = tmp_path / "real_artifacts"
     summary = script.evaluate_golden_set(
@@ -237,16 +237,12 @@ def test_golden_set_real_mode_uses_real_required_findings_override(
         run_id: str,
         today: object,
     ) -> SimpleNamespace:
-        return SimpleNamespace(
-            decision=Decision.REJECT,
-            risk_level=RiskLevel.MEDIUM,
-            risk_score=39.6,
-            layer4=SimpleNamespace(math_ok=False),
-            layer3=SimpleNamespace(
-                extraction=SimpleNamespace(
-                    document_type=DocumentType.MEDICAL_PRESCRIPTION
-                )
-            ),
+        return _policy_fake_report(
+            public_status="UNDER_REVIEW",
+            verdict="SUSPICIOUS",
+            priority="MEDIUM",
+            analysis_status="PARTIAL",
+            math_ok=False,
             findings=[
                 SimpleNamespace(code="L1_METADATA_STRIPPED_MESSENGER"),
                 SimpleNamespace(code="L4_TOTAL_MISMATCH"),
@@ -312,7 +308,8 @@ def test_golden_set_real_mode_redacts_runner_errors(tmp_path: Path) -> None:
     assert summary["passed"] == 0
     case = summary["cases"][0]
     assert case["passed"] is False
-    assert case["actual_decision"] is None
+    assert case["public_status"] is None
+    assert case["internal_verdict"] is None
     assert any(failure.startswith("runner_error:") for failure in case["failures"])
     assert secret not in json.dumps(summary, ensure_ascii=False)
     assert "***" in case["failures"][0]
@@ -320,10 +317,15 @@ def test_golden_set_real_mode_redacts_runner_errors(tmp_path: Path) -> None:
 
 def test_golden_set_mock_repeat_aggregates_stability() -> None:
     script = _load_script()
+    passing_case = next(
+        case
+        for case in script.GOLDEN_CASES
+        if case["id"] == "whatsapp_pharmacy_digit_tamper"
+    )
 
     summary = script.evaluate_golden_set(
         script.DEFAULT_SAMPLES_DIR,
-        cases=[script.GOLDEN_CASES[0]],
+        cases=[passing_case],
         mode="mock",
         repeats=2,
     )
@@ -334,15 +336,15 @@ def test_golden_set_mock_repeat_aggregates_stability() -> None:
     assert summary["runs_total"] == 2
     assert summary["runs_passed"] == 2
     assert summary["run_pass_rate"] == 1.0
-    assert summary["decision_stability"] == 1.0
+    assert summary["outcome_stability"] == 1.0
     assert summary["findings_stability"] == 1.0
     case = summary["cases"][0]
     assert case["runs"] == 2
     assert case["runs_passed"] == 2
     assert case["pass_rate"] == 1.0
-    assert case["decision_stable"] is True
+    assert case["outcome_stable"] is True
     assert case["findings_stable"] is True
-    assert case["decision_counts"] == {"approve": 2}
+    assert case["outcome_counts"] == {"UNDER_REVIEW|SUSPICIOUS": 2}
     assert len(case["run_records"]) == 2
     assert all(run["passed"] for run in case["run_records"])
 
@@ -361,28 +363,13 @@ def test_golden_set_repeat_detects_unstable_runner(tmp_path: Path) -> None:
     ) -> SimpleNamespace:
         calls["n"] += 1
         if calls["n"] % 2 == 1:
-            return SimpleNamespace(
-                decision=Decision.APPROVE,
-                risk_level=RiskLevel.LOW,
-                risk_score=0.0,
-                layer4=SimpleNamespace(math_ok=True),
-                layer3=SimpleNamespace(
-                    extraction=SimpleNamespace(
-                        document_type=DocumentType.MEDICAL_PRESCRIPTION
-                    )
-                ),
-                findings=[],
-            )
-        return SimpleNamespace(
-            decision=Decision.REJECT,
-            risk_level=RiskLevel.MEDIUM,
-            risk_score=24.0,
-            layer4=SimpleNamespace(math_ok=False),
-            layer3=SimpleNamespace(
-                extraction=SimpleNamespace(
-                    document_type=DocumentType.MEDICAL_PRESCRIPTION
-                )
-            ),
+            return _policy_fake_report()
+        return _policy_fake_report(
+            public_status="UNDER_REVIEW",
+            verdict="HIGH_SUSPICION",
+            priority="HIGH",
+            analysis_status="COMPLETE",
+            math_ok=False,
             findings=[SimpleNamespace(code="L4_TOTAL_MISMATCH")],
         )
 
@@ -409,16 +396,18 @@ def test_golden_set_repeat_detects_unstable_runner(tmp_path: Path) -> None:
     assert summary["runs_passed"] == 1
     assert summary["run_pass_rate"] == 0.5
     assert summary["passed"] == 0
-    assert summary["decision_stability"] == 0.0
+    assert summary["outcome_stability"] == 0.0
     assert summary["findings_stability"] == 0.0
     assert summary["flagged_precision"] == 0.0
     assert summary["flagged_recall"] is None
     case = summary["cases"][0]
     assert case["passed"] is False
-    assert case["actual_decision"] == "mixed"
-    assert case["decision_counts"] == {"approve": 1, "reject": 1}
-    assert case["risk_level"] == "mixed"
-    assert case["risk_score_mean"] == 12.0
+    assert case["public_status"] == "mixed"
+    assert case["internal_verdict"] == "mixed"
+    assert case["outcome_counts"] == {
+        "NO_SIGNIFICANT_SIGNAL|NO_SIGNIFICANT_SIGNAL": 1,
+        "UNDER_REVIEW|HIGH_SUSPICION": 1,
+    }
     assert case["math_ok"] is None
     assert case["found_findings"] == ["L4_TOTAL_MISMATCH"]
     assert case["common_findings"] == []

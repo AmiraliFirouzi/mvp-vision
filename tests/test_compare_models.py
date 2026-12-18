@@ -8,7 +8,7 @@ from datetime import date
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
-from fraudguard.schemas import Decision, LayerStatus, RiskLevel
+from fraudguard.schemas import LayerStatus
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -24,9 +24,12 @@ def _load_script() -> ModuleType:
 
 def _fake_report() -> SimpleNamespace:
     return SimpleNamespace(
-        decision=Decision.APPROVE,
-        risk_level=RiskLevel.LOW,
-        risk_score=0.0,
+        public_result=SimpleNamespace(status=SimpleNamespace(value="NO_SIGNIFICANT_SIGNAL")),
+        internal_result=SimpleNamespace(
+            verdict=SimpleNamespace(value="NO_SIGNIFICANT_SIGNAL"),
+            priority=SimpleNamespace(value="LOW"),
+            analysis_status=SimpleNamespace(value="COMPLETE"),
+        ),
         layer3=SimpleNamespace(status=LayerStatus.OK, latency_ms=12),
         findings=[],
     )
@@ -89,7 +92,14 @@ def test_compare_models_runs_all_pairs_with_isolated_archives(tmp_path: Path) ->
     assert len(set(archives)) == 4
     assert all(not archive.exists() for archive in archives)
     assert [result["status"] for result in results] == ["ok"] * 4
-    assert all(result["decision"] == "approve" for result in results)
+    assert all(
+        result["public_status"] == "NO_SIGNIFICANT_SIGNAL" for result in results
+    )
+    assert all(
+        result["internal_verdict"] == "NO_SIGNIFICANT_SIGNAL"
+        for result in results
+    )
+    assert all("decision" not in result for result in results)
     assert all(result["vlm_raw_path"] is None for result in results)
     assert secret not in json.dumps(results, ensure_ascii=False)
 

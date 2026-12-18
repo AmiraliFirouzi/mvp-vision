@@ -95,9 +95,10 @@ def compare_models(
                     raw_path = output / "artifacts" / run_id / "vlm_raw.json"
                     entry.update(
                         status="ok",
-                        decision=report.decision.value,
-                        risk_level=report.risk_level.value,
-                        risk_score=report.risk_score,
+                        public_status=report.public_result.status.value,
+                        internal_verdict=report.internal_result.verdict.value,
+                        internal_priority=report.internal_result.priority.value,
+                        analysis_status=report.internal_result.analysis_status.value,
                         layer3_status=report.layer3.status.value,
                         layer3_latency_ms=report.layer3.latency_ms,
                         findings=[

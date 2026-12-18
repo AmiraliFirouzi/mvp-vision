@@ -6,10 +6,13 @@ import pytest
 
 from fraudguard.report import ReportComposer, finding_location_fa, humanize_identifiers_fa
 from fraudguard.schemas import (
+    AnalysisStatus,
     AuditCheck,
     CheckStatus,
-    Decision,
     Finding,
+    InternalPriority,
+    InternalResult,
+    InternalVerdict,
     InvoiceExtraction,
     Layer0Report,
     Layer1Report,
@@ -18,7 +21,8 @@ from fraudguard.schemas import (
     Layer4Report,
     LayerStatus,
     MetadataState,
-    RiskLevel,
+    PublicResult,
+    PublicStatus,
     Severity,
 )
 
@@ -99,9 +103,6 @@ def _layer4(
     subtotal_payable_diff: Decimal | None = None,
     claim_document_diff: Decimal | None = None,
     date_valid: bool | None = True,
-    risk_score: float = 0.0,
-    risk_level: RiskLevel = RiskLevel.LOW,
-    decision: Decision = Decision.APPROVE,
     findings: list[Finding] | None = None,
     audit_checks: list[AuditCheck] | None = None,
 ) -> Layer4Report:
@@ -112,12 +113,32 @@ def _layer4(
         subtotal_payable_diff=subtotal_payable_diff,
         claim_document_diff=claim_document_diff,
         date_valid=date_valid,
-        weights_used={"l1": 0.2, "l2": 0.25, "l3": 0.2, "l4": 0.35},
-        risk_score=risk_score,
-        risk_level=risk_level,
-        decision=decision,
         findings=findings or [],
         audit_checks=audit_checks or [],
+    )
+
+
+def _public_result(status: PublicStatus = PublicStatus.NO_SIGNIFICANT_SIGNAL) -> PublicResult:
+    return PublicResult(
+        status=status,
+        message_fa="پیام امن.",
+        analysis_id="run-report",
+    )
+
+
+def _internal_result(
+    *,
+    verdict: InternalVerdict = InternalVerdict.NO_SIGNIFICANT_SIGNAL,
+    priority: InternalPriority = InternalPriority.LOW,
+    analysis_status: AnalysisStatus = AnalysisStatus.COMPLETE,
+    coverage: float = 1.0,
+) -> InternalResult:
+    return InternalResult(
+        verdict=verdict,
+        priority=priority,
+        review_required=verdict is not InternalVerdict.NO_SIGNIFICANT_SIGNAL,
+        analysis_status=analysis_status,
+        evidence_coverage=coverage,
     )
 
 
@@ -128,6 +149,8 @@ def _compose(
     layer2: Layer2Report | None = None,
     layer3: Layer3Report | None = None,
     layer4: Layer4Report | None = None,
+    public_result: PublicResult | None = None,
+    internal_result: InternalResult | None = None,
     claim_id: str | None = None,
 ) -> str:
     return ReportComposer().compose(
@@ -136,6 +159,8 @@ def _compose(
         layer2=layer2 or _layer2(),
         layer3=layer3 or _layer3(),
         layer4=layer4 or _layer4(),
+        public_result=public_result or _public_result(),
+        internal_result=internal_result or _internal_result(),
         claim_id=claim_id,
     )
 
@@ -145,9 +170,13 @@ def test_clean_approved_report() -> None:
 
     assert report.splitlines()[0] == "گزارش ساده تحلیل فاکتور بیمه"
     assert "شناسه ادعا: CLM-1042" in report
-    assert "- تصمیم پیشنهادی: تأیید" in report
-    assert "- سطح ریسک: کم" in report
-    assert "- امتیاز ریسک: ۰ از ۱۰۰" in report
+    assert "- وضعیت کاربر: بدون نشانهٔ قابل توجه" in report
+    assert "- نتیجه داخلی: بدون نشانهٔ قابل توجه" in report
+    assert "- اولویت بررسی: کم" in report
+    assert "- وضعیت تحلیل: کامل" in report
+    assert "- پوشش شواهد: ۱۰۰٪" in report
+    assert "تصمیم پیشنهادی" not in report
+    assert "امتیاز ریسک" not in report
     assert "- جمع‌های فاکتور: جمع‌های فاکتور درست است." in report
     assert not any(line.startswith("- اختلاف ") for line in report.splitlines())
     assert "اختلاف جمع کل" not in report
@@ -175,9 +204,11 @@ def test_findings_sorted_by_severity_then_layer_and_input_order() -> None:
         layer4=_layer4(
             findings=[findings[0], findings[2], findings[5]],
             math_ok=False,
-            risk_score=55.0,
-            risk_level=RiskLevel.HIGH,
-            decision=Decision.REJECT,
+        ),
+        public_result=_public_result(PublicStatus.UNDER_REVIEW),
+        internal_result=_internal_result(
+            verdict=InternalVerdict.SUSPICIOUS,
+            priority=InternalPriority.HIGH,
         ),
     )
 
@@ -190,9 +221,9 @@ def test_findings_sorted_by_severity_then_layer_and_input_order() -> None:
         "- [متوسط] متوسط-لایه۴-دوم: جزئیات آزمایشی",
         "- [کم] کم-لایه۱: جزئیات آزمایشی",
     ]
-    assert "- تصمیم پیشنهادی: رد" in report
-    assert "- سطح ریسک: بالا" in report
-    assert "- امتیاز ریسک: ۵۵ از ۱۰۰" in report
+    assert "- وضعیت کاربر: در حال بررسی" in report
+    assert "- نتیجه داخلی: مشکوک" in report
+    assert "- اولویت بررسی: بالا" in report
 
 
 def test_mismatch_dates_and_persian_number_formatting() -> None:
@@ -201,17 +232,12 @@ def test_mismatch_dates_and_persian_number_formatting() -> None:
             math_ok=False,
             subtotal_payable_diff=Decimal("-50000"),
             date_valid=False,
-            risk_score=32.81,
-            risk_level=RiskLevel.MEDIUM,
-            decision=Decision.MANUAL_REVIEW,
         )
     )
     assert "- جمع‌های فاکتور: جمع‌های فاکتور ناسازگار است." in report
     assert "- اختلاف مبلغ قابل پرداخت: -۵۰٬۰۰۰" in report
     assert "اختلاف جمع کل" not in report
     assert "- تاریخ سند: تاریخ سند نامعتبر یا مشکوک است." in report
-    assert "- امتیاز ریسک: ۳۲٫۸۱ از ۱۰۰" in report
-    assert "32.81" not in report
     assert "-50,000" not in report
 
 
@@ -222,9 +248,6 @@ def test_missing_audit_values_and_vlm_error_noted() -> None:
             status=LayerStatus.SKIPPED,
             math_ok=None,
             date_valid=None,
-            risk_score=0.0,
-            risk_level=RiskLevel.LOW,
-            decision=Decision.MANUAL_REVIEW,
         ),
     )
     assert "- جمع‌های فاکتور: ممیزی جمع فاکتور انجام نشد." in report
@@ -247,9 +270,6 @@ def test_zero_value_only_does_not_print_mismatch_phrase() -> None:
             math_ok=False,
             items_subtotal_diff=Decimal("0"),
             findings=[zero_finding],
-            risk_score=15.75,
-            risk_level=RiskLevel.LOW,
-            decision=Decision.MANUAL_REVIEW,
         )
     )
     assert "جمع‌های فاکتور ناسازگار است." not in report
@@ -272,9 +292,6 @@ def test_incomplete_extraction_shows_review_text() -> None:
         layer4=_layer4(
             math_ok=False,
             findings=[incomplete],
-            risk_score=15.75,
-            risk_level=RiskLevel.LOW,
-            decision=Decision.MANUAL_REVIEW,
         )
     )
     assert "جمع‌های فاکتور ناسازگار است." not in report
@@ -381,9 +398,6 @@ def test_finding_lines_include_humanized_labels_location_and_audit_details() -> 
             subtotal_payable_diff=Decimal("-18357006"),
             findings=[role_swap],
             audit_checks=[check],
-            risk_score=61.2,
-            risk_level=RiskLevel.HIGH,
-            decision=Decision.REJECT,
         ),
     )
 
@@ -439,35 +453,51 @@ def test_metadata_state_labels(state: MetadataState, label: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("risk_level", "decision", "risk_label", "decision_label"),
+    ("public_status", "public_label"),
     [
-        (RiskLevel.LOW, Decision.APPROVE, "کم", "تأیید"),
-        (RiskLevel.MEDIUM, Decision.MANUAL_REVIEW, "متوسط", "بررسی دستی"),
-        (RiskLevel.HIGH, Decision.REJECT, "بالا", "رد"),
-        (RiskLevel.CRITICAL, Decision.REFER_INSPECTION, "بحرانی", "ارجاع به بازرسی"),
+        (PublicStatus.RESUBMIT_REQUIRED, "نیاز به ارسال تصویر واضح‌تر"),
+        (PublicStatus.UNDER_REVIEW, "در حال بررسی"),
+        (PublicStatus.NO_SIGNIFICANT_SIGNAL, "بدون نشانهٔ قابل توجه"),
+        (PublicStatus.TEMPORARILY_UNAVAILABLE, "موقتاً در دسترس نیست"),
     ],
 )
-def test_decision_and_risk_labels(
-    risk_level: RiskLevel, decision: Decision, risk_label: str, decision_label: str
+def test_public_status_labels(
+    public_status: PublicStatus, public_label: str
 ) -> None:
-    report = _compose(layer4=_layer4(risk_level=risk_level, decision=decision))
-    assert f"- سطح ریسک: {risk_label}" in report
-    assert f"- تصمیم پیشنهادی: {decision_label}" in report
+    report = _compose(public_result=_public_result(public_status))
+    assert f"- وضعیت کاربر: {public_label}" in report
 
 
 @pytest.mark.parametrize(
-    ("score", "expected"),
+    ("verdict", "verdict_label"),
     [
-        (0.0, "۰"),
-        (25.0, "۲۵"),
-        (32.81, "۳۲٫۸۱"),
-        (63.25, "۶۳٫۲۵"),
-        (100.0, "۱۰۰"),
+        (InternalVerdict.NO_SIGNIFICANT_SIGNAL, "بدون نشانهٔ قابل توجه"),
+        (InternalVerdict.SUSPICIOUS, "مشکوک"),
+        (InternalVerdict.HIGH_SUSPICION, "احتمال بالای تقلب"),
+        (InternalVerdict.INCONCLUSIVE, "نتیجه‌گیری نامشخص"),
+        (InternalVerdict.ANALYSIS_FAILED, "تحلیل ناموفق"),
     ],
 )
-def test_score_formatting(score: float, expected: str) -> None:
-    report = _compose(layer4=_layer4(risk_score=score))
-    assert f"- امتیاز ریسک: {expected} از ۱۰۰" in report
+def test_internal_verdict_labels(
+    verdict: InternalVerdict, verdict_label: str
+) -> None:
+    report = _compose(internal_result=_internal_result(verdict=verdict))
+    assert f"- نتیجه داخلی: {verdict_label}" in report
+
+
+@pytest.mark.parametrize(
+    ("coverage", "expected"),
+    [
+        (0.0, "۰٪"),
+        (0.25, "۲۵٪"),
+        (0.5, "۵۰٪"),
+        (0.875, "۸۸٪"),
+        (1.0, "۱۰۰٪"),
+    ],
+)
+def test_coverage_formatting(coverage: float, expected: str) -> None:
+    report = _compose(internal_result=_internal_result(coverage=coverage))
+    assert f"- پوشش شواهد: {expected}" in report
 
 
 @pytest.mark.parametrize("claim_id", [None, "", "   "])
@@ -495,13 +525,15 @@ def test_compose_is_deterministic_and_does_not_mutate_inputs() -> None:
     layer4 = _layer4(
         findings=[_finding(Severity.HIGH, 4)],
         math_ok=False,
-        risk_score=26.25,
-        risk_level=RiskLevel.MEDIUM,
-        decision=Decision.MANUAL_REVIEW,
     )
     layers = (layer0, layer1, layer2, layer3, layer4)
     before = [layer.model_dump() for layer in layers]
     composer = ReportComposer()
+    public_result = _public_result(PublicStatus.UNDER_REVIEW)
+    internal_result = _internal_result(
+        verdict=InternalVerdict.SUSPICIOUS,
+        priority=InternalPriority.MEDIUM,
+    )
 
     first = composer.compose(
         layer0=layer0,
@@ -509,6 +541,8 @@ def test_compose_is_deterministic_and_does_not_mutate_inputs() -> None:
         layer2=layer2,
         layer3=layer3,
         layer4=layer4,
+        public_result=public_result,
+        internal_result=internal_result,
         claim_id="CLM-1",
     )
     second = composer.compose(
@@ -517,6 +551,8 @@ def test_compose_is_deterministic_and_does_not_mutate_inputs() -> None:
         layer2=layer2,
         layer3=layer3,
         layer4=layer4,
+        public_result=public_result,
+        internal_result=internal_result,
         claim_id="CLM-1",
     )
 

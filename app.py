@@ -19,7 +19,6 @@ from fraudguard.imaging import UnreadableImageError
 from fraudguard.logs import LOG_FILE_NAME, configure_logging, read_log_tail, register_secret
 from fraudguard.persian import format_money_fa, parse_money, to_persian_digits
 from fraudguard.pipeline import run_analysis
-from fraudguard.policy import PUBLIC_MESSAGES_FA
 from fraudguard.report import finding_location_fa, humanize_identifiers_fa
 from fraudguard.schemas import (
     AnalysisReport,
@@ -27,7 +26,6 @@ from fraudguard.schemas import (
     AnalysisStatus,
     ArchiveEntry,
     CheckStatus,
-    Decision,
     DocumentType,
     EvidencePackage,
     Finding,
@@ -38,7 +36,6 @@ from fraudguard.schemas import (
     MetadataState,
     PublicStatus,
     ReviewAssessment,
-    RiskLevel,
     Severity,
 )
 
@@ -61,30 +58,6 @@ SAMPLES_DIR = Path("samples")
 STATE_REPORT = "fg_report"
 _IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png"}
 
-_DECISION_LABELS: dict[Decision, str] = {
-    Decision.APPROVE: "تأیید",
-    Decision.MANUAL_REVIEW: "بررسی دستی",
-    Decision.REJECT: "رد",
-    Decision.REFER_INSPECTION: "ارجاع به بازرسی",
-}
-_VERDICT_LABELS: dict[Decision, str] = {
-    Decision.APPROVE: "بدون نشانه تقلب",
-    Decision.MANUAL_REVIEW: "نیازمند بررسی انسانی",
-    Decision.REJECT: "مشکوک به تقلب",
-    Decision.REFER_INSPECTION: "مشکوک به تقلب",
-}
-_DECISION_CLASSES: dict[Decision, str] = {
-    Decision.APPROVE: "approve",
-    Decision.MANUAL_REVIEW: "review",
-    Decision.REJECT: "reject",
-    Decision.REFER_INSPECTION: "inspect",
-}
-_RISK_LABELS: dict[RiskLevel, str] = {
-    RiskLevel.LOW: "کم",
-    RiskLevel.MEDIUM: "متوسط",
-    RiskLevel.HIGH: "بالا",
-    RiskLevel.CRITICAL: "بحرانی",
-}
 _SEVERITY_LABELS: dict[Severity, str] = {
     Severity.INFO: "اطلاعاتی",
     Severity.LOW: "کم",
@@ -104,12 +77,6 @@ _LAYER_LABELS: dict[int, str] = {
     2: "تحلیل پیکسلی",
     3: "VLM-A (استخراج)",
     4: "ممیزی ریاضی/تاریخ",
-}
-_WEIGHT_LABELS: dict[str, str] = {
-    "l1": "متادیتا",
-    "l2": "تحلیل پیکسلی",
-    "l3": "VLM-A (استخراج)",
-    "l4": "ممیزی ریاضی/تاریخ",
 }
 _STATUS_LABELS: dict[LayerStatus, str] = {
     LayerStatus.OK: "موفق",
@@ -153,6 +120,13 @@ _ANALYSIS_STATUS_LABELS: dict[AnalysisStatus, str] = {
     AnalysisStatus.PARTIAL: "ناقص",
     AnalysisStatus.INSUFFICIENT: "ناکافی",
     AnalysisStatus.FAILED: "ناموفق",
+}
+_POLICY_CARD_CLASSES: dict[InternalVerdict, str] = {
+    InternalVerdict.NO_SIGNIFICANT_SIGNAL: "approve",
+    InternalVerdict.SUSPICIOUS: "review",
+    InternalVerdict.HIGH_SUSPICION: "reject",
+    InternalVerdict.INCONCLUSIVE: "inspect",
+    InternalVerdict.ANALYSIS_FAILED: "inspect",
 }
 _REVIEW_ASSESSMENT_LABELS: dict[ReviewAssessment, str] = {
     ReviewAssessment.NO_SIGNIFICANT_SIGNAL: "بدون نشانهٔ قابل توجه",
@@ -1336,18 +1310,6 @@ def list_sample_files(samples_dir: Path) -> list[Path]:
     return sorted(files, key=lambda path: path.name.lower())
 
 
-def decision_label(decision: Decision) -> str:
-    return _DECISION_LABELS[decision]
-
-
-def verdict_label(decision: Decision) -> str:
-    return _VERDICT_LABELS[decision]
-
-
-def risk_label(risk_level: RiskLevel) -> str:
-    return _RISK_LABELS[risk_level]
-
-
 def severity_label(severity: Severity) -> str:
     return _SEVERITY_LABELS[severity]
 
@@ -1402,35 +1364,32 @@ def _clear_on_input_change() -> None:
 
 
 def render_decision_card_html(report: AnalysisReport) -> str:
-    css = _DECISION_CLASSES[report.decision]
-    verdict = html.escape(verdict_label(report.decision))
-    decision = html.escape(decision_label(report.decision))
-    risk = html.escape(risk_label(report.risk_level))
-    score = html.escape(format_score(report.risk_score))
-    width = html.escape(f"{report.risk_score:g}")
-    model = html.escape(report.layer3.model)
-    mode_label = "شبیه‌سازی" if report.layer3.mock else "واقعی"
+    result = report.internal_result
+    css = _POLICY_CARD_CLASSES[result.verdict]
+    verdict = html.escape(_INTERNAL_VERDICT_LABELS[result.verdict])
+    priority = html.escape(_PRIORITY_LABELS[result.priority])
+    analysis = html.escape(_ANALYSIS_STATUS_LABELS[result.analysis_status])
+    coverage_pct = round(result.evidence_coverage * 100)
+    coverage = html.escape(format_number_fa(coverage_pct))
     return (
         f'<div class="fg-card fg-result-card fg-decision-{css}" dir="rtl">'
         '<div class="fg-result-main">'
-        '<div class="fg-card-label">نتیجه تحلیل</div>'
+        '<div class="fg-card-label">نتیجهٔ سیاست واحد تحلیل</div>'
         f'<div class="fg-decision">{verdict}</div>'
         '<div class="fg-pill-row">'
-        f'<span class="fg-pill">تصمیم پیشنهادی: <b>{decision}</b></span>'
-        f'<span class="fg-pill fg-risk-{report.risk_level.value}">'
-        f"سطح ریسک: <b>{risk}</b></span>"
-        f'<span class="fg-pill">VLM: <b>{model}</b> ({mode_label})</span>'
+        f'<span class="fg-pill">اولویت بررسی: <b>{priority}</b></span>'
+        f'<span class="fg-pill">وضعیت تحلیل: <b>{analysis}</b></span>'
         "</div>"
         "</div>"
         '<div class="fg-score-box">'
-        '<div class="fg-score-label">امتیاز ریسک</div>'
-        f'<div class="fg-score-value">{score}<span> از ۱۰۰</span></div>'
+        '<div class="fg-score-label">پوشش شواهد</div>'
+        f'<div class="fg-score-value">{coverage}<span>٪</span></div>'
         '<div class="fg-score-track">'
-        f'<div class="fg-score-fill" style="width: {width}%"></div>'
+        f'<div class="fg-score-fill" style="width: {coverage_pct}%"></div>'
         "</div>"
         "</div>"
         '<div class="fg-card-note">'
-        "این خروجی پیشنهاد ابزار کمک‌تصمیم است و تصمیم نهایی با بازبین انسانی است."
+        "این خروجی سیاست واحد تصمیم ابزار کمک‌تصمیم است و تصمیم نهایی با بازبین انسانی است."
         "</div>"
         "</div>"
     )
@@ -1741,29 +1700,6 @@ def render_layers_table_html(report: AnalysisReport) -> str:
     )
 
 
-def render_weights_html(report: AnalysisReport) -> str:
-    weights = report.layer4.weights_used
-    if not weights:
-        return (
-            '<div class="fg-empty-inline" dir="rtl">'
-            "وزنی اعمال نشد (هیچ لایه معتبری برای امتیازدهی وجود نداشت)."
-            "</div>"
-        )
-    ordered_keys = [key for key in ("l1", "l2", "l3", "l4") if key in weights]
-    ordered_keys += sorted(key for key in weights if key not in _WEIGHT_LABELS)
-    cards: list[str] = []
-    for key in ordered_keys:
-        label = html.escape(_WEIGHT_LABELS.get(key, key))
-        value = html.escape(format_number_fa(weights[key]))
-        cards.append(
-            '<div class="fg-weight-card">'
-            f"<span>{label}</span>"
-            f'<span class="fg-weight-value">{value}</span>'
-            "</div>"
-        )
-    return f'<div class="fg-weights-grid" dir="rtl">{"".join(cards)}</div>'
-
-
 def render_hotspots_table_html(report: AnalysisReport) -> str:
     rows: list[tuple[str, str, str]] = []
     for hotspot in report.layer2.hotspots:
@@ -1903,17 +1839,8 @@ def resolve_named_artifact(
 
 
 def _public_result_for_report(report: AnalysisReport) -> tuple[PublicStatus, str, str]:
-    if report.public_result is not None:
-        return (
-            report.public_result.status,
-            report.public_result.message_fa,
-            report.public_result.analysis_id,
-        )
-    if report.decision is Decision.APPROVE:
-        status = PublicStatus.NO_SIGNIFICANT_SIGNAL
-    else:
-        status = PublicStatus.UNDER_REVIEW
-    return status, PUBLIC_MESSAGES_FA[status], report.run_id
+    public = report.public_result
+    return public.status, public.message_fa, public.analysis_id
 
 
 def render_public_result_card_html(report: AnalysisReport) -> str:
@@ -2568,13 +2495,8 @@ def render_technical_tab(settings: Settings) -> None:
     )
     st.markdown(render_detector_scores_html(report), unsafe_allow_html=True)
 
-    weights_col, heatmap_col = st.columns([1.0, 1.15], gap="large")
-    with weights_col:
-        st.markdown(
-            '<div class="fg-section-title">وزن‌های استفاده‌شده</div>',
-            unsafe_allow_html=True,
-        )
-        st.markdown(render_weights_html(report), unsafe_allow_html=True)
+    hotspots_col, heatmap_col = st.columns([1.0, 1.15], gap="large")
+    with hotspots_col:
         st.markdown(
             '<div class="fg-section-title">نواحی مشکوک (hotspots)</div>',
             unsafe_allow_html=True,
