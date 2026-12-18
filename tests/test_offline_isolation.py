@@ -18,6 +18,7 @@ OFFLINE_MODULES = (
     ROOT / "src" / "fraudguard" / "offline_pipeline.py",
     ROOT / "src" / "fraudguard" / "offline_metadata.py",
     ROOT / "src" / "fraudguard" / "offline_overlay.py",
+    ROOT / "src" / "fraudguard" / "offline_eval.py",
     ROOT / "src" / "fraudguard" / "offline_api.py",
     ROOT / "src" / "fraudguard" / "offline_dashboard_css.py",
     ROOT / "api_no_vlm.py",

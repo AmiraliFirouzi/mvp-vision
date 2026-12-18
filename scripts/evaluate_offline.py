@@ -1,11 +1,14 @@
-"""CLI wrapper for the pure offline/classical diagnostic evaluator (ADR-092).
+"""CLI wrapper for the offline/classical diagnostic evaluator (ADR-092/105).
 
 Examples:
     .\\.venv\\Scripts\\python.exe scripts\\evaluate_offline.py samples
-    .\\.venv\\Scripts\\python.exe scripts\\evaluate_offline.py samples --output offline_report.json
+    .\\.venv\\Scripts\\python.exe scripts\\evaluate_offline.py samples --robustness ^
+        --output offline_report.json
 
-Runs layers 0-2 and the VLM-free line-consistency analyzer with temporary
-isolated artifacts/archive; no VLM/OCR/network calls and no accuracy claims.
+Runs the real offline pipeline (layers 0-2, line consistency and offline policy)
+with temporary isolated artifacts/archive; no VLM/OCR/network calls and no
+accuracy claims. ``--robustness`` adds jpeg_q60, downscale_half,
+messenger_like, blur_gaussian, rotate_small and brightness_contrast variants.
 """
 
 from __future__ import annotations
@@ -43,7 +46,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--robustness",
         action="store_true",
-        help="Also evaluate jpeg_q60 and downscale_half variants per image.",
+        help=(
+            "Also evaluate jpeg_q60, downscale_half, messenger_like, "
+            "blur_gaussian, rotate_small and brightness_contrast variants."
+        ),
     )
     return parser
 

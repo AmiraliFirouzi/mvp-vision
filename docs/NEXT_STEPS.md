@@ -1,5 +1,7 @@
 # وضعیت توقف و طراحی گام‌های بعدی (NEXT_STEPS / ADR-094)
 
+> **به‌روزرسانی 2026-12-18 (ADR-105):** هارنس `offline_eval.py` (schema v2) به پایپ‌لاین واقعی آفلاین و `OfflineSettings` منتقل شد و variantهای `messenger_like`/`blur_gaussian`/`rotate_small`/`brightness_contrast` و گزارش `by_variant`/سیاست/متادیتا/ساختار اضافه شدند؛ اجرای پایه ۵۶ موردی با `errors=0` ثبت شد. تست دستی دوم کاربر (کادر نارنجی دقیق روی نام، بدون خطای لاگ) و محدودیت شناسایی‌نشدن کد ملی فارسی بدون OCR در `docs/OFFLINE_WORKLIST.md` ثبت شد. تست‌ها **877 passed + 1 deselected**، `ruff check .` پاک؛ گام بعدی طبق کارت‌ها: P2/P3 (نویز/کرومای محلی و محلی‌سازی زیرخطی) و M4 (تحقیق double-JPEG) و P4 (شفاف‌سازی Resampling).
+
 > **به‌روزرسانی 2026-12-18 (ADR-104):** کارت M2 قانون ۱ انجام شد: جدول «تاریخچهٔ ویرایش XMP» در تب فنی برای رویدادهای `xmp_history` اضافه شد (بدون تغییر تشخیص/سیاست). تست‌ها **877 passed + 1 deselected**، `ruff check .` پاک؛ گام بعدی طبق `docs/OFFLINE_WORKLIST.md` کارت P5 (ارتقای eval/robustness و گزارش variantها) است.
 
 > **به‌روزرسانی 2026-12-18 (ADR-103):** پس از تست دستی کاربر و بررسی لاگ/گزارش، `render_overlay_preview` برای نمایش PNG مقیاس‌شدهٔ ۹۰۰×۱۲۰۰ با کادرهای ضخیم‌تر (۴px) و برچسب‌های حاشیه‌دار در تب کارشناس اضافه شد؛ `annotate_overlay` هم ضخامت/فونت را با ابعاد تصویر مقیاس می‌کند تا کادر کاندید خطی در داشبورد دیده شود. تست‌ها **876 passed + 1 deselected**، `ruff check .` پاک؛ گام بعدی طبق `docs/OFFLINE_WORKLIST.md` کارت M2 (نمایش XMP History) و سپس P5 (ارتقای eval/robustness) است.

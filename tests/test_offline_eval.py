@@ -130,12 +130,19 @@ def test_evaluate_inputs_summary_and_offline_outputs(tmp_path: Path) -> None:
     assert any(
         key.startswith("2:L2_LINE_CONSISTENCY:") for key in summary["findings_by_code_severity"]
     )
+    assert set(summary["public_statuses"]) >= {"CONTENT_REVIEW_REQUIRED"}
+    assert set(summary["priorities"]) <= {"LOW", "MEDIUM", "HIGH", "CRITICAL"}
+    assert summary["metadata_states"].get("stripped_unknown") == 3
+    assert result["by_variant"]["orig"]["files_total"] == 3
     records = result["files"]
     clean = next(r for r in records if r["file"] == "01_clean.png")
     tampered = next(r for r in records if r["file"] == "03_tampered.png")
     assert clean["line_consistency"]["candidate_count"] == 0
     assert clean["layer1"]["metadata_state"] == "stripped_unknown"
     assert clean["layer2"]["pixel_risk"] == 0.0
+    assert clean["offline_policy"]["content_checked"] is False
+    assert clean["offline_policy"]["public_status"] == "CONTENT_REVIEW_REQUIRED"
+    assert clean["metadata_summary"]["file_structure"]["format"] == "PNG"
     assert tampered["line_consistency"]["candidate_count"] >= 1
     assert tampered["line_consistency"]["candidates"][0]["bbox"]
     assert "line_consistency" in tampered["durations_ms"]

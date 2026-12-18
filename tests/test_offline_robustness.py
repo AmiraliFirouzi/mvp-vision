@@ -54,6 +54,17 @@ def test_apply_variant_transforms_and_rejects_unknown() -> None:
     with Image.open(io.BytesIO(half)) as image:
         assert image.format == "PNG"
         assert image.size == (210, 150)
+    messenger = apply_variant(raw, "messenger_like")
+    with Image.open(io.BytesIO(messenger)) as image:
+        assert image.format == "JPEG"
+        assert image.size == (252, 180)
+    for variant in ("blur_gaussian", "rotate_small", "brightness_contrast"):
+        transformed = apply_variant(raw, variant)
+        with Image.open(io.BytesIO(transformed)) as image:
+            assert image.format == "PNG"
+            assert image.size == (420, 300)
+        assert transformed != raw
+        assert apply_variant(raw, variant) == transformed
     with pytest.raises(ValueError):
         apply_variant(raw, "unknown")
 
@@ -66,9 +77,10 @@ def test_evaluate_inputs_robustness_variants(tmp_path: Path) -> None:
     result = evaluate_inputs([folder], variants=ROBUSTNESS_VARIANTS)
 
     assert result["variants"] == list(SUPPORTED_VARIANTS)
-    assert result["summary"]["files_total"] == 3
-    assert result["summary"]["files_read_ok"] == 3
+    assert result["summary"]["files_total"] == len(ROBUSTNESS_VARIANTS)
+    assert result["summary"]["files_read_ok"] == len(ROBUSTNESS_VARIANTS)
     assert result["summary"]["files_with_errors"] == 0
+    assert set(result["by_variant"]) == set(ROBUSTNESS_VARIANTS)
     records = result["files"]
     assert [record["variant"] for record in records] == list(ROBUSTNESS_VARIANTS)
     by_variant = {record["variant"]: record for record in records}
@@ -110,5 +122,5 @@ def test_cli_robustness_flag_includes_variants(tmp_path: Path) -> None:
 
     payload = json.loads(output.read_text(encoding="utf-8"))
     assert payload["variants"] == list(ROBUSTNESS_VARIANTS)
-    assert payload["summary"]["files_total"] == 3
+    assert payload["summary"]["files_total"] == len(ROBUSTNESS_VARIANTS)
     assert np.isfinite(payload["summary"]["line_consistency_candidates"])
