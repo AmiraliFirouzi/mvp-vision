@@ -22,21 +22,19 @@ import re
 from pathlib import Path
 from typing import Any
 
-import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 from pydantic import Field
 
+from fraudguard.pixel.document_text import compare_line_metrics as _compare_line_metrics
+from fraudguard.pixel.document_text import line_appearance_metrics as _line_metrics
+from fraudguard.pixel.document_text import segment_text_lines
 from fraudguard.schemas import CheckStatus, Finding, Severity, StrictModel
 from fraudguard.vlm.base import VLMClient
 
 logger = logging.getLogger(__name__)
 
-_MAX_LINES = 24
 _MAX_REFERENCE_LINES = 2
-_MIN_LINE_HEIGHT = 8
-_MAX_LINE_HEIGHT = 140
-_MIN_INK_PIXELS = 25
 _SHEET_LINE_WIDTH = 900
 _PAIR_MAX_WIDTH = 1600
 _PAIR_MIN_SCALE = 2.0
@@ -94,72 +92,6 @@ class _ComparisonResponse(StrictModel):
     difference: str = "none"
     evidence_fa: str = ""
     differing_lines: list[str] | None = Field(default=None)
-
-
-def segment_text_lines(
-    rgb: np.ndarray,
-    *,
-    max_lines: int = _MAX_LINES,
-) -> list[tuple[int, int, int, int]]:
-    """Return top-to-bottom pixel bboxes ``(x0, y0, x1, y1)`` of text lines."""
-    if (
-        not isinstance(rgb, np.ndarray)
-        or rgb.ndim != 3
-        or rgb.shape[2] != 3
-        or rgb.dtype != np.uint8
-        or rgb.shape[0] == 0
-        or rgb.shape[1] == 0
-    ):
-        raise ValueError("expected uint8 RGB array with shape (H, W, 3)")
-    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
-    height, width = gray.shape
-    ink = gray < 200
-    cols = np.where(ink.sum(axis=0) > max(2, height // 300))[0]
-    rows = np.where(ink.sum(axis=1) > max(2, width // 400))[0]
-    if len(cols) == 0 or len(rows) == 0:
-        return []
-    x0, x1 = int(cols.min()), int(cols.max())
-    y0, y1 = int(rows.min()), int(rows.max())
-    work = gray[y0 : y1 + 1, x0 : x1 + 1]
-    binary = (work < 165).astype(np.uint8) * 255
-    vertical_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (1, 35))
-    binary = cv2.subtract(binary, cv2.morphologyEx(binary, cv2.MORPH_OPEN, vertical_kernel))
-    horizontal_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (120, 1))
-    binary = cv2.subtract(binary, cv2.morphologyEx(binary, cv2.MORPH_OPEN, horizontal_kernel))
-    dark = binary > 0
-    row_counts = dark.sum(axis=1)
-    bands: list[tuple[int, int]] = []
-    start: int | None = None
-    for index, count in enumerate(row_counts):
-        if count > 2 and start is None:
-            start = index
-        elif count <= 2 and start is not None:
-            if index - start >= _MIN_LINE_HEIGHT:
-                bands.append((start, index - 1))
-            start = None
-    if start is not None and len(row_counts) - start >= _MIN_LINE_HEIGHT:
-        bands.append((start, len(row_counts) - 1))
-
-    merged: list[tuple[int, int]] = []
-    for band in bands:
-        if merged and band[0] - merged[-1][1] <= 6:
-            merged[-1] = (merged[-1][0], band[1])
-        else:
-            merged.append(band)
-
-    boxes: list[tuple[int, int, int, int]] = []
-    for top, bottom in merged:
-        sub = dark[top : bottom + 1]
-        xs = np.where(sub.sum(axis=0) > 0)[0]
-        if len(xs) == 0 or int(sub.sum()) < _MIN_INK_PIXELS:
-            continue
-        line_height = bottom - top + 1
-        if line_height < _MIN_LINE_HEIGHT or line_height > _MAX_LINE_HEIGHT:
-            continue
-        boxes.append((x0 + int(xs.min()), y0 + top, x0 + int(xs.max()), y0 + bottom))
-        if len(boxes) >= max_lines:
-            break
-    return boxes
 
 
 def _safe_crop(
@@ -277,127 +209,11 @@ def build_pair_image(
     return build_comparison_image(rgb, holder_box, [reference_box])
 
 
-def _line_metrics(
-    rgb: np.ndarray, box: tuple[int, int, int, int]
-) -> dict[str, float | int]:
-    """Compute deterministic appearance descriptors for one segmented text line."""
-    x0, y0, x1, y1 = box
-    crop = rgb[y0 : y1 + 1, x0 : x1 + 1]
-    if crop.size == 0:
-        return {
-            "line_width": 0,
-            "line_height": 0,
-            "ink_density": 0.0,
-            "mean_ink_intensity": 0.0,
-            "stroke_width_median": 0.0,
-            "glyph_height_median": 0.0,
-            "glyph_width_median": 0.0,
-            "edge_energy_p95": 0.0,
-            "mean_saturation": 0.0,
-            "component_count": 0,
-        }
-    gray = cv2.cvtColor(crop, cv2.COLOR_RGB2GRAY)
-    low, high = np.percentile(gray, [5.0, 95.0])
-    threshold = float(np.clip(low + 0.35 * max(1.0, float(high - low)), 90.0, 190.0))
-    ink = gray < threshold
-    if float(ink.mean()) < 0.01:
-        ink = gray < 165
-    if not ink.any():
-        ink = gray < 200
-    height, width = gray.shape
-    ink_density = float(ink.mean()) if ink.size else 0.0
-    mean_ink_intensity = float(gray[ink].mean()) if ink.any() else 0.0
-    distance = cv2.distanceTransform(ink.astype(np.uint8), cv2.DIST_L2, 5)
-    local_max = (distance > 0) & (
-        distance >= cv2.dilate(distance, np.ones((3, 3), np.uint8)) - 1e-6
-    )
-    stroke_widths = (
-        2.0 * distance[local_max] if local_max.any() else np.zeros(1, dtype=np.float32)
-    )
-    component_count, _, stats, _ = cv2.connectedComponentsWithStats(
-        ink.astype(np.uint8), 8
-    )
-    component_count -= 1
-    components = stats[1:] if component_count > 0 else np.zeros((0, 5), dtype=np.int32)
-    if len(components):
-        components = components[
-            (components[:, cv2.CC_STAT_AREA] >= 5)
-            & (components[:, cv2.CC_STAT_HEIGHT] >= 4)
-            & (components[:, cv2.CC_STAT_WIDTH] >= 2)
-        ]
-    glyph_height = (
-        float(np.median(components[:, cv2.CC_STAT_HEIGHT])) if len(components) else 0.0
-    )
-    glyph_width = (
-        float(np.median(components[:, cv2.CC_STAT_WIDTH])) if len(components) else 0.0
-    )
-    gx = cv2.Sobel(gray.astype(np.float32), cv2.CV_32F, 1, 0, ksize=3)
-    gy = cv2.Sobel(gray.astype(np.float32), cv2.CV_32F, 0, 1, ksize=3)
-    edge = np.hypot(gx, gy)
-    hsv = cv2.cvtColor(crop, cv2.COLOR_RGB2HSV)
-    saturation = float(hsv[..., 1][ink].mean()) if ink.any() else 0.0
-    return {
-        "line_width": int(width),
-        "line_height": int(height),
-        "ink_density": round(ink_density, 4),
-        "mean_ink_intensity": round(mean_ink_intensity, 1),
-        "stroke_width_median": round(float(np.median(stroke_widths)), 2),
-        "glyph_height_median": round(glyph_height, 1),
-        "glyph_width_median": round(glyph_width, 1),
-        "edge_energy_p95": round(float(np.percentile(edge, 95)), 1),
-        "mean_saturation": round(saturation, 1),
-        "component_count": int(len(components)),
-    }
-
-
 def line_appearance_metrics(
     rgb: np.ndarray, box: tuple[int, int, int, int]
 ) -> dict[str, float | int]:
-    """Public wrapper for deterministic appearance descriptors of one line box."""
+    """Backward-compatible public alias for offline document-line metrics."""
     return _line_metrics(rgb, box)
-
-
-def _ratio(numerator: float, denominator: float) -> float:
-    if denominator <= 0:
-        return 0.0
-    return round(numerator / denominator, 3)
-
-
-def _compare_line_metrics(
-    holder: dict[str, float | int], reference: dict[str, float | int]
-) -> dict[str, float]:
-    """Summarize holder-vs-reference deterministic feature deltas (diagnostic only)."""
-    holder_height = float(holder["line_height"])
-    reference_height = float(reference["line_height"])
-    return {
-        "line_height_ratio": _ratio(holder_height, reference_height),
-        "ink_density_ratio": _ratio(
-            float(holder["ink_density"]), float(reference["ink_density"])
-        ),
-        "stroke_width_ratio": _ratio(
-            float(holder["stroke_width_median"]),
-            float(reference["stroke_width_median"]),
-        ),
-        "glyph_height_ratio": _ratio(
-            float(holder["glyph_height_median"]),
-            float(reference["glyph_height_median"]),
-        ),
-        "glyph_width_ratio": _ratio(
-            float(holder["glyph_width_median"]),
-            float(reference["glyph_width_median"]),
-        ),
-        "edge_energy_ratio": _ratio(
-            float(holder["edge_energy_p95"]), float(reference["edge_energy_p95"])
-        ),
-        "ink_intensity_delta": round(
-            float(holder["mean_ink_intensity"])
-            - float(reference["mean_ink_intensity"]),
-            1,
-        ),
-        "saturation_delta": round(
-            float(holder["mean_saturation"]) - float(reference["mean_saturation"]), 1
-        ),
-    }
 
 
 def _parse_json(text: str) -> dict[str, object]:

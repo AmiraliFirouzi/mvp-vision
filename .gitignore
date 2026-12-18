@@ -15,6 +15,9 @@ htmlcov/
 data/archive.json
 data/archive.backup-*.json
 data/reviews.json
+data/*.db
+data/*.db-wal
+data/*.db-shm
 artifacts/
 logs/
 

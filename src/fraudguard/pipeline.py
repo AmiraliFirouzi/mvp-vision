@@ -33,7 +33,7 @@ from fraudguard.layers import (
     typography,
 )
 from fraudguard.logs import redact_secrets, register_secret
-from fraudguard.pixel import text_consistency
+from fraudguard.pixel import line_consistency, text_consistency
 from fraudguard.policy import POLICY_VERSION, evaluate_policy, validate_vlm_review
 from fraudguard.privacy import sanitize_artifact_payload, sanitize_vlm_response_text
 from fraudguard.report import ReportComposer
@@ -879,6 +879,31 @@ def run_analysis(
         logger.exception("layer2 failed run_id=%s; using error fallback", run_id)
         layer2 = _fallback_layer2()
     duration2 = _elapsed_ms(started)
+
+    started = time.perf_counter()
+    try:
+        line_findings, line_evidence = line_consistency.analyze_document_lines(
+            rgb,
+            image_size=(info.width, info.height),
+        )
+    except Exception:
+        logger.exception("line consistency analysis failed run_id=%s; continuing", run_id)
+        line_findings, line_evidence = [], []
+    if line_evidence:
+        line_updates: dict[str, object] = {
+            "detector_evidence": [*layer2.detector_evidence, *line_evidence],
+            "findings": [*layer2.findings, *line_findings],
+        }
+        if line_findings and layer2.status is LayerStatus.OK:
+            line_updates["status"] = LayerStatus.WARNING
+        layer2 = layer2.model_copy(update=line_updates)
+        logger.info(
+            "line consistency run_id=%s lines=%d candidates=%d",
+            run_id,
+            len(line_evidence),
+            len(line_findings),
+        )
+    duration2 += _elapsed_ms(started)
 
     vlm_trace: list[dict[str, object]] = []
     started = time.perf_counter()

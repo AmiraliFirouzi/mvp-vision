@@ -11,10 +11,15 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-import cv2
 import numpy as np
 
-from fraudguard.layers import typography
+from fraudguard.pixel.document_text import (
+    METRIC_RULES,
+    compare_metrics_to_references,
+    document_line_metrics,
+    json_safe_metrics,
+    segment_text_lines,
+)
 from fraudguard.schemas import (
     CheckStatus,
     EvidenceItem,
@@ -48,71 +53,11 @@ LIMITATIONS_FA = (
     "می‌سنجد؛ آستانه‌های آن با دادهٔ برچسب‌دار کالیبره نشده‌اند، به سبک چاپ/اسکن/"
     "فشرده‌سازی و دقت bbox وابسته است و به‌تنهایی نشانهٔ جعل نیست."
 )
-_METRIC_RULES: dict[str, tuple[float, float]] = {
-    "glyph_height_median": (2.0, 0.35),
-    "glyph_width_median": (1.5, 0.35),
-    "stroke_width_median": (0.5, 0.30),
-    "mean_ink_intensity": (8.0, 0.25),
-    "mean_saturation": (4.0, 0.50),
-    "edge_energy_p95": (20.0, 0.35),
-    "noise_mad": (0.5, 0.50),
-}
 _MIN_REFERENCE_LINES = 3
 _MIN_CANDIDATE_METRICS = 2
 _ROBUST_Z = 3.0
 _MATCH_PADDING_RATIO = 0.25
 _MATCH_MIN_PADDING = 12
-
-
-def _local_metrics(
-    rgb: np.ndarray, box: tuple[int, int, int, int]
-) -> dict[str, float]:
-    x0, y0, x1, y1 = box
-    crop = rgb[y0 : y1 + 1, x0 : x1 + 1]
-    if crop.size == 0:
-        return {"noise_mad": 0.0, "blockiness_8x8": 0.0}
-    gray = cv2.cvtColor(crop, cv2.COLOR_RGB2GRAY).astype(np.float32)
-    residual = gray - cv2.GaussianBlur(gray, (0, 0), 1.2)
-    noise_mad = float(np.median(np.abs(residual)))
-    height, width = gray.shape
-    contrast = max(
-        float(np.percentile(gray, 95.0) - np.percentile(gray, 5.0)), 1.0
-    )
-    blockiness = 0.0
-    if width > 1 and height > 1:
-        horizontal = np.abs(np.diff(gray, axis=1))
-        vertical = np.abs(np.diff(gray, axis=0))
-        x_cols = np.arange(width - 1)
-        y_rows = np.arange(height - 1)
-        boundary_x = ((x0 + x_cols + 1) % 8) == 0
-        boundary_y = ((y0 + y_rows + 1) % 8) == 0
-        horizontal_mask = np.broadcast_to(boundary_x[None, :], horizontal.shape)
-        vertical_mask = np.broadcast_to(boundary_y[:, None], vertical.shape)
-        h_boundary = (
-            float(horizontal[horizontal_mask].mean())
-            if bool(horizontal_mask.any())
-            else 0.0
-        )
-        h_inner = (
-            float(horizontal[~horizontal_mask].mean())
-            if bool((~horizontal_mask).any())
-            else 0.0
-        )
-        v_boundary = (
-            float(vertical[vertical_mask].mean())
-            if bool(vertical_mask.any())
-            else 0.0
-        )
-        v_inner = (
-            float(vertical[~vertical_mask].mean())
-            if bool((~vertical_mask).any())
-            else 0.0
-        )
-        blockiness = ((h_boundary - h_inner) + (v_boundary - v_inner)) / (2.0 * contrast)
-    return {
-        "noise_mad": round(noise_mad, 4),
-        "blockiness_8x8": round(blockiness, 4),
-    }
 
 
 def _line_metrics_for(
@@ -122,9 +67,7 @@ def _line_metrics_for(
     index: int,
 ) -> dict[str, float | int]:
     if index not in cache:
-        metrics = dict(typography.line_appearance_metrics(rgb, box))
-        metrics.update(_local_metrics(rgb, box))
-        cache[index] = metrics
+        cache[index] = document_line_metrics(rgb, box)
     return cache[index]
 
 
@@ -193,7 +136,7 @@ def analyze_extracted_fields(
     if not ready_fields:
         return [], []
     try:
-        lines = typography.segment_text_lines(rgb)
+        lines = segment_text_lines(rgb)
     except Exception:
         logger.exception("field consistency: line segmentation failed")
         return [], []
@@ -235,40 +178,16 @@ def analyze_extracted_fields(
         ]
         if len(reference_indices) < _MIN_REFERENCE_LINES:
             continue
-        comparisons: dict[str, dict[str, float | bool]] = {}
-        flagged: list[str] = []
-        for metric_name, (floor, relative_threshold) in _METRIC_RULES.items():
-            reference_values = np.asarray(
-                [
-                    float(
-                        _line_metrics_for(
-                            rgb, lines[index], metrics_cache, index
-                        )[metric_name]
-                    )
-                    for index in reference_indices
-                ],
-                dtype=np.float64,
-            )
-            median = float(np.median(reference_values))
-            mad = float(np.median(np.abs(reference_values - median)))
-            scale = max(1.4826 * mad, 0.10 * max(abs(median), floor), 1e-6)
-            value = float(current.get(metric_name, 0.0))
-            delta = value - median
-            relative = delta / max(abs(median), floor)
-            robust_z = delta / scale
-            is_flagged = (
-                abs(relative) >= relative_threshold and abs(robust_z) >= _ROBUST_Z
-            )
-            comparisons[metric_name] = {
-                "value": round(value, 4),
-                "reference_median": round(median, 4),
-                "reference_mad": round(mad, 4),
-                "relative_deviation": round(relative, 4),
-                "robust_z": round(robust_z, 4),
-                "flagged": is_flagged,
-            }
-            if is_flagged:
-                flagged.append(metric_name)
+        references = [
+            _line_metrics_for(rgb, lines[index], metrics_cache, index)
+            for index in reference_indices
+        ]
+        comparisons, flagged = compare_metrics_to_references(
+            current,
+            references,
+            rules=METRIC_RULES,
+            robust_z_threshold=_ROBUST_Z,
+        )
         candidate = len(flagged) >= _MIN_CANDIDATE_METRICS
         x0, y0, x1, y1 = lines[target_index]
         bbox = (x0, y0, x1 - x0 + 1, y1 - y0 + 1)
@@ -280,16 +199,7 @@ def analyze_extracted_fields(
             "bbox_pixels": list(bbox),
             "reference_line_count": len(reference_indices),
             "reference_lines": [index + 1 for index in reference_indices],
-            "metrics": {
-                key: (
-                    round(float(value), 4)
-                    if isinstance(value, (float, np.floating))
-                    else int(value)
-                    if isinstance(value, (int, np.integer))
-                    else value
-                )
-                for key, value in current.items()
-            },
+            "metrics": json_safe_metrics(current),
             "comparisons": comparisons,
             "flagged_metrics": flagged,
             "candidate": candidate,
