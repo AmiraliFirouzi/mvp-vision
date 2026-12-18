@@ -86,6 +86,32 @@ def test_jpeg_structure_counts_segments_quantization_and_trailing_bytes() -> Non
     assert "TRAIL" not in serialized
 
 
+def test_jpeg_structure_reports_compression_profile_facts() -> None:
+    baseline = io.BytesIO()
+    Image.new("RGB", (160, 120), "white").save(
+        baseline, format="JPEG", quality=75
+    )
+    result = inspect_file_structure(baseline.getvalue(), "JPEG")
+    jpeg = result["jpeg"]
+    assert jpeg["progressive"] is False
+    assert jpeg["chroma_subsampling"] == "4:2:0"
+    assert jpeg["ijg_quality_estimate"] == 75
+    assert jpeg["ijg_table_distance"] == 0
+    assert jpeg["ijg_table_matches_standard"] is True
+
+    progressive = io.BytesIO()
+    Image.new("RGB", (160, 120), "white").save(
+        progressive, format="JPEG", quality=80, progressive=True, subsampling=0
+    )
+    progressive_jpeg = inspect_file_structure(
+        progressive.getvalue(), "JPEG"
+    )["jpeg"]
+    assert progressive_jpeg["progressive"] is True
+    assert progressive_jpeg["chroma_subsampling"] == "4:4:4"
+    assert progressive_jpeg["ijg_quality_estimate"] == 80
+    assert progressive_jpeg["ijg_table_matches_standard"] is True
+
+
 def test_png_structure_lists_chunks_text_keys_and_trailing_bytes() -> None:
     base = _png_bytes()
     iend_start = base.rfind(b"IEND") - 4

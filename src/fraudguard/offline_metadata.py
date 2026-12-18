@@ -21,6 +21,40 @@ _MAX_PRIMARY_DATE_DELTA = timedelta(hours=24)
 _EXIF_DATE_FIELDS = ("DateTimeOriginal", "DateTimeDigitized", "DateTime")
 _XMP_DATE_FIELDS = ("photoshop:DateCreated", "xmp:CreateDate")
 _XMP_CREATOR_FIELDS = ("xmp:CreatorTool", "photoshop:CreatorTool")
+_IJG_LUMA_TABLE = (
+    16, 11, 10, 16, 24, 40, 51, 61,
+    12, 12, 14, 19, 26, 58, 60, 55,
+    14, 13, 16, 24, 40, 57, 69, 56,
+    14, 17, 22, 29, 51, 87, 80, 62,
+    18, 22, 37, 56, 68, 109, 103, 77,
+    24, 35, 55, 64, 81, 104, 113, 92,
+    49, 64, 78, 87, 103, 121, 120, 101,
+    72, 92, 95, 98, 112, 100, 103, 99,
+)
+_CHROMA_SUBSAMPLING_LABELS = {0: "4:4:4", 1: "4:2:2", 2: "4:2:0"}
+
+
+def _ijg_luma_table(quality: int) -> tuple[int, ...]:
+    scale = 5000 // quality if quality < 50 else 200 - 2 * quality
+    return tuple(
+        max(1, min(255, (value * scale + 50) // 100))
+        for value in _IJG_LUMA_TABLE
+    )
+
+
+def _estimate_ijg_quality(luma: list[int]) -> tuple[int, int]:
+    """Return nearest IJG quality (1..100) and L1 table distance."""
+    if len(luma) != 64:
+        return 0, -1
+    best_quality = 1
+    best_distance: int | None = None
+    for quality in range(1, 101):
+        table = _ijg_luma_table(quality)
+        distance = sum(abs(int(a) - b) for a, b in zip(luma, table, strict=True))
+        if best_distance is None or distance < best_distance:
+            best_quality = quality
+            best_distance = distance
+    return best_quality, int(best_distance or 0)
 
 
 def _jpeg_label(marker: int, payload: bytes) -> str:
@@ -282,9 +316,23 @@ def inspect_file_structure(raw: bytes, image_format: str | None = None) -> dict[
     }
     if fmt == "JPEG":
         try:
+            from PIL import JpegImagePlugin
+
             with Image.open(io.BytesIO(raw)) as image:
+                stats: dict[str, object] = {
+                    "progressive": bool(
+                        image.info.get("progressive")
+                        or image.info.get("progression")
+                    )
+                }
+                try:
+                    sampling = JpegImagePlugin.get_sampling(image)
+                except Exception:
+                    sampling = None
+                chroma_label = _CHROMA_SUBSAMPLING_LABELS.get(sampling)
+                if chroma_label is not None:
+                    stats["chroma_subsampling"] = chroma_label
                 quantization = getattr(image, "quantization", None)
-                stats: dict[str, int] = {}
                 if isinstance(quantization, dict):
                     stats["quantization_table_count"] = len(quantization)
                     luma = quantization.get(0)
@@ -294,6 +342,11 @@ def inspect_file_structure(raw: bytes, image_format: str | None = None) -> dict[
                         stats["luma_quantization_sum"] = int(sum(luma_values))
                         stats["luma_quantization_min"] = int(min(luma_values))
                         stats["luma_quantization_max"] = int(max(luma_values))
+                        estimate, distance = _estimate_ijg_quality(luma_values)
+                        if distance >= 0:
+                            stats["ijg_quality_estimate"] = estimate
+                            stats["ijg_table_distance"] = distance
+                            stats["ijg_table_matches_standard"] = distance == 0
                     if chroma is not None:
                         chroma_values = [int(value) for value in chroma]
                         stats["chroma_quantization_sum"] = int(sum(chroma_values))

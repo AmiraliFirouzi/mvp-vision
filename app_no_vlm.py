@@ -808,6 +808,34 @@ def render_file_structure_html(report: OfflineAnalysisReport) -> str:
                         format_number_fa(int(jpeg["chroma_quantization_sum"])),
                     )
                 )
+            if "ijg_quality_estimate" in jpeg:
+                distance = int(jpeg.get("ijg_table_distance", 0))
+                quality_label = (
+                    "استاندارد IJG"
+                    if jpeg.get("ijg_table_matches_standard")
+                    else f"فاصلهٔ جدول: {format_number_fa(distance)}"
+                )
+                rows.append(
+                    (
+                        "تخمین کیفیت جدول IJG",
+                        f"{format_number_fa(int(jpeg['ijg_quality_estimate']))} "
+                        f"({quality_label})",
+                    )
+                )
+            if "progressive" in jpeg:
+                rows.append(
+                    (
+                        "نوع فشرده‌سازی JPEG",
+                        "Progressive" if jpeg.get("progressive") else "Baseline",
+                    )
+                )
+            if jpeg.get("chroma_subsampling"):
+                rows.append(
+                    (
+                        "زیرنمونه‌برداری رنگ (Chroma)",
+                        str(jpeg["chroma_subsampling"]),
+                    )
+                )
             rows.append(("بخش‌های APP/COM", _format_count_map(jpeg.get("segments"))))
             rows.append(
                 (

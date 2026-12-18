@@ -425,6 +425,31 @@ def test_xmp_history_table_appears_in_technical_tab(
     _assert_no_forbidden_ui_text(_page_text(at))
 
 
+def test_file_structure_renders_jpeg_compression_profile(tmp_path: Path) -> None:
+    from fraudguard.offline_config import OfflineSettings
+    from fraudguard.offline_pipeline import run_offline_analysis
+    from fraudguard.offline_schemas import OfflineAnalysisRequest
+
+    settings = OfflineSettings(
+        artifacts_dir=tmp_path / "artifacts",
+        archive_path=tmp_path / "data" / "archive.json",
+        log_dir=tmp_path / "logs",
+    )
+    report = run_offline_analysis(
+        OfflineAnalysisRequest(file_bytes=_doc_image(photoshop=True)),
+        settings=settings,
+        run_id="dash-jpeg-profile",
+    )
+
+    structure_html = app.render_file_structure_html(report)
+    assert "نوع فشرده‌سازی JPEG" in structure_html
+    assert "Baseline" in structure_html
+    assert "تخمین کیفیت جدول IJG" in structure_html
+    assert "زیرنمونه‌برداری رنگ (Chroma)" in structure_html
+    assert "4:2:0" in structure_html
+    _assert_no_forbidden_ui_text(structure_html)
+
+
 def test_metadata_conflict_chip_renders(tmp_path: Path) -> None:
     from fraudguard.offline_config import OfflineSettings
     from fraudguard.offline_pipeline import run_offline_analysis
