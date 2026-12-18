@@ -52,7 +52,7 @@ logger = logging.getLogger("fraudguard.app_no_vlm")
 
 APP_TITLE = "سامانه کلاسیک تشخیص جعل و ممیزی فاکتور بیمه"
 DECISION_SUPPORT_LABEL = "ابزار کمک‌تصمیم"
-APP_TAGLINE = "ارسال فاکتور، مشاهدهٔ نتیجهٔ اولیه و بررسی گزارش در یک داشبورد ساده."
+APP_TAGLINE = "ثبت فاکتور، پیگیری وضعیت و بررسی شواهد برای کارشناس خسارت."
 OFFLINE_BADGE_LABEL = "نسخهٔ کلاسیک/آفلاین بدون VLM"
 TAB_UPLOAD = "ثبت و پیگیری سند"
 TAB_REVIEW = "بررسی کارشناس"
@@ -187,6 +187,74 @@ OFFLINE_BANNER_TEXT = (
 )
 
 
+BRAND_NAME = "بیمه"
+_BRAND_MARK_SVG = (
+    '<svg class="fg-brand-mark" viewBox="0 0 32 32" width="32" height="32" fill="none" '
+    'aria-hidden="true" focusable="false">'
+    '<path d="M16 3.5 26 7.2V15c0 6.1-4.1 10.7-10 12.9C10.1 25.7 6 21.1 6 15V7.2L16 3.5Z" '
+    'stroke="#0C2D6D" stroke-width="1.6" stroke-linejoin="round"/>'
+    '<path d="M10.5 16.5C12 11.5 20 21.5 21.5 16.5" stroke="#1A4CAC" stroke-width="1.6" '
+    'stroke-linecap="round"/>'
+    '<path d="M10.5 16.5C12 21.5 20 11.5 21.5 16.5" stroke="#1A4CAC" stroke-width="1.6" '
+    'stroke-linecap="round"/>'
+    "</svg>"
+)
+_WEAVE_SVG = (
+    '<svg class="fg-weave" width="88" height="10" viewBox="0 0 88 10" fill="none" '
+    'aria-hidden="true" focusable="false">'
+    '<path d="M2 5C9 .5 16 .5 23 5S37 9.5 44 5 58 .5 65 5 79 9.5 86 5" '
+    'stroke="#1A4CAC" stroke-width="1.5" stroke-linecap="round"/>'
+    '<path d="M2 5C9 9.5 16 9.5 23 5S37 .5 44 5 58 9.5 65 5 79 .5 86 5" '
+    'stroke="#0C2D6D" stroke-opacity=".45" stroke-width="1.5" stroke-linecap="round"/>'
+    "</svg>"
+)
+_ICON_PATHS: dict[str, str] = {
+    "clipboard-list": (
+        '<rect width="8" height="4" x="8" y="2" rx="1" ry="1"/>'
+        '<path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>'
+        '<path d="M12 11h4"/><path d="M12 16h4"/>'
+        '<path d="M8 11h.01"/><path d="M8 16h.01"/>'
+    ),
+    "scan-line": (
+        '<path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/>'
+        '<path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/>'
+        '<path d="M7 12h10"/>'
+    ),
+    "shield-check": (
+        '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 '
+        '1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>'
+        '<path d="m9 12 2 2 4-4"/>'
+    ),
+    "search": '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+    "octagon-alert": (
+        '<path d="M12 16h.01"/><path d="M12 8v4"/>'
+        '<path d="M15.312 2a2 2 0 0 1 1.414.586l4.688 4.688A2 2 0 0 1 22 8.688v6.624'
+        'a2 2 0 0 1-.586 1.414l-4.688 4.688a2 2 0 0 1-1.414.586H8.688a2 2 0 0 1-1.414-.586'
+        'l-4.688-4.688A2 2 0 0 1 2 15.312V8.688a2 2 0 0 1 .586-1.414l4.688-4.688A2 2 0 0 1 '
+        '8.688 2z"/>'
+    ),
+    "circle-help": (
+        '<circle cx="12" cy="12" r="10"/>'
+        '<path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>'
+    ),
+}
+_OFFLINE_VERDICT_ICONS: dict[OfflineVerdict, str] = {
+    OfflineVerdict.CLASSICAL_SUSPICION: "search",
+    OfflineVerdict.CLASSICAL_HIGH_SUSPICION: "octagon-alert",
+    OfflineVerdict.CONTENT_REVIEW_REQUIRED: "circle-help",
+    OfflineVerdict.IMAGE_QUALITY_INSUFFICIENT: "circle-help",
+    OfflineVerdict.ANALYSIS_FAILED: "circle-help",
+}
+
+
+def _icon_svg(name: str, *, size: int = 18) -> str:
+    return (
+        f'<svg class="fg-icon" width="{size}" height="{size}" viewBox="0 0 24 24" fill="none" '
+        'stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" '
+        f'aria-hidden="true" focusable="false">{_ICON_PATHS[name]}</svg>'
+    )
+
+
 def inject_global_styles() -> None:
     st.markdown(GLOBAL_CSS, unsafe_allow_html=True)
 
@@ -202,13 +270,16 @@ def render_offline_banner_html() -> str:
 
 def render_header() -> None:
     st.markdown(
-        '<div class="fg-hero" dir="rtl">'
-        '<div class="fg-hero-main">'
-        f'<span class="fg-badge">{DECISION_SUPPORT_LABEL}</span>'
-        f"<h1>{APP_TITLE}</h1>"
-        f"<p>{APP_TAGLINE}</p>"
+        '<header class="fg-hero" dir="rtl" lang="fa">'
+        '<div class="fg-brand-row">'
+        f'<div class="fg-brand">{_BRAND_MARK_SVG}'
+        f'<span class="fg-brand-name">{BRAND_NAME}</span></div>'
+        f'<span class="fg-masthead-note">{DECISION_SUPPORT_LABEL}</span>'
         "</div>"
-        "</div>",
+        f'<h1 class="fg-title">{APP_TITLE}</h1>'
+        f'<p class="fg-tagline">{APP_TAGLINE}</p>'
+        f'<div class="fg-weave-rule" aria-hidden="true">{_WEAVE_SVG}</div>'
+        "</header>",
         unsafe_allow_html=True,
     )
 
@@ -310,15 +381,19 @@ def render_decision_card_html(report: OfflineAnalysisReport) -> str:
     analysis = html.escape(_OFFLINE_ANALYSIS_STATUS_LABELS[result.analysis_status])
     coverage_pct = round(result.classical_coverage * 100)
     coverage = html.escape(format_number_fa(coverage_pct))
+    seal = _icon_svg(_OFFLINE_VERDICT_ICONS.get(result.verdict, "circle-help"), size=24)
     return (
         f'<div class="fg-card fg-result-card fg-decision-{css}" dir="rtl">'
         '<div class="fg-result-main">'
+        f'<div class="fg-seal" aria-hidden="true">{seal}</div>'
+        '<div class="fg-result-copy">'
         '<div class="fg-card-label">نتیجهٔ سیاست غربالگری کلاسیک</div>'
         f'<div class="fg-decision">{verdict}</div>'
         '<div class="fg-pill-row">'
         f'<span class="fg-pill">اولویت بررسی: <b>{priority}</b></span>'
         f'<span class="fg-pill">وضعیت تحلیل: <b>{analysis}</b></span>'
         '<span class="fg-offline-chip">محتوا بررسی نشده</span>'
+        "</div>"
         "</div>"
         "</div>"
         '<div class="fg-score-box">'
@@ -370,7 +445,7 @@ def render_result_bar_html(report: OfflineAnalysisReport) -> str:
         '<span class="fg-mini-chip fg-mini-chip-accent">نتیجه آخرین تحلیل</span>'
         f'<span class="fg-mini-chip">شناسه اجرا: <b dir="ltr">{analysis_id}</b></span>'
         '<span class="fg-mini-chip">حالت: <b>کلاسیک/آفلاین بدون VLM</b></span>'
-        f'<span class="fg-mini-chip">زمان ثبت: {created}</span>'
+        f'<span class="fg-mini-chip">زمان ثبت: <bdi class="fg-ltr" dir="ltr">{created}</bdi></span>'
         "</div>"
     )
 
@@ -386,7 +461,7 @@ def render_table_html(
     head = "".join(f"<th>{html.escape(header)}</th>" for header in headers)
     body = "".join(
         "<tr>"
-        + "".join(f"<td>{html.escape(str(cell))}</td>" for cell in row)
+        + "".join(f"<td><bdi>{html.escape(str(cell))}</bdi></td>" for cell in row)
         + "</tr>"
         for row in rows
     )
@@ -894,21 +969,22 @@ def render_customer_tab(settings: OfflineSettings) -> None:
                 sample_path=sample_path,
             )
         else:
-            st.markdown(
-                '<div class="fg-panel-title">مراحل بررسی</div>',
-                unsafe_allow_html=True,
-            )
-            st.markdown(
-                '<div class="fg-flow-steps" dir="rtl">'
-                '<div class="fg-flow-step"><span class="fg-step-num">۱</span>'
-                "<span>تصویر فاکتور را بارگذاری کنید یا یک نمونه انتخاب کنید.</span></div>"
-                '<div class="fg-flow-step"><span class="fg-step-num">۲</span>'
-                "<span>دکمهٔ «بررسی فاکتور» را بزنید.</span></div>"
-                '<div class="fg-flow-step"><span class="fg-step-num">۳</span>'
-                "<span>وضعیت درخواست و کد پیگیری همین‌جا نمایش داده می‌شود.</span></div>"
-                "</div>",
-                unsafe_allow_html=True,
-            )
+            with st.container(border=True):
+                st.markdown(
+                    '<div class="fg-panel-title">مراحل بررسی</div>',
+                    unsafe_allow_html=True,
+                )
+                st.markdown(
+                    '<div class="fg-flow-steps" dir="rtl">'
+                    '<div class="fg-flow-step"><span class="fg-step-num">۱</span>'
+                    "<span>تصویر فاکتور را بارگذاری کنید یا یک نمونه انتخاب کنید.</span></div>"
+                    '<div class="fg-flow-step"><span class="fg-step-num">۲</span>'
+                    "<span>دکمهٔ «بررسی فاکتور» را بزنید.</span></div>"
+                    '<div class="fg-flow-step"><span class="fg-step-num">۳</span>'
+                    "<span>وضعیت درخواست و کد پیگیری همین‌جا نمایش داده می‌شود.</span></div>"
+                    "</div>",
+                    unsafe_allow_html=True,
+                )
 
 
 def render_review_tab(settings: OfflineSettings) -> None:
@@ -916,7 +992,7 @@ def render_review_tab(settings: OfflineSettings) -> None:
     if not isinstance(stored, OfflineAnalysisReport):
         st.markdown(
             render_empty_state_html(
-                icon="📋",
+                icon=_icon_svg("clipboard-list", size=20),
                 title="هنوز نتیجه‌ای برای بررسی ثبت نشده است",
                 text=(
                     "پس از ارسال سند در تب «ثبت و پیگیری سند»، خلاصهٔ تحلیل، "
@@ -1007,7 +1083,7 @@ def render_technical_tab(settings: OfflineSettings) -> None:
     if not isinstance(stored, OfflineAnalysisReport):
         st.markdown(
             render_empty_state_html(
-                icon="🔬",
+                icon=_icon_svg("scan-line", size=20),
                 title="هنوز تحلیلی انجام نشده است",
                 text=(
                     "پس از بررسی سند، جدول خط لوله، متادیتا، شواهد تحلیل‌گرها، "
@@ -1114,7 +1190,7 @@ def render_technical_tab(settings: OfflineSettings) -> None:
 def main() -> None:
     st.set_page_config(
         page_title=APP_TITLE,
-        page_icon="🧾",
+        page_icon=":material/policy:",
         layout="wide",
         initial_sidebar_state="collapsed",
     )
